@@ -1,0 +1,10 @@
+name = "Низ А"
+
+[[exercises]]
+name = "Гоблет-присед"
+sets = 3
+garmin = "SQUAT/GOBLET_SQUAT"
+
+[[exercises]]
+name = "Моё упражнение на тренажёре"
+sets = 2
