@@ -19,10 +19,10 @@ uv sync --locked
 и [ноги и пресс](programs/legs2.txt).
 
 ```sh
-uv run garmin_train.py programs
-uv run garmin_train.py apply back --preview
-uv run garmin_train.py apply back
-uv run garmin_train.py apply legs2
+uv run app.py programs
+uv run app.py apply back --preview
+uv run app.py apply back
+uv run app.py apply legs2
 ```
 
 `apply` берёт последнюю силовую и открывает предпросмотр выбранной программы.
@@ -40,7 +40,7 @@ uv run garmin_train.py apply legs2
 Синхронизируй часы и запусти:
 
 ```sh
-uv run garmin_train.py latest
+uv run app.py latest
 ```
 
 При первом входе введи логин, пароль и, если Garmin запросит, код подтверждения
@@ -75,7 +75,7 @@ uv run garmin_train.py latest
 `latest --preview` только показывает разбор.
 
 Утилита ищет однозначные совпадения в локальном справочнике. Если совпадения
-нет, найди код через `uv run garmin_train.py catalog "жим лёжа"` и
+нет, найди код через `uv run app.py catalog "жим лёжа"` и
 в редакторе введи, например, `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS`.
 После успешного сохранения такое соответствие запоминается. Если эквивалента
 в каталоге вообще нет, своё название попадёт в заметку и CSV, а поле упражнения
@@ -84,7 +84,7 @@ uv run garmin_train.py latest
 Экспорт проверенных тренировок за период включительно:
 
 ```sh
-uv run garmin_train.py export 2026-11-01 2026-12-31 strength.csv
+uv run app.py export 2026-11-01 2026-12-31 strength.csv
 ```
 
 ## Каталог упражнений
@@ -94,12 +94,12 @@ uv run garmin_train.py export 2026-11-01 2026-12-31 strength.csv
 код, основные и дополнительные мышцы и синонимы (`aliases`, через `|`).
 
 ```sh
-uv run garmin_train.py catalog
-uv run garmin_train.py catalog --sort muscle
-uv run garmin_train.py catalog --muscle широчайшие
-uv run garmin_train.py catalog "молитва" --muscle ABS
-uv run garmin_train.py catalog --sort muscle | less
-uv run garmin_train.py catalog --tsv > catalog.tsv
+uv run app.py catalog
+uv run app.py catalog --sort muscle
+uv run app.py catalog --muscle широчайшие
+uv run app.py catalog "молитва" --muscle ABS
+uv run app.py catalog --sort muscle | less
+uv run app.py catalog --tsv > catalog.tsv
 ```
 
 По умолчанию каталог выводится таблицей с переносом длинных строк. `--sort muscle`
@@ -122,7 +122,7 @@ uv run garmin_train.py catalog --tsv > catalog.tsv
    выполнения**, укажи число подходов, включая записанную разминку, и подбери коды:
 
    ```sh
-   uv run garmin_train.py catalog squat
+   uv run app.py catalog squat
    ```
 
    Можно указать только категорию, например `SQUAT`. Если эквивалента нет, не
@@ -132,14 +132,14 @@ uv run garmin_train.py catalog --tsv > catalog.tsv
 2. Синхронизируй часы. Узнай ID тренировки:
 
    ```sh
-   uv run garmin_train.py activities
+   uv run app.py activities
    ```
 
 3. Посмотри предложения без записи, затем открой редактор:
 
    ```sh
-   uv run garmin_train.py review ID program.toml --preview
-   uv run garmin_train.py review ID program.toml
+   uv run app.py review ID program.toml --preview
+   uv run app.py review ID program.toml
    ```
 
    При совпадении количества утилита предлагает упражнения по порядку. Если
@@ -153,7 +153,7 @@ uv run garmin_train.py catalog --tsv > catalog.tsv
 4. Выгрузи проверенные утилитой тренировки за период включительно:
 
    ```sh
-   uv run garmin_train.py export 2026-11-01 2026-12-31 strength.csv
+   uv run app.py export 2026-11-01 2026-12-31 strength.csv
    ```
 
    CSV содержит по строке на рабочий подход, включая твоё название, фактические
@@ -165,7 +165,7 @@ uv run garmin_train.py catalog --tsv > catalog.tsv
 ## Откат
 
 Перед записью утилита выводит путь к резервной копии. Чтобы вернуть подходы и
-заметку, запусти `uv run garmin_train.py restore ПУТЬ_К_КОПИИ` и введи `restore`.
+заметку, запусти `uv run app.py restore ПУТЬ_К_КОПИИ` и введи `restore`.
 Если Garmin уже содержит другие изменения, утилита откажется их затирать.
 Откат также восстанавливает локальную запись в `programs/workouts/`.
 Токены и резервные копии остаются в `~/.local/share/garmin-train/`

@@ -11,7 +11,8 @@ from unittest.mock import patch
 from garminconnect import Garmin, GarminConnectConnectionError
 from garminconnect.exercises import EXERCISES
 
-import garmin_train
+import app
+from garmin_train import garmin, handlers, programs, storage
 
 ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"
@@ -83,7 +84,7 @@ class WorkflowTest(unittest.TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
         self.workouts = self.root / "checkout" / "programs" / "workouts"
-        self.enterContext(patch.object(garmin_train, "WORKOUTS_DIR", self.workouts))
+        self.enterContext(patch.object(storage, "WORKOUTS_DIR", self.workouts))
         programs = self.workouts.parent
         programs.mkdir(parents=True)
         (programs / "pull.txt").write_text(
@@ -92,15 +93,15 @@ class WorkflowTest(unittest.TestCase):
         (programs / "legs.txt").write_text(
             "# Ноги\nСгибание ног сидя — 5 подходов\n", encoding="utf-8",
         )
-        self.enterContext(patch.object(garmin_train, "PROGRAMS_DIR", programs))
+        self.enterContext(patch.object(storage, "PROGRAMS_DIR", programs))
         self.transport = GarminTransport(self.root)
         self.enterContext(patch.dict("os.environ", {"GARMIN_TRAIN_HOME": directory}))
-        self.enterContext(patch.object(garmin_train, "connect", side_effect=lambda _: self.transport.api))
+        self.enterContext(patch.object(handlers, "connect", side_effect=lambda _: self.transport.api))
 
     def cli(self, *argv, answers=""):
         out, err = io.StringIO(), io.StringIO()
         with patch("sys.stdin", io.StringIO(answers)), redirect_stdout(out), redirect_stderr(err):
-            code = garmin_train.main(list(map(str, argv)))
+            code = app.main(list(map(str, argv)))
         return code, out.getvalue(), err.getvalue()
 
     def backups(self):
@@ -326,7 +327,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.transport.writes, [SETS])
 
     def test_programs_and_unknown_program_do_not_connect_to_garmin(self):
-        with patch.object(garmin_train, "connect", side_effect=AssertionError("Garmin не нужен")):
+        with patch.object(handlers, "connect", side_effect=AssertionError("Garmin не нужен")):
             code, out, err = self.cli("programs")
             self.assertEqual(code, 0, err)
             self.assertEqual(out.splitlines(), ["legs", "pull"])
@@ -385,11 +386,11 @@ class CatalogTest(unittest.TestCase):
     def cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            status = garmin_train.main(["catalog", *args])
+            status = app.main(["catalog", *args])
         return status, out.getvalue(), err.getvalue()
 
     def test_full_catalog_is_browsable_without_sign_in(self):
-        with patch.object(garmin_train, "connect", side_effect=AssertionError("Каталог не требует входа")):
+        with patch.object(handlers, "connect", side_effect=AssertionError("Каталог не требует входа")):
             code, out, err = self.cli("--tsv")
         self.assertEqual(code, 0, err)
         rows = list(csv.reader(io.StringIO(out), delimiter="\t"))
@@ -420,7 +421,7 @@ class CatalogTest(unittest.TestCase):
         code, out, err = self.cli("скручивания с гантелями", "--tsv")
         self.assertEqual(code, 0, err)
         self.assertIn("BENCH_PRESS/DUMBBELL_FLOOR_PRESS\tЖим гантелей лёжа на полу", out)
-        _, exercises, _ = garmin_train.parse_text_program(
+        _, exercises, _ = programs.parse_text_program(
             "Жим гантелей лёжа на полу\nСкручивания с гантелями\n", "Верх", {},
         )
         self.assertEqual(exercises[0].code, ("BENCH_PRESS", "DUMBBELL_FLOOR_PRESS"))
@@ -461,21 +462,21 @@ class LoginTest(unittest.TestCase):
             patch.object(first.client, "login", side_effect=sign_in) as login,
             patch.object(first.client, "dump", side_effect=persist) as save,
             patch.object(first, "_load_profile_and_settings"),
-            patch.object(garmin_train, "Garmin", return_value=first),
+            patch.object(garmin, "Garmin", return_value=first),
             patch("sys.stdin.isatty", return_value=True),
             patch("builtins.input", return_value="user@example.test"),
-            patch.object(garmin_train, "getpass", return_value="password"),
+            patch.object(garmin, "getpass", return_value="password"),
         ):
-            garmin_train.connect(root)
+            garmin.connect(root)
         login.assert_called_once()
 
         with (
             patch.object(resumed, "_load_profile_and_settings"),
-            patch.object(garmin_train, "Garmin", return_value=resumed),
+            patch.object(garmin, "Garmin", return_value=resumed),
             patch("sys.stdin.isatty", return_value=False),
             patch("builtins.input", side_effect=AssertionError("Повторный вход запросил пароль")),
         ):
-            self.assertEqual(garmin_train.connect(root).client.di_refresh_token, "refresh-token")
+            self.assertEqual(garmin.connect(root).client.di_refresh_token, "refresh-token")
 
 
 if __name__ == "__main__":
