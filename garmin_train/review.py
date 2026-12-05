@@ -1,9 +1,12 @@
 import sys
 from dataclasses import replace
+from datetime import date
+from math import isfinite
 from uuid import uuid4
 
 from garmin_train.activity import (
     apply_program,
+    exercise_code,
     kg,
     parse_integer,
     parse_measurements,
@@ -83,6 +86,7 @@ def review(repository, root, activity_id, program, preview):
             return
         activity_id = int(items[0]["activityId"])
     title, day, before = repository.read_activity(activity_id)
+    prior = None if preview else files.read_workout(root, activity_id)
     if program is None:
         print(tr("Selected workout: {day} · {title} ({activity_id})",
                  day=day, title=terminal_text(title), activity_id=activity_id))
@@ -92,11 +96,10 @@ def review(repository, root, activity_id, program, preview):
             lines.append(line)
         program = "\n".join(lines)
 
-    aliases = numbered = None
-    aliases_dirty = False
+    numbered = None
+    alias_updates = {}
     if isinstance(program, str):
-        aliases = files.read_aliases(root)
-        program, exercises, numbered = parse_text_program(program, title, aliases)
+        program, exercises, numbered = parse_text_program(program, title, files.read_aliases(root))
     else:
         program, exercises = program
     assignments = propose(before, exercises, numbered)
@@ -125,7 +128,7 @@ def review(repository, root, activity_id, program, preview):
                 rows[i] = row | changes
             name = "?" if choice is None else exercises[choice - 1].name if choice else tr("keep Garmin label")
             print(tr("  Set {number}: {recorded} → {name}; reps {reps}, kg {weight}",
-                     number=number, recorded=terminal_text(recorded_name(row)), name=terminal_text(name),
+                     number=number, recorded=terminal_text(recorded_name(row) or tr("Unknown")), name=terminal_text(name),
                      reps=terminal_text(_shown_measurement(row.get("repetitionCount"), rows[i].get("repetitionCount"))),
                      weight=_shown_measurement(kg(row.get("weight")), kg(rows[i].get("weight")))))
         if None in assignments.values():
@@ -154,13 +157,7 @@ def review(repository, root, activity_id, program, preview):
                 if len(command) != 3 or not 1 <= (choice := parse_integer(command[1], error)) <= len(exercises):
                     raise ValueError(tr(error))
                 code = parse_code(command[2], tr("Exercise {number}", number=choice))
-                key = normalize(exercises[choice - 1].name)
-                if aliases is None:
-                    aliases = files.read_aliases(root)
-                alias = format_code(code)
-                if aliases.get(key) != alias:
-                    aliases[key] = alias
-                    aliases_dirty = True
+                alias_updates[normalize(exercises[choice - 1].name)] = format_code(code)
                 exercises[choice - 1] = replace(exercises[choice - 1], code=code)
                 show()
                 continue
@@ -181,23 +178,114 @@ def review(repository, root, activity_id, program, preview):
         except (ValueError, ArithmeticError) as exc:
             print(tr("Error: {message}", message=terminal_text(exc)), file=sys.stderr)
 
-    prior = files.read_workout(root, activity_id)
     save_update(repository, root, activity_id, before, after, day=day, program=program, names=names, prior=prior)
-    if aliases_dirty:
-        files.save_aliases(root, aliases)
+    if alias_updates:
+        files.save_aliases(root, alias_updates)
+
+
+def _number_or_none(value):
+    return value is None or type(value) is int or (type(value) is float and isfinite(value))
+
+
+def _validate_prior(prior, activity_id):
+    if prior is None:
+        return
+    if (type(prior["activity_id"]) is not int or prior["activity_id"] != activity_id
+            or not isinstance(prior["program"], str) or not isinstance(prior["sets"], list)):
+        raise ValueError("Invalid workout log")
+    date.fromisoformat(prior["date"])
+    for number, name, reps, weight, duration in prior["sets"]:
+        if (type(number) is not int or not isinstance(name, str)
+                or not all(map(_number_or_none, (reps, weight, duration)))):
+            raise ValueError("Invalid workout log row")
+    if "label_keys" in prior:
+        keys = prior["label_keys"]
+        if (not isinstance(keys, list) or len(keys) != len(prior["sets"])
+                or any(key is not None and (not isinstance(key, list) or len(key) != 4
+                       or any(type(part) not in (int, str, type(None)) for part in key)) for key in keys)):
+            raise ValueError("Invalid workout log labels")
+
+
+def _backup_values(state):
+    rows = state["sets"]["exerciseSets"]
+    if not isinstance(state["description"], str) or not isinstance(rows, list):
+        raise ValueError("Invalid workout snapshot")
+    for row in rows:
+        if not all(_number_or_none(row.get(field)) for field in ("repetitionCount", "weight")):
+            raise ValueError("Invalid recorded measurements")
+        exercises = row.get("exercises")
+        if exercises is not None and (not isinstance(exercises, list) or any(
+            any(ex.get(field) is not None and not isinstance(ex[field], str) for field in ("category", "name"))
+            or not _number_or_none(ex.get("probability"))
+            for ex in exercises
+        )):
+            raise ValueError("Invalid recorded exercises")
+    return snapshot_values(state)
+
+
+def _read_backup(backup_path):
+    backup = files.read_json(backup_path)
+    activity_id = backup.get("activity_id") if isinstance(backup, dict) else None
+    if type(activity_id) is not int or activity_id < 1:
+        raise ValueError(tr("Invalid activity ID in the backup."))
+    try:
+        before, after, prior = backup["before"], backup["after"], backup["prior"]
+        revision = backup.get("revision")
+        if revision is not None and not isinstance(revision, str):
+            raise ValueError("Invalid backup revision")
+        before_values, after_values = _backup_values(before), _backup_values(after)
+        # Edits never add, remove, or move recorded sets.
+        if ([row[:5] for row in before_values] != [row[:5] for row in after_values]
+                or not any(row[0] == "ACTIVE" for row in before_values)):
+            raise ValueError("Invalid recorded sets")
+        _validate_prior(prior, activity_id)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(tr("Invalid workout data in the backup.")) from exc
+    return activity_id, before, after, prior, revision, before_values, after_values
+
+
+def _exercise_values(row):
+    return [exercise | {"name": exercise_code(exercise)[1]} for exercise in row.get("exercises") or []]
+
+
+def _restore_state(current, before, after, conflict):
+    sets = current["sets"]
+    rows = []
+    for row, original, changed in zip(
+        sets["exerciseSets"], before["sets"]["exerciseSets"], after["sets"]["exerciseSets"], strict=True,
+    ):
+        restored = row
+        for field, comparable in (
+            ("repetitionCount", lambda item: item.get("repetitionCount")),
+            ("weight", lambda item: kg(item.get("weight"))),
+            ("exercises", _exercise_values),
+        ):
+            old, new = comparable(original), comparable(changed)
+            if old == new:
+                continue
+            actual = comparable(row)
+            if actual == old:
+                continue
+            if actual != new:
+                raise ValueError(tr(conflict))
+            if restored is row:
+                restored = row.copy()
+            if field in original:
+                restored[field] = original[field]
+            else:
+                restored.pop(field, None)
+        rows.append(restored)
+    return {"sets": sets | {"exerciseSets": rows}, "description": before["description"]}
 
 
 def restore(repository, root, backup_path):
-    backup = files.read_json(backup_path)
-    activity_id = backup["activity_id"]
-    if type(activity_id) is not int or activity_id < 1:
-        raise ValueError(tr("Invalid activity ID in the backup."))
-    before, after = backup["before"], backup["after"]
+    activity_id, before, after, prior, revision, before_values, after_values = _read_backup(backup_path)
     title, day, current = repository.read_activity(activity_id)
-    if (snapshot_values(current) not in (snapshot_values(before), snapshot_values(after))
+    conflict = "The workout changed after this update. Restoring could overwrite those changes."
+    if (snapshot_values(current) not in (before_values, after_values)
             or current["description"] not in (before["description"], after["description"])):
-        raise ValueError(tr("The workout changed after this update. Restoring could overwrite those changes."))
-    prior, revision = backup["prior"], backup.get("revision")
+        raise ValueError(tr(conflict))
+    restored = _restore_state(current, before, after, conflict)
     journal = files.read_workout(root, activity_id)
     log_error = "The local workout log does not match this backup. Restoring could overwrite newer changes."
     if journal != prior and (revision is None or journal is None or journal.get("revision") != revision):
@@ -209,6 +297,6 @@ def restore(repository, root, backup_path):
     with files.lock_workout(root, activity_id):
         if files.read_workout(root, activity_id) != journal:
             raise ValueError(tr(log_error))
-        _write_and_check(repository, activity_id, current, before)
+        _write_and_check(repository, activity_id, current, restored)
         files.save_workout(root, activity_id, prior)
     print(tr("Garmin confirmed the original sets and note."))

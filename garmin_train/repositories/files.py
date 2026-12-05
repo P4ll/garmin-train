@@ -25,7 +25,8 @@ def _program_files():
 
 
 def list_programs():
-    return _program_files().keys()
+    return (path if Path(name).suffix.lower() in (".txt", ".toml") else name
+            for name, path in _program_files().items())
 
 
 def read_saved_program(name):
@@ -45,7 +46,7 @@ def read_toml(path):
 
 
 def write_program(path, text):
-    with path.open("x", encoding="utf-8", newline="\n") as file:
+    with _new_file(path, "utf-8") as file:
         file.write(text)
 
 
@@ -79,26 +80,32 @@ def read_aliases(root):
     return read_json(path) if path.is_file() else {}
 
 
-def save_aliases(root, aliases):
-    _save_json(root, aliases, "aliases-", root / "aliases.json")
+def save_aliases(root, updates):
+    with _lock(root / ".aliases.lock"):
+        aliases = read_aliases(root) | updates
+        _save_json(root, aliases, "aliases-", root / "aliases.json")
+
+
+def lock_workout(root, activity_id):
+    return _lock(root / "workouts" / f".{activity_id}.lock",
+                 "Another command is saving or restoring this workout. Try again when it finishes.")
 
 
 @contextmanager
-def lock_workout(root, activity_id):
-    directory = root / "workouts"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _lock(path, busy=None):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Keep the lock file so another process always locks the same inode.
-    with (directory / f".{activity_id}.lock").open("a+b") as lock:
+    with path.open("a+b") as lock:
         try:
             if os.name == "nt":
                 lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if busy is None else msvcrt.LK_NBLCK, 1)
             else:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, fcntl.LOCK_EX if busy is None else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+            if busy is None or exc.errno not in (errno.EACCES, errno.EAGAIN):
                 raise
-            raise ValueError(tr("Another command is saving or restoring this workout. Try again when it finishes.")) from exc
+            raise ValueError(tr(busy)) from exc
         yield
 
 
@@ -125,13 +132,14 @@ def workout_logs(root):
         yield read_json(path)
 
 
-def write_csv(path, rows):
+@contextmanager
+def _new_file(path, encoding):
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",
+        with tempfile.NamedTemporaryFile(mode="w", encoding=encoding, newline="",
                                          dir=path.parent, delete=False) as file:
             temporary = Path(file.name)
-            csv.writer(file).writerows(rows)
+            yield file
             file.flush()
             os.fsync(file.fileno())
         # Publish only the complete file, without replacing a concurrently created destination.
@@ -139,3 +147,8 @@ def write_csv(path, rows):
     finally:
         if temporary is not None:
             temporary.unlink()
+
+
+def write_csv(path, rows):
+    with _new_file(path, "utf-8-sig") as file:
+        csv.writer(file).writerows(rows)

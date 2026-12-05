@@ -65,6 +65,9 @@ def parse_text_program(text, title, aliases):
                 line = line[index.end():]
             match = SET_COUNT.search(line)
             count = int(match["bare"] or match["count"]) if match else None
+            if not index and not match and re.match(r"^\d+\s", line):
+                raise ValueError(tr("Line {number}: write a single set number as '1.' or add a set count.",
+                                    number=number))
             name = line[:match.start()].strip() if match else line
             key, code = normalize(name), None
         if NOTE_START in name or NOTE_END in name or (key is not None and (not key or name.startswith("#"))):

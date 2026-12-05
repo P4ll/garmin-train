@@ -22,7 +22,7 @@ def _recorded_code(row):
 
 
 def recorded_name(row):
-    return "/".join(filter(None, _recorded_code(row))) or tr("Unknown")
+    return "/".join(filter(None, _recorded_code(row)))
 
 
 def set_label_key(row):

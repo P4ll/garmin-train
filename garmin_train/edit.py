@@ -80,6 +80,7 @@ def _measurement(value):
 
 def edit_workout(repository, root, activity_id):
     title, day, before = repository.read_activity(activity_id)
+    prior = read_workout(root, activity_id)
     aliases = read_aliases(root)
     original = before["sets"]["exerciseSets"]
     active = [i for i, row in enumerate(original) if row["setType"] == "ACTIVE"]
@@ -94,7 +95,8 @@ def edit_workout(repository, root, activity_id):
             row = rows[i]
             changed = "*" if row != original[i] else " "
             reps, weight = _measurement(row.get("repetitionCount")), _measurement(kg(row.get("weight")))
-            print(f"{number:>6} {changed} {reps:>5}  {weight:>7}  {terminal_text(_label(row, name_key))}")
+            label = _label(row, name_key) or tr("Unknown")
+            print(f"{number:>6} {changed} {reps:>5}  {weight:>7}  {terminal_text(label)}")
         print(tr("SETS [SEARCH] — pick an exercise (e.g. 1-3 or 1, 3), measure SETS REPS [KG] — "
                  "edit measurements (. keep, - clear)."))
         print(tr("show — preview, save — write to Garmin, q — quit."))
@@ -112,7 +114,6 @@ def edit_workout(repository, root, activity_id):
                           if rows[i] is not original[i] and recorded_name(rows[i]) != recorded_name(original[i])}
             description = without_note_sets(before["description"], relabelled)
             after = {"sets": before["sets"] | {"exerciseSets": rows}, "description": description}
-            prior = read_workout(root, activity_id)
             program = prior["program"] if prior is not None else title
             previous = {}
             if prior is not None and "label_keys" in prior:

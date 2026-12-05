@@ -78,7 +78,7 @@ Lat Pull-down — 2 sets
 .
 ```
 
-From `3×8` the tool reads only the set count (`3`); `3 sets` and `— 3` also work. Leave out the count if the assignment is unambiguous. To assign specific **recorded working sets** rather than rely on order, start every line with a set number, range, or list:
+From `3×8` the tool reads only the set count (`3`); `3 sets` and `— 3` also work. Leave out the count if the assignment is unambiguous. To assign specific **recorded working sets** rather than rely on order, start every line with a set number (write `1.` rather than `1`), range, or list:
 
 ```text
 1. Warm-up
@@ -93,6 +93,7 @@ Use either recorded set numbers or set counts in the same program, not both.
 ### Use a saved text program
 
 `--program back` loads [programs/back.txt](programs/back.txt). `--program programs/back.txt` does the same by path, which also works for files outside `programs/`. To save your own program, use the pasted-text format in a UTF-8 `.txt` file, **without** a final period line. Place it in `programs/` to select it by name without the `.txt` extension.
+If the name itself ends in `.txt` or `.toml`, `programs` prints the full path instead; pass that path.
 
 ### Use a TOML program
 
@@ -191,7 +192,7 @@ When you enter `save`, the tool prints the backup path **before** writing to Gar
 uv run app.py restore 'creds/backups/BACKUP-FILE.json'
 ```
 
-Check the ID in the prompt and type `restore`. This restores the original sets and note, as well as the previous local log entry (or removes it if there wasn't one). If the current data doesn't match the corresponding values from before or after the edit in the backup, the tool won't overwrite it.
+Check the ID in the prompt and type `restore`. This reverses the changes to sets and notes, and restores the previous local log entry (or removes it if there wasn't one). It leaves untouched set fields as they are and refuses to overwrite conflicting changes.
 The tool also refuses the rollback if the local log no longer matches the backup. A backup from an older version cannot overwrite a different log entry if the tool cannot verify which save created it.
 Only one command using the same local data directory can save or restore a given workout at a time. This does not lock the activity in Garmin Connect itself.
 

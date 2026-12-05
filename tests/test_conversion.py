@@ -2,6 +2,8 @@ import tomllib
 
 import pytest
 
+from garmin_train.repositories import files
+
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
@@ -52,6 +54,7 @@ def test_convert_numbered_sets_follows_set_order_and_rejoins_adjacent_ranges(run
 
 
 @pytest.mark.parametrize(("text", "message"), [
+    ("2 Goblet Squat\n", "write a single set number"),
     ("Goblet Squat\n", "Add a set count"),
     ("2–3 Goblet Squat\n", "exactly once"),
     ("1–3 Goblet Squat\n3–4 Lat Pull-down\n", "exactly once"),
@@ -98,3 +101,20 @@ def test_convert_rejects_unsupported_destination_and_does_not_overwrite(run_cli,
     code, _, err = run_cli("convert", source, target)
     assert code == 1 and str(target) in err
     assert target.read_text(encoding="utf-8") == "do not overwrite"
+
+
+def test_convert_never_publishes_a_partial_program(run_cli, tmp_path, monkeypatch):
+    source, target = tmp_path / "program.txt", tmp_path / "program.toml"
+    source.write_text("Goblet Squat — 3 sets\n", encoding="utf-8")
+
+    def fail_to_sync(_):
+        raise OSError("Disk full")
+
+    with monkeypatch.context() as context:
+        context.setattr(files.os, "fsync", fail_to_sync)
+        code, _, err = run_cli("convert", source, target)
+    assert code == 1 and "Disk full" in err
+    assert list(tmp_path.iterdir()) == [source]
+    code, _, err = run_cli("convert", source, target)
+    assert code == 0, err
+    assert tomllib.loads(target.read_text(encoding="utf-8"))["exercises"][0]["sets"] == 3

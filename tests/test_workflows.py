@@ -34,8 +34,11 @@ def recorded_rows(count):
 
 
 class GarminTransport:
-    def __init__(self, root, count=5):
+    def __init__(self, root, count=5, activity_id=ID):
         self.root = root
+        self.id = activity_id
+        self.activity = f"/activity-service/activity/{activity_id}"
+        self.sets = f"{self.activity}/exerciseSets"
         self.rows = recorded_rows(count)
         self.description = "My note\n"
         self.writes = []
@@ -45,29 +48,30 @@ class GarminTransport:
         self.api.connectapi = self.get
         self.api.client.put = self.put
         self.activity_queries = []
-        self.activities = [{"activityId": ID, "activityName": "Strength workout", "startTimeLocal": "2026-12-02T00:00:00"}]
+        self.activities = [{"activityId": activity_id, "activityName": "Strength workout",
+                            "startTimeLocal": "2026-12-02T00:00:00"}]
 
     def get(self, url, params=None):
         if url == self.api.garmin_connect_activities:
             self.activity_queries.append(params)
             return deepcopy(self.activities)
-        if url == ACTIVITY:
+        if url == self.activity:
             return {"activityName": "Strength workout", "description": self.description,
                     "activityTypeDTO": {"typeKey": "strength_training"},
                     "summaryDTO": {"startTimeLocal": "2026-12-02T00:00:00.0"}}
-        if url == SETS:
-            return {"activityId": ID, "exerciseSets": deepcopy(self.rows)}
+        if url == self.sets:
+            return {"activityId": self.id, "exerciseSets": deepcopy(self.rows)}
         raise AssertionError(url)
 
     def put(self, host, url, *, json, api):
         if not list((self.root / "backups").glob("*.json")):
             raise AssertionError("Write attempted before backup")
         self.writes.append(url)
-        if url == SETS and int(json["activityId"]) == ID:
+        if url == self.sets and int(json["activityId"]) == self.id:
             self.rows = deepcopy(json["exerciseSets"])
             if self.corrupt_weight:
                 self.rows[0]["weight"] = 13
-        elif url == ACTIVITY and int(json["activityId"]) == ID:
+        elif url == self.activity and int(json["activityId"]) == self.id:
             if self.fail_note:
                 raise GarminConnectConnectionError("Could not save the note")
             self.description = json["description"]
@@ -244,6 +248,22 @@ class TestWorkflow:
         assert "No changes to save." in out
         assert not self.transport.writes
         assert not self.backups()
+
+    @pytest.mark.parametrize("lang", ["en", "ru"])
+    @pytest.mark.parametrize("command", ["edit", "review"])
+    def test_unknown_exercise_renders_in_the_editor_but_stays_blank_in_csv(self, lang, command):
+        self.transport.rows[0]["exercises"] = []
+        args, answers = ("--lang", lang, command, ID), "measure 1 11\nsave\n"
+        if command == "review":
+            args += ("--program", EXAMPLE)
+            answers = "1 0 11\nsave\n"
+        code, out, err = self.cli(*args, answers=answers)
+        assert code == 0, err
+        assert ("Неизвестно" if lang == "ru" else "Unknown") in out
+        path = self.root / "unknown.csv"
+        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            assert next(csv.DictReader(file))["exercise"] == ""
 
     def test_preview_and_cancel_never_save(self):
         code, out, _ = self.cli("review", ID, "--program", EXAMPLE, "--preview")
@@ -425,6 +445,67 @@ class TestWorkflow:
         assert not self.transport.writes
         assert len(self.backups()) == 1
 
+    def test_review_refuses_to_save_over_a_journal_changed_during_preview(self):
+        args = ("review", ID, "--program", EXAMPLE)
+        assert self.cli(*args, answers="save\n")[0] == 0
+        self.transport.writes.clear()
+        newer = self.root / "newer.toml"
+        newer.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
+        real_input = input
+
+        def save_newer_then_save(_):
+            with patch("builtins.input", real_input):
+                code, _, err = self.cli("review", ID, "--program", newer, answers="save\n")
+            assert code == 0, err
+            return "save"
+
+        with patch("builtins.input", save_newer_then_save):
+            code, _, err = self.cli(*args)
+        assert code == 1 and "local workout log changed" in err
+        assert files.read_workout(self.root, ID)["program"] == "Lower B"
+        assert not self.transport.writes
+        assert len(self.backups()) == 2
+
+    @pytest.mark.parametrize("damage", ["prior", "prior_row", "sets", "measurement"])
+    def test_restore_rejects_corrupt_backup_without_touching_garmin_or_log(self, damage):
+        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
+        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
+        journal = files.read_workout(self.root, ID)
+        backups = [(path, files.read_json(path)) for path in self.backups()]
+        (path, backup), = [item for item in backups if item[1]["revision"] == journal["revision"]]
+        if damage == "prior":
+            backup["prior"] = []
+        elif damage == "prior_row":
+            backup["prior"]["sets"][0][1] = None
+        elif damage == "sets":
+            backup["before"]["sets"]["exerciseSets"] = [None]
+        else:
+            backup["before"]["sets"]["exerciseSets"][0]["repetitionCount"] = "eight"
+        path.write_text(json.dumps(backup), encoding="utf-8")
+        self.transport.writes.clear()
+        code, out, err = self.cli("restore", path, answers="restore\n")
+        assert code == 1 and "Invalid workout data in the backup" in err
+        assert "Type restore" not in out
+        assert not self.transport.writes
+        assert files.read_workout(self.root, ID) == journal
+
+    @pytest.mark.parametrize("changed_set", [0, 6])
+    def test_restore_does_not_overwrite_new_exercise_probabilities(self, changed_set):
+        original = deepcopy(self.transport.rows)
+        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
+        backup, = self.backups()
+        self.transport.rows[changed_set]["exercises"][0]["probability"] = 95
+        self.transport.writes.clear()
+        code, _, err = self.cli("restore", backup, answers="restore\n")
+        if changed_set == 0:
+            assert code == 1 and "Restoring could overwrite those changes" in err
+            assert not self.transport.writes
+        else:
+            assert code == 0, err
+            original[changed_set]["exercises"][0]["probability"] = 95
+            assert self.transport.rows == original
+            assert files.read_workout(self.root, ID) is None
+
     def test_restore_refuses_when_only_the_most_likely_exercise_changed(self):
         candidates = [
             {"category": "SQUAT", "name": "GOBLET_SQUAT", "probability": 80},
@@ -590,6 +671,25 @@ class TestWorkflow:
             ["BARBELL_HACK_SQUAT"] * 2 + ["LEG_PRESS"] * 3
         )
 
+    def test_review_keeps_aliases_learned_in_two_open_editors(self):
+        other = GarminTransport(self.root, activity_id=ID + 1)
+        real_input = input
+        answers = iter(("First lift", ".", "code 1 SQUAT/GOBLET_SQUAT", "save"))
+
+        def save_other_before_saving(*_):
+            answer = next(answers)
+            if answer == "save":
+                with (patch("builtins.input", real_input),
+                      patch.object(handlers, "_connect", return_value=garmin.GarminRepository(other.api))):
+                    code, _, err = self.cli("review", ID + 1, answers="Second lift\n.\ncode 1 SQUAT/LEG_PRESS\nsave\n")
+                assert code == 0, err
+            return answer
+
+        with patch("builtins.input", save_other_before_saving):
+            code, _, err = self.cli("review", ID)
+        assert code == 0, err
+        assert files.read_aliases(self.root) == {"first lift": "SQUAT/GOBLET_SQUAT", "second lift": "SQUAT/LEG_PRESS"}
+
     def test_review_uncounted_program_requires_assignment_when_not_unique(self):
         self.transport = GarminTransport(self.root, count=3)
         text = "Goblet Squat\nClose-Grip Barbell Bench Press\n.\n"
@@ -677,6 +777,19 @@ class TestWorkflow:
             assert code == 1
             assert "missing.txt" in err
 
+    @pytest.mark.parametrize("name", ["upper.toml", "upper.txt"])
+    def test_programs_lists_a_usable_path_when_the_name_looks_like_a_file(self, monkeypatch, name):
+        saved = files.PROGRAMS_DIR / f"{name}.txt"
+        saved.write_text("# Saved program\nGoblet Squat — 5 sets\n", encoding="utf-8")
+        monkeypatch.chdir(self.root)
+        (self.root / name).write_text("Not the listed program", encoding="utf-8")
+        code, out, err = self.cli("programs")
+        assert code == 0, err
+        path = next(line for line in out.splitlines() if line.endswith(f"{name}.txt"))
+        code, out, err = self.cli("review", ID, "--program", path, "--preview")
+        assert code == 0, err
+        assert "→ Saved program" in out
+
     def test_review_latest_with_a_saved_program_loads_preview_and_saves_exact_exercise_name(self):
         code, out, err = self.cli("review", "latest", "--program", "legs", "--preview")
         assert code == 0, err
@@ -722,6 +835,7 @@ class TestWorkflow:
         assert not self.transport.writes
 
     @pytest.mark.parametrize(("text", "error"), [
+        ("2 Goblet Squat\n", "write a single set number"),
         ("1–3 Goblet Squat\n3, 5 Lat Pull-down\n", "Set 3 is listed more than once"),
         ("1–6 Goblet Squat\n", "Set 6 does not exist"),
         ("5–1 Goblet Squat\n", "Invalid set number or range"),
