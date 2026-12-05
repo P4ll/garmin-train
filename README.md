@@ -1,212 +1,167 @@
 # garmin-train
 
-A local tool for Garmin strength workouts. Apply your program to recorded sets,
-save the edits to the same Garmin Connect activity, and export the results as
-CSV. Keep using your watch and recording workouts as usual.
+[Русская версия](readme_ru.md)
 
-## Installation
+Fix exercise labels in **recorded strength workouts** in Garmin Connect and export your saved sets to CSV. Record and sync your workout as usual, then check which exercises Garmin assigned to your sets. Edits update the existing Garmin activity; they don't create a duplicate.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/). It will
-select Python 3.12 or later and install the dependencies from `uv.lock`:
+## Getting started
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run these commands from the project root:
 
 ```sh
 uv sync --locked
+uv run app.py --help
 ```
 
-Run tests with `uv run --locked pytest`.
-Run the linter with `uv run --locked ruff check .`.
+`uv` selects Python 3.12 or newer and installs dependencies from `uv.lock`.
+The first time you connect to Garmin, enter your email, password, and verification code if prompted. The tool does not store your password. If Garmin issues a token, the tool saves it locally in `creds/tokens/garmin_tokens.json`. Sign in again when the session expires.
 
-## CLI language
+The CLI defaults to English. For Russian, put `--lang ru` **before the command**, as in `uv run app.py --lang ru activities`. This changes messages and catalog labels, not commands, input formats, or stored data. Use `-h` or `--help` for help, for example `uv run app.py review --help`.
 
-English (`en`) is the default. To use Russian (`ru`), put the global `--lang`
-option before the command:
+## Commands
 
-```sh
-uv run app.py --lang ru catalog
-```
+Put the command after `uv run app.py`.
 
-The language setting changes displayed messages, catalog exercise names, and
-muscle labels. It does not change commands, flags, accepted workout inputs, or
-stored data.
+| Command | What it does |
+| --- | --- |
+| `activities` | Lists up to 20 recent Garmin strength workouts with their IDs, start times, and names. |
+| `review ID FILE.toml [--preview]` | [Opens a specific workout](#edit-a-specific-workout) by ID. Matches sets to your TOML program and lets you correct exercises, reps, and weight. |
+| `latest [--preview]` | [Opens the latest strength workout](#edit-the-latest-workout-with-a-pasted-program) and asks you to paste your program. Updates exercise assignments and, when needed, the activity note. |
+| `programs` | Lists the saved `.txt` programs in `programs/`. |
+| `apply NAME [--preview]` | [Applies a saved program](#edit-the-latest-workout-with-a-saved-program) to the latest strength workout without asking you to paste it. |
+| `export START END FILE.csv` | [Exports sets to CSV](#export-for-analysis) by date from the local workout log. Does not connect to Garmin. |
+| `catalog [QUERY] [--muscle MUSCLE] [--sort name\|muscle] [--tsv]` | [Looks up Garmin exercises and codes](#exercise-catalog) without connecting to your account. |
+| `restore BACKUP_PATH` | [Rolls back saved edits](#undo-edits) from a backup after you confirm. |
 
-## Ready-made programs
+For `review`, `latest`, and `apply`, `--preview` shows the proposed set assignments and exits without saving. Omit the flag to open the editor. Nothing is written to Garmin until you enter `save`.
 
-Exercise lists live in `programs/`, for example [Back](programs/back.txt) and
-[Legs and Abs](programs/legs2.txt).
+## Edit a specific workout
 
-```sh
-uv run app.py programs
-uv run app.py apply back --preview
-uv run app.py apply back
-uv run app.py apply legs2
-```
+Say you want to fix yesterday's leg workout but have already synced a newer one. Use `review` with an activity ID: `latest` and `apply` always select the most recent strength workout and do not accept an ID.
 
-`apply` opens a preview of the selected program against your latest strength
-activity. Only `save` writes changes to Garmin; `q` cancels. Weight, reps,
-timing, and set count stay the same. If the number of recorded sets doesn't
-match the program, assign the exercises manually: the tool won't guess where
-the order shifted.
+1. **Find the workout.** Run `uv run app.py activities` and take the ID from the first column. If the workout isn't listed, open it in Garmin Connect and copy the number from the URL, for example `…/modern/activity/12345678901`.
+2. **Prepare your program.** Copy the [example](program.example.toml) with `cp program.example.toml program.toml`. List the exercises in the order you performed them, setting `name` and `sets` in each `[[exercises]]` block. Include warm-up sets if Garmin recorded them as working sets. Set `garmin` to a catalog code such as `SQUAT/GOBLET_SQUAT`, or use a category alone, such as `SQUAT`. If there's no matching code, omit `garmin`: your exercise name will appear in the activity note and CSV, and the exercise in Garmin's table will stay unchanged. If you already have a `.txt` program in `programs/`, copy its exercises and set counts into TOML; `review` does not read `.txt` files.
+3. **Preview the proposed edits.** Replace `12345678901` with your activity ID:
 
-To add a training day, put a UTF-8 `.txt` file in `programs/`. Use the same
-format as the text you paste into `latest`, but omit the final period: add a
-heading such as `# Legs`, then one exercise per line, for example
-`Leg Press — 4 sets`. Pass the filename without `.txt` to `apply`.
+   ```sh
+   uv run app.py review 12345678901 program.toml --preview
+   ```
 
-## Apply a text program to your latest strength workout
+   If the number of working sets matches the program, the tool assigns exercises in program order. Check the assignments if you performed them in a different order. If the counts don't match, assign the sets marked `?` before saving. `review` does not add sets from the program or change timing, rest periods, or set durations.
+4. **Open the editor and save.** Run the same command without `--preview`:
 
-Sync your watch and run:
+   ```sh
+   uv run app.py review 12345678901 program.toml
+   ```
+
+   At the `>` prompt, use the numbers shown in the editor, not the line numbers in the TOML file:
+
+   | Input | Result |
+   | --- | --- |
+   | `4 2` | Assign exercise 2 from your program to set 4. |
+   | `4 2 10 22.5` | Do the same and set 10 reps at 22.5 kg. |
+   | `4 0 . -` | Keep the original Garmin exercise (`0`) and rep count (`.`), but clear the weight (`-`). |
+   | `show` | Show the current edits. |
+   | `save` | Create a backup and write edits to Garmin. |
+   | `q` | Quit without saving. |
+
+   Wait for Garmin to confirm the update. Once saved, the workout is added to the local log and can be exported.
+
+## Edit the latest workout with a pasted program
+
+Sync your watch, then run:
 
 ```sh
 uv run app.py latest
 ```
 
-On your first sign-in, enter your username, password, and, if Garmin asks,
-verification code in the terminal. The tool does not store your password.
-Later runs use the local tokens in `creds/tokens/garmin_tokens.json`. Sign in
-again if Garmin no longer accepts the session.
-
-Paste the exercises in the order you performed them, one per line. The heading
-is optional. End your input with a period on its own line:
+Check the date and name of the selected workout. Paste one exercise per line in the order you performed them. The heading is optional. A line containing only a period ends the input:
 
 ```text
-# Upper Body A
-1. Bench Press — 3×8 at 60 kg
-2. Lat Pull-down — 2 sets
+# Upper Body
+Barbell Bench Press — 3×8 at 60 kg
+Lat Pull-down — 2 sets
 .
 ```
 
-`3×8`, `3 sets`, and `— 3` tell the tool how many recorded sets to assign to an
-exercise. If you omit a count and there is only one way to assign the sets,
-the tool infers the count from the recording. In `latest`, **set count,
-weight, reps, rest periods, and timing stay unchanged**, even if your text
-specifies different numbers.
+From `3×8`, the tool reads only the set count (`3`); you can also write `3 sets` or `— 3`. Leave the count out if the tool can infer the assignment unambiguously. `latest` does not change weight, reps, set counts, set timing or duration, or rest periods.
 
-Instead of counts, you can use **set numbers from the Garmin table**:
-`1. Warm-up`, `2–5 Lat Pull-down`, `6, 7, 8 T-Bar Row`. In this format, start
-every line with a number, a list of numbers, or a range. Assign any omitted sets
-manually. Duplicate and out-of-range set numbers are rejected.
+If your workout differed from the program order, you can specify **recorded working-set numbers** instead of counts:
 
-Check the assignments before saving. If the tool can't assign sets
-unambiguously, enter an exercise for each set marked `?`: `4 2` assigns
-exercise 2 to set 4; `4 0` keeps the original Garmin exercise. Enter `save` to
-write changes or `q` to cancel. `latest --preview` shows the result without
-writing anything.
+```text
+1. Warm-up
+2–5 Lat Pull-down
+6, 7, 8 T-Bar Row
+.
+```
 
-The tool looks for unambiguous matches in the local catalog. If an exercise
-doesn't match, find its code with `uv run app.py catalog "Barbell Bench Press"`
-and enter, for example, `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS` in the editor.
-The tool remembers the mapping after a successful save. If the catalog has no
-equivalent, your exercise name appears in the activity note and CSV, and the
-Garmin exercise field stays unchanged.
+Start each line with a number, range, or list. Omitted sets are marked `?`; duplicate and out-of-range numbers are rejected. In the editor, `4 2` assigns exercise 2 to set 4, and `4 0` keeps the original Garmin exercise. Review with `show`, then enter `save` or `q`.
 
-Export reviewed workouts for a date range, including both endpoints:
+## Edit the latest workout with a saved program
 
 ```sh
-uv run app.py export 2026-11-01 2026-12-31 strength.csv
+uv run app.py programs
+uv run app.py apply back --preview
+uv run app.py apply back
 ```
+
+`back` is the name of [programs/back.txt](programs/back.txt) without the extension. You can choose another program, such as [legs2](programs/legs2.txt). To add your own, save a UTF-8 `.txt` file in `programs/` with a heading such as `# Legs` and one exercise per line, for example `Leg Press — 4 sets`. **Do not** add a final line containing a period. Pass the filename without `.txt` to `apply`.
+
+`apply` uses the same editor as `latest`: weight, reps, and set durations stay unchanged. If the set counts don't match, assign the sets marked `?` yourself. Enter `save` to write the edits.
+
+## Export for analysis
+
+### All workouts saved with garmin-train
+
+```sh
+uv run app.py export 0001-01-01 9999-12-31 all-strength.csv
+```
+
+For a specific period, use `YYYY-MM-DD` dates. Both endpoints are included, based on the workout's local start date in Garmin:
+
+```sh
+uv run app.py export 2026-11-01 2026-11-30 november-strength.csv
+```
+
+Open the CSV in Excel, Google Sheets, or LibreOffice. Each row is one recorded working set. The columns are `date`, `activity_id`, `program`, `set` (set number), `exercise`, `reps`, `weight_kg`, and `duration_sec`. Unknown values are blank. For example, filter to one exercise to compare weight and reps over time.
+
+`export` reads only `creds/workouts/` (or `workouts/` inside `GARMIN_TRAIN_HOME`). A workout gets there after a successful `save` in `review`, `latest`, or `apply`. Previewing or quitting does not add a workout to the log, and later edits made directly in Garmin do not update it. If there are no saved workouts in the date range, no CSV is created. Use a new filename to export again: the command won't overwrite an existing file.
+
+### Full Garmin Connect history, including workouts you haven't edited
+
+The CLI does not download your entire account history. In Garmin Connect on the web, open **Activities → All Activities** and select **Export to CSV** at the bottom of the list. This is an activity summary, not a set-by-set export. For the original activity files, request an archive at [Garmin Account Data Management](https://www.garmin.com/account/datamanagement/) → **Export Your Data**. See [Garmin's export guide](https://support.garmin.com/en-US/?faq=W1TvTPW8JZ6LfJSfK512Q8).
 
 ## Exercise catalog
 
-[`exercises.tsv`](exercises.tsv) is the bilingual reference catalog in this
-repository. It contains a readable Russian name, the original Garmin titles
-in Russian and English, the exercise code, primary and secondary muscles, and
-synonyms (`aliases`, separated by `|`).
-
 ```sh
 uv run app.py catalog
-uv run app.py catalog --sort muscle
-uv run app.py catalog --muscle lats
-uv run app.py catalog "Kneeling Cable Crunch" --muscle ABS
-uv run app.py catalog --sort muscle | less
+uv run app.py catalog "Barbell Bench Press"
+uv run app.py catalog --muscle LATS --sort muscle
 uv run app.py catalog --tsv > catalog.tsv
 ```
 
-By default, the catalog prints a table that wraps long lines. `--sort muscle`
-groups exercises by their first primary muscle, and `--muscle` filters by any
-primary muscle. On narrow screens, the output uses one column instead of two.
-Use `--tsv` to import the catalog into a spreadsheet or another script. The
-TSV output keeps both the `Garmin (RU)` and `Garmin (EN)` columns.
+With no query, `catalog` shows the full catalog. You can search Russian and English names regardless of the CLI language. `--muscle` filters by the name or code of any primary muscle. `--sort name` (the default) sorts by exercise name; `--sort muscle` groups by the first primary muscle. `--tsv` produces tab-separated output and keeps both Garmin title columns.
 
-English output uses Garmin's English titles. Both languages remain searchable
-regardless of the display language. Automatic workout matching uses `name_ru`,
-the English title, and `aliases`, but not potentially incorrect names from
-`garmin_ru`. If there is more than one match, the tool doesn't choose for you.
+In `latest` and `apply`, the tool matches exercise names automatically only when the match is unambiguous. If there's no automatic match, look up the code with `catalog` and enter it **in the editor**, for example `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS` for exercise 1. The tool remembers the mapping after a successful `save`. If there's no Garmin equivalent, leave the exercise without a code: your name appears in the note and CSV, and the Garmin exercise field stays unchanged.
 
-The data comes from [Garmin's public exercise catalog](https://connect.garmin.com/web-data/exercises/Exercises.json)
-and its [Russian localization](https://connect.garmin.com/web-translations/exercise_types/exercise_types_ru.properties).
-Some Russian names were clarified by hand; the rest are based on Garmin's
-localization. If Garmin doesn't list muscles or a Russian translation, the
-corresponding field is blank. Entries without an English title use a name
-derived from the Garmin code.
+The catalog comes from [Garmin](https://connect.garmin.com/web-data/exercises/Exercises.json) and its [Russian localization](https://connect.garmin.com/web-translations/exercise_types/exercise_types_ru.properties). [exercises.tsv](exercises.tsv) contains edited Russian names, the original Garmin titles, codes, primary and secondary muscles, and `aliases` separated by `|`. Automatic matching uses `name_ru`, the English title, and aliases, not the original `garmin_ru` translation.
 
-## Saved TOML templates
+## Undo edits
 
-1. Copy `program.example.toml` to `program.toml`. List the exercises **in the
-   order you perform them**, specify the number of sets (including any
-   recorded warm-up), and look up the Garmin codes:
+When you enter `save`, the tool prints the backup path **before** writing to Garmin. Pass that exact path:
 
-   ```sh
-   uv run app.py catalog squat
-   ```
+```sh
+uv run app.py restore 'creds/backups/BACKUP-FILE.json'
+```
 
-   You can use a category alone, such as `SQUAT`. If the catalog has no
-   equivalent, omit `garmin`: the original exercise in the Garmin table stays
-   unchanged, and your exact name appears in the activity note and CSV.
+Check the ID in the prompt and type `restore`. This restores the original sets and note, as well as the previous local log entry (or removes it if there wasn't one). If the current data doesn't match the corresponding values from before or after the edit in the backup, the tool won't overwrite it.
 
-2. Sync your watch and find the activity ID:
+The Garmin interface is unofficial. Sets and notes are saved in separate requests, so a network failure may save only part of the edit. Check the activity in Garmin and use the backup to roll it back.
 
-   ```sh
-   uv run app.py activities
-   ```
+## Local data
 
-3. Preview the proposed changes without saving, then open the editor:
+By default, tokens, backups, the workout log, and learned exercise mappings are stored in `creds/` in the project root. Git ignores that directory; the `.txt` programs in `programs/` are separate. Set `GARMIN_TRAIN_HOME` before running commands to store local data in a different directory.
 
-   ```sh
-   uv run app.py review ID program.toml --preview
-   uv run app.py review ID program.toml
-   ```
+When upgrading from an older version, create `creds/` with mode `700`. Copy `tokens/`, `backups/`, and `aliases.json`, if present, from `~/.local/share/garmin-train/` (or your old `GARMIN_TRAIN_HOME`), and move `programs/workouts/` to `creds/workouts/`. Do not overwrite existing files.
 
-   If the set counts match, the tool suggests exercises in program order.
-   Check the suggestions if you changed the order. If the counts differ,
-   assign every recorded set explicitly. The tool does not create new sets
-   from the plan. `4 2` assigns exercise 2 to set 4; `4 2 10 22.5` also sets
-   its reps to 10 and its weight to 22.5 kg; `4 0 . -` keeps Garmin's exercise
-   name and rep count but clears the weight. `show` previews the changes, `q`
-   cancels, and `save` writes the changes. Rest periods, timing, and set
-   durations stay unchanged.
-
-4. Export workouts reviewed with the tool for a date range, including both
-   endpoints:
-
-   ```sh
-   uv run app.py export 2026-11-01 2026-12-31 strength.csv
-   ```
-
-   The CSV has one row per working set, including your exercise name, actual
-   reps, weight in kg, and duration. Unknown values are left blank. After
-   `save`, the tool stores the reviewed workout in `creds/workouts/<ID>.json`.
-   Export reads these files and does not pull in later manual edits from
-   Garmin. Git does not track local workout history; it tracks the `.txt`
-   templates in `programs/` separately.
-
-## Rollback
-
-Before writing changes, the tool prints the path to the backup. To restore
-the sets and activity note, run `uv run app.py restore BACKUP_PATH` and enter
-`restore`. If the activity in Garmin has changed since the save, the tool
-refuses to overwrite those changes. Rollback also restores the local record
-in `creds/workouts/`.
-
-Local state—tokens, backups, workout history, and saved exercise
-mappings—lives in `creds/` at the repository root. Git ignores the directory.
-Set `GARMIN_TRAIN_HOME` to use a different directory for all local state.
-
-When upgrading an older copy, create `creds/` with permissions `700`. Copy
-`tokens/`, `backups/`, and `aliases.json`, if present, from
-`~/.local/share/garmin-train/` (or your old `GARMIN_TRAIN_HOME`) into `creds/`.
-Copy `programs/workouts/` to `creds/workouts/`. Do not overwrite existing files.
-
-The Garmin Connect interface is unofficial. Saving sets and saving the
-activity note are separate requests, so a network failure may leave only one
-change saved. If that happens, inspect the activity, then use the backup to
-roll back.
+For development, run `uv run --locked pytest` for tests and `uv run --locked ruff check .` for linting.
