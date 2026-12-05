@@ -27,6 +27,8 @@ FITNESS_EQUIPMENT = "fitness_equipment"
 NOTE_START = "[garmin-train]"
 NOTE_END = "[/garmin-train]"
 RU_CATALOG = "https://connect.garmin.com/web-translations/exercise_types/exercise_types_ru.properties"
+PROGRAMS_DIR = Path(__file__).resolve().with_name("programs")
+WORKOUTS_DIR = PROGRAMS_DIR / "workouts"
 SET_COUNT = re.compile(
     r"(?:\s*[:—–|]\s*|\s+-\s+)(?P<bare>\d+)\s*$|"
     r"(?:\s*[:—–|]\s*|\s+-\s+|\s+)(?P<count>\d+)\s*"
@@ -36,9 +38,15 @@ SET_COUNT = re.compile(
 SET_INDEX = re.compile(r"^(?:(?P<group>\d+(?:\s*[,–—-]\s*\d+)+)[.):]?|(?P<single>\d+)[.):])\s+")
 COMMON_CODES = {
     "разминка": ("WARM_UP", None),
+    "жим ногами": ("SQUAT", "LEG_PRESS"),
+    "сгибание ног сидя": ("LEG_CURL", "WEIGHTED_LEG_CURL"),
+    "сгибание ног сидя в блочном тренажере": ("LEG_CURL", "WEIGHTED_LEG_CURL"),
+    "подъем на гаке на икры": ("CALF_RAISE", "WEIGHTED_STANDING_CALF_RAISE"),
+    "молитва на пресс": ("CRUNCH", "KNEELING_CABLE_CRUNCH"),
     "тяга верхнего блока сидя": ("PULL_UP", "LAT_PULLDOWN"),
     "тяга т грифа": ("ROW", "T_BAR_ROW"),
     "тяга блока сидя к животу": ("ROW", "SEATED_CABLE_ROW"),
+    "тяга в тренажере hammer сидя попеременно": ("ROW", "WEIGHTED_ROW"),
     "гиперэкстензия": ("HYPEREXTENSION", None),
 }
 
@@ -419,7 +427,7 @@ def review(api, root, activity_id, program, exercises, preview, *, aliases=None,
         except (ValueError, ArithmeticError) as exc:
             print(f"Ошибка: {exc}", file=sys.stderr)
 
-    journal = root / "workouts" / f"{activity_id}.json"
+    journal = WORKOUTS_DIR / f"{activity_id}.json"
     journal.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     prior = json.loads(journal.read_text(encoding="utf-8")) if journal.is_file() else None
     backup = save_json(root / "backups", {"activity_id": activity_id, "before": before,
@@ -440,7 +448,11 @@ def strength_activities(api, limit):
     return items["activityList"] if isinstance(items, dict) else items
 
 
-def latest(api, root, preview):
+def program_files():
+    return {path.stem: path for path in sorted(PROGRAMS_DIR.glob("*.txt")) if path.is_file()}
+
+
+def latest(api, root, preview, *, text=None):
     items = strength_activities(api, 1)
     if not items:
         print("Силовые тренировки не найдены.")
@@ -449,20 +461,22 @@ def latest(api, root, preview):
     activity_id = int(activity["activityId"])
     title = activity.get("activityName") or "Силовая"
     print(f"Последняя силовая: {activity['startTimeLocal']} · {title} ({activity_id})")
-    print("Вставь программу: одно упражнение на строку, можно с номерами подходов. В конце введи отдельную точку.")
-    lines = []
-    while (line := input().strip()) != ".":
-        lines.append(line)
+    if text is None:
+        print("Вставь программу: одно упражнение на строку, можно с номерами подходов. В конце введи отдельную точку.")
+        lines = []
+        while (line := input().strip()) != ".":
+            lines.append(line)
+        text = "\n".join(lines)
     path = root / "aliases.json"
     previous = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     aliases = previous.copy()
-    program, exercises, numbered = parse_text_program("\n".join(lines), title, aliases)
+    program, exercises, numbered = parse_text_program(text, title, aliases)
     if (review(api, root, activity_id, program, exercises, preview, aliases=aliases, numbered=numbered)
             and aliases != previous):
         save_json(root, aliases, "aliases-", path)
 
 
-def restore(api, root, backup_path):
+def restore(api, backup_path):
     backup = json.loads(backup_path.read_text(encoding="utf-8"))
     activity_id = backup["activity_id"]
     if type(activity_id) is not int or activity_id < 1:
@@ -475,7 +489,7 @@ def restore(api, root, backup_path):
     if input(f"{day} · {title} ({activity_id}). Для отката введи restore: ").strip() != "restore":
         return
     write_and_check(api, activity_id, current, before)
-    journal = root / "workouts" / f"{activity_id}.json"
+    journal = WORKOUTS_DIR / f"{activity_id}.json"
     if backup["prior"] is None:
         journal.unlink(missing_ok=True)
     else:
@@ -487,11 +501,11 @@ def csv_text(text):
     return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
 
 
-def export(root, start, end, path):
+def export(start, end, path):
     if end < start:
         raise ValueError("Конец периода раньше начала.")
     workouts = []
-    for file in (root / "workouts").glob("*.json"):
+    for file in WORKOUTS_DIR.glob("*.json"):
         log = json.loads(file.read_text(encoding="utf-8"))
         if start <= date.fromisoformat(log["date"]) <= end:
             workouts.append(log)
@@ -511,6 +525,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Правка и экспорт силовых тренировок Garmin Connect.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("activities", help="Последние силовые тренировки и их ID.")
+    commands.add_parser("programs", help="Показать сохранённые текстовые программы.")
+    apply = commands.add_parser("apply", help="Применить сохранённую программу к последней силовой.")
+    apply.add_argument("program", help="Имя файла в programs/ без .txt.")
+    apply.add_argument("--preview", action="store_true", help="Только показать разбор, ничего не записывать.")
     recent = commands.add_parser("latest", help="Вставить программу и переименовать подходы последней силовой.")
     recent.add_argument("--preview", action="store_true", help="Только показать разбор, ничего не записывать.")
     catalog = commands.add_parser("catalog", help="Поиск кодов Garmin по русскому или английскому названию.")
@@ -542,6 +560,15 @@ def main(argv=None):
                     print("Силовые тренировки не найдены.")
                 for activity in items:
                     print(f"{activity['activityId']}\t{activity['startTimeLocal']}\t{activity['activityName']}")
+            case "programs":
+                for name in program_files():
+                    print(name)
+            case "apply":
+                path = program_files().get(args.program)
+                if path is None:
+                    raise ValueError(f"Нет программы {args.program!r}. Список программ: programs.")
+                text = path.read_text(encoding="utf-8")
+                latest(connect(root), root, args.preview, text=text)
             case "latest":
                 latest(connect(root), root, args.preview)
             case "review":
@@ -550,9 +577,9 @@ def main(argv=None):
                 program, exercises = load_program(args.program)
                 review(connect(root), root, args.activity_id, program, exercises, args.preview)
             case "restore":
-                restore(connect(root), root, args.backup)
+                restore(connect(root), args.backup)
             case "export":
-                export(root, args.start, args.end, args.csv)
+                export(args.start, args.end, args.csv)
     except (KeyboardInterrupt, EOFError):
         print("\nКоманда прервана.", file=sys.stderr)
         return 1

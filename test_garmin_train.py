@@ -87,6 +87,8 @@ class WorkflowTest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
+        self.workouts = self.root / "checkout" / "programs" / "workouts"
+        self.enterContext(patch.object(garmin_train, "WORKOUTS_DIR", self.workouts))
         self.transport = GarminTransport(self.root)
         self.enterContext(patch.dict("os.environ", {"GARMIN_TRAIN_HOME": directory}))
         self.enterContext(patch.object(garmin_train, "connect", side_effect=lambda _: self.transport.api))
@@ -114,6 +116,9 @@ class WorkflowTest(unittest.TestCase):
         code, out, err = self.cli("review", ID, EXAMPLE, answers="2 1 12 22,125\nsave\n")
         self.assertEqual(code, 0, err)
         self.assertIn("Garmin подтвердил запись", out)
+        journal = self.workouts / f"{ID}.json"
+        self.assertTrue(journal.is_file())
+        self.assertFalse((self.root / "workouts").exists())
         self.assertEqual(self.transport.writes, [SETS, ACTIVITY])
         rows = self.transport.rows
         self.assertEqual(rows[1::2], original[1::2])
@@ -142,6 +147,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.cli("restore", backup, answers="restore\n")[0], 0)
         self.assertEqual(self.transport.rows, original)
         self.assertEqual(self.transport.description, "Моя заметка\n")
+        self.assertFalse(journal.exists())
         self.assertEqual(self.cli("export", "2026-12-02", "2026-12-02", self.root / "restored.csv")[0], 1)
 
     def test_count_mismatch_requires_assignment_and_keeps_actual_slots(self):
@@ -172,7 +178,7 @@ class WorkflowTest(unittest.TestCase):
         code, _, err = self.cli("review", ID, EXAMPLE, answers="save\n")
         self.assertEqual(code, 1)
         self.assertIn("не подтвердило правки", err)
-        self.assertFalse(list((self.root / "workouts").glob("*.json")))
+        self.assertFalse((self.workouts / f"{ID}.json").exists())
         self.assertEqual(len(self.backups()), 1)
 
     def test_partial_write_can_be_restored_but_new_edits_are_not_overwritten(self):
@@ -298,6 +304,67 @@ class WorkflowTest(unittest.TestCase):
                 row["exercises"] = [{"category": target[0], "name": target[1], "probability": 100.0}]
         self.assertEqual(self.transport.rows, original)
         self.assertIn("тяга в хаммере на себя по очередно — подходы 12, 13, 14", self.transport.description)
+
+    def test_latest_leg_day_corrects_exercises_without_changing_measurements(self):
+        self.transport = GarminTransport(self.root, count=16)
+        existing = {1: ("WARM_UP", None), 13: ("BENCH_PRESS", None),
+                    15: ("HYPEREXTENSION", None), 16: ("HYPEREXTENSION", None)}
+        existing.update(dict.fromkeys(range(2, 6), ("SQUAT", "LEG_PRESS")))
+        for number, (category, name) in existing.items():
+            self.transport.rows[2 * (number - 1)]["exercises"] = [
+                {"category": category, "name": name, "probability": 90},
+            ]
+        expected = deepcopy(self.transport.rows)
+        movements = {
+            "сгибание ног сидя в блочном тренажёре": ("LEG_CURL", "WEIGHTED_LEG_CURL"),
+            "подъём на гаке на икры": ("CALF_RAISE", "WEIGHTED_STANDING_CALF_RAISE"),
+            "молитва на пресс": ("CRUNCH", "KNEELING_CABLE_CRUNCH"),
+        }
+        for first, (category, name) in enumerate(movements.values()):
+            for row in expected[10 + first * 6:16 + first * 6:2]:
+                row["exercises"] = [{"category": category, "name": name, "probability": 100.0}]
+        text = ("разминка\n" + "жим ногами\n" * 4
+                + "".join(f"{name}\n" * 3 for name in movements)
+                + "гиперэкстензия\n" * 2 + ".\nsave\n")
+        with patch.object(garmin_train, "get", side_effect=AssertionError("Известные названия работают локально")):
+            code, _, err = self.cli("latest", answers=text)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.transport.rows, expected)
+        self.assertEqual(self.transport.writes, [SETS])
+
+    def test_programs_and_unknown_program_do_not_connect_to_garmin(self):
+        with patch.object(garmin_train, "connect", side_effect=AssertionError("Garmin не нужен")):
+            code, out, err = self.cli("programs")
+            self.assertEqual(code, 0, err)
+            self.assertIn("back", out.splitlines())
+            self.assertIn("legs-abs", out.splitlines())
+            code, _, err = self.cli("apply", "../back", "--preview")
+            self.assertEqual(code, 1)
+            self.assertIn("Нет программы", err)
+
+    def test_apply_saved_programs_loads_preview_and_saves_exact_exercise_name(self):
+        self.transport = GarminTransport(self.root, count=16)
+        code, out, err = self.cli("apply", "legs-abs", "--preview")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Подход 6: UNKNOWN → Сгибание ног сидя в блочном тренажёре", out)
+        self.assertFalse(self.transport.writes)
+
+        code, _, err = self.cli("apply", "back", answers="save\n")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.transport.writes, [SETS])
+        data = json.loads((self.workouts / f"{ID}.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["program"], "Спина")
+        for row, log in zip(self.transport.rows[22:28:2], data["sets"][11:14], strict=True):
+            self.assertEqual(row["exercises"][0]["name"], "WEIGHTED_ROW")
+            self.assertEqual(log[1], "Тяга в тренажёре Hammer сидя, попеременно")
+
+    def test_apply_does_not_guess_when_workout_has_an_extra_set(self):
+        self.transport = GarminTransport(self.root, count=17)
+        code, out, err = self.cli("apply", "legs-abs", answers="save\nq\n")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Подход 17: UNKNOWN → ?", out)
+        self.assertIn("Подход 1: выбери упражнение", err)
+        self.assertFalse(self.transport.writes)
 
     def test_latest_numbered_sets_reject_duplicates_and_out_of_bounds(self):
         for text, error in [
