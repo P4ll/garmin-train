@@ -72,10 +72,7 @@ def _activity_id(ctx, param, value):
 @click.argument("activity", type=click.IntRange(min=1))
 @click.pass_obj
 def edit_activity(root, activity):
-    try:
-        edit.edit_workout(_connect(root), root, activity)
-    except EOFError:
-        raise click.Abort from None
+    edit.edit_workout(_connect(root), root, activity)
 
 
 @click.command("review", cls=LocalizedCommand, help="Review a strength workout by ID or use 'latest'.")

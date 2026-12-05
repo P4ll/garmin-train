@@ -143,6 +143,39 @@ class TestWorkflow:
         assert (exported[3]["exercise"], exported[3]["reps"]) == (fourth_label, "12")
         assert exported[4]["exercise"] == "My machine exercise"
 
+    @pytest.mark.parametrize(("change", "expected"), [
+        ("code", "Leg Press"),
+        ("identity", "Goblet Squat"),
+        ("legacy", "Goblet Squat"),
+    ])
+    def test_edit_does_not_reuse_labels_that_no_longer_match_garmin(self, change, expected):
+        program = self.root / "custom.toml"
+        program.write_text(EXAMPLE.read_text(encoding="utf-8").replace(
+            'garmin = "SQUAT/GOBLET_SQUAT"', 'name = "My squat"\ngarmin = "SQUAT/GOBLET_SQUAT"',
+        ), encoding="utf-8")
+        code, _, err = self.cli("review", ID, "--program", program, answers="save\n")
+        assert code == 0, err
+        if change == "code":
+            self.transport.rows[2]["exercises"][0]["name"] = "LEG_PRESS"
+        elif change == "identity":
+            self.transport.rows[2]["startTime"] = "2026-12-01T21:00:03.0"
+        else:
+            journal = self.workouts / f"{ID}.json"
+            prior = files.read_json(journal)
+            del prior["label_keys"], prior["revision"]
+            journal.write_text(json.dumps(prior), encoding="utf-8")
+        code, _, err = self.cli("edit", ID, answers="measure 1 12\nsave\n")
+        assert code == 0, err
+
+        path = self.root / "edit-reviewed.csv"
+        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            exported = list(csv.DictReader(file))
+        assert (exported[1]["program"], exported[1]["exercise"]) == ("Lower A", expected)
+        if change != "legacy":
+            assert exported[0]["exercise"] == "My squat"
+            assert exported[3]["exercise"] == "My machine exercise"
+
 
     def test_edit_shows_catalog_and_saved_aliases_and_selects_their_codes(self):
         files.save_aliases(self.root, {"присед с гирей у груди": "SQUAT/GOBLET_SQUAT"})
@@ -269,6 +302,7 @@ class TestWorkflow:
         ('reps = [12, true]\n', "set 2: Reps must be an integer"),
         ('weight_kg = [22.5, nan]\n', "set 2: Weight must be between"),
         ('weight_kg = [22.5, 22.5555]\n', "set 2: Weight must be between"),
+        ('weight_kgs = [22.5, 25]\n', "unknown TOML fields: weight_kgs"),
     ])
     def test_review_rejects_invalid_toml_measurements_before_connecting(self, fields, message):
         path = self.root / "bad.toml"
@@ -315,6 +349,31 @@ class TestWorkflow:
         assert self.transport.description == "My note\n"
         assert not journal.exists()
         assert self.cli("export", "2026-12-02", "2026-12-02", self.root / "restored.csv")[0] == 1
+
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_restore_refuses_to_replace_a_newer_csv_log_with_same_garmin_state(self, legacy):
+        code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
+        assert code == 0, err
+        older, = self.backups()
+        if legacy:
+            backup = files.read_json(older)
+            del backup["revision"]
+            older.write_text(json.dumps(backup), encoding="utf-8")
+        self.transport.writes.clear()
+        updated = self.root / "lower-b.toml"
+        updated.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
+        code, _, err = self.cli("review", ID, "--program", updated, answers="save\n")
+        assert code == 0, err
+        newer, = set(self.backups()) - {older}
+
+        code, _, err = self.cli("restore", older, answers="restore\n")
+        assert code == 1
+        assert "local workout log does not match this backup" in err
+        journal = self.workouts / f"{ID}.json"
+        assert files.read_json(journal)["program"] == "Lower B"
+        assert self.cli("restore", newer, answers="restore\n")[0] == 0
+        assert files.read_json(journal)["program"] == "Lower A"
+        assert not self.transport.writes
 
     def test_count_mismatch_requires_assignment_and_keeps_actual_slots(self):
         self.transport = GarminTransport(self.root, count=2)
@@ -418,6 +477,20 @@ class TestWorkflow:
         code, out, err = self.cli("review", ID, "--preview", answers=text)
         assert code == 0, err
         assert "BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS" in out
+
+    def test_review_code_changes_only_the_selected_exercise_with_a_shared_name(self):
+        path = self.root / "program.toml"
+        path.write_text(
+            'name = "Legs"\n'
+            '[[exercises]]\nname = "Squat"\nsets = 2\ngarmin = "SQUAT/GOBLET_SQUAT"\n'
+            '[[exercises]]\nname = "Squat"\nsets = 3\ngarmin = "SQUAT/LEG_PRESS"\n',
+            encoding="utf-8",
+        )
+        code, _, err = self.cli("review", ID, "--program", path, answers="code 1 SQUAT/BARBELL_HACK_SQUAT\nsave\n")
+        assert code == 0, err
+        assert [row["exercises"][0]["name"] for row in self.transport.rows[::2]] == (
+            ["BARBELL_HACK_SQUAT"] * 2 + ["LEG_PRESS"] * 3
+        )
 
     def test_review_uncounted_program_requires_assignment_when_not_unique(self):
         self.transport = GarminTransport(self.root, count=3)
@@ -556,8 +629,11 @@ class TestWorkflow:
         ("5–1 Goblet Squat\n", "Invalid set number or range"),
         ("1–2–3 Goblet Squat\n", "Invalid set number or range"),
         ("1–3 Goblet Squat\nLat Pull-down\n", "Specify set numbers on every line"),
+        ("5. Goblet Squat\nLeg Press — 4 sets\n", "Do not mix recorded set numbers with set counts"),
+        ("1–2 Goblet Squat — 2 sets\n", "Do not mix recorded set numbers with set counts"),
+        ("1. Goblet Squat\nLeg Press\n", "Specify set numbers on every line"),
     ])
-    def test_review_numbered_sets_reject_duplicates_and_out_of_bounds(self, text, error):
+    def test_review_rejects_invalid_numbered_programs(self, text, error):
         code, _, err = self.cli("review", "latest", answers=text + ".\nsave\n")
         assert code == 1
         assert error in err

@@ -30,9 +30,11 @@
   "Line {number}: an exercise name is required.": "Строка {number}: нужно название упражнения.",
   "Line {number}: the set count must be greater than zero.": "Строка {number}: число подходов должно быть больше нуля.",
   "Specify set numbers on every line of a numbered program.": "Укажи номера подходов на всех строках программы с диапазонами.",
+  "Do not mix recorded set numbers with set counts in a TXT program.": "Не смешивай номера записанных подходов и количество подходов в одной программе TXT.",
   "Invalid set number or range: {token}.": "Неверный номер или диапазон подходов: {token}.",
   "The program requires a name and at least one [[exercises]] block.": "В программе нужны name и хотя бы один блок [[exercises]].",
   "Exercise {number}: an [[exercises]] block is required.": "Упражнение {number}: нужен блок [[exercises]].",
+  "Exercise {number}: unknown TOML fields: {fields}.": "Упражнение {number}: неизвестные поля TOML: {fields}.",
   "Exercise {number}: name must be a non-empty single line.": "Упражнение {number}: name должен быть непустой строкой без переноса.",
   "Exercise {number}: sets must be a positive integer.": "Упражнение {number}: sets должен быть целым числом больше 0.",
   "{exercise}: specify name or a Garmin code.": "{exercise}: укажи name или код Garmin.",
@@ -131,6 +133,7 @@
   "Paste a program: one exercise per line, optionally with set numbers. End with a line containing only a dot.": "Вставь программу: одно упражнение на строку, можно с номерами подходов. В конце введи отдельную точку.",
   "Invalid activity ID in the backup.": "Неверный ID в резервной копии.",
   "The workout changed after this update. Restoring could overwrite those changes.": "После этой правки Garmin изменился. Восстановление могло бы её затереть.",
+  "The local workout log does not match this backup. Restoring could overwrite newer changes.": "Запись в локальном журнале не совпадает с резервной копией. Откат может затереть более свежие правки.",
   "{day} · {title} ({activity_id}). Type restore to continue: ": "{day} · {title} ({activity_id}). Для отката введи restore: ",
   "Garmin confirmed the original sets and note.": "Исходные подходы и заметка подтверждены Garmin."
 }

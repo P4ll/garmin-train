@@ -56,6 +56,7 @@ def test_convert_numbered_sets_follows_set_order_and_rejoins_adjacent_ranges(run
     ("2–3 Goblet Squat\n", "exactly once"),
     ("1–3 Goblet Squat\n3–4 Lat Pull-down\n", "exactly once"),
     ("Goblet Squat — 2 [garmin=NOT_A_CODE]\n", "unknown Garmin code"),
+    ("2–3 Goblet Squat — 2 sets\n", "Do not mix recorded set numbers with set counts"),
 ])
 def test_convert_rejects_invalid_text_without_creating_output(run_cli, tmp_path, text, message):
     source, target = tmp_path / "bad.txt", tmp_path / "bad.toml"
@@ -73,12 +74,16 @@ def test_convert_rejects_multiline_program_name_for_text(run_cli, tmp_path):
     assert not target.exists()
 
 
-@pytest.mark.parametrize("field", ["reps = [12]", "weight_kg = [22.5]"])
-def test_convert_refuses_to_drop_per_set_measurements(run_cli, tmp_path, field):
+@pytest.mark.parametrize(("field", "message"), [
+    ("reps = [12]", "TXT cannot store per-set reps or weight"),
+    ("weight_kg = [22.5]", "TXT cannot store per-set reps or weight"),
+    ("weight_kgs = [22.5]", "unknown TOML fields: weight_kgs"),
+])
+def test_convert_refuses_to_drop_per_set_measurements(run_cli, tmp_path, field, message):
     source, target = tmp_path / "plan.toml", tmp_path / "plan.txt"
     source.write_text('name = "Lower"\n[[exercises]]\ngarmin = "SQUAT"\nsets = 1\n' + field, encoding="utf-8")
     code, _, err = run_cli("convert", source, target)
-    assert code == 1 and "TXT cannot store per-set reps or weight" in err
+    assert code == 1 and message in err
     assert not target.exists()
 
 

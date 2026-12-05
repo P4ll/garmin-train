@@ -12,12 +12,22 @@ def exercise_code(exercise):
     return category, None if name == category else name
 
 
-def recorded_name(row):
+def _recorded_code(row):
     exercises = row.get("exercises") or []
     if not exercises:
-        return tr("Unknown")
-    primary = max(exercises, key=lambda e: e.get("probability") or 0)
-    return "/".join(filter(None, exercise_code(primary))) or tr("Unknown")
+        return None, None
+    return exercise_code(max(exercises, key=lambda e: e.get("probability") or 0))
+
+
+def recorded_name(row):
+    return "/".join(filter(None, _recorded_code(row))) or tr("Unknown")
+
+
+def set_label_key(row):
+    index, start = row.get("messageIndex"), row.get("startTime")
+    if index is None and not start:
+        return None
+    return index, datetime.fromisoformat(start).isoformat() if start else None, *_recorded_code(row)
 
 
 def kg(weight):

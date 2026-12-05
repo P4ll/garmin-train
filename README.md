@@ -52,7 +52,7 @@ uv run app.py edit 12345678901
 | `save` / `q` | Back up and save to Garmin, or quit without saving. |
 
 Edited rows are marked with `*`. Rest periods, timing, and the Garmin description stay unchanged.
-For previously saved workouts whose working set count hasn't changed, `edit` keeps the program name and exercise labels in CSV unless you assign a different exercise to a set.
+`edit` keeps the saved program name in CSV. It keeps a saved exercise label only when the same recorded set still has the same Garmin exercise. For older log entries without this information, it uses the Garmin exercise names; a new save in `review` records the program labels again.
 
 ### Edit using a program
 
@@ -86,6 +86,7 @@ From `3×8` the tool reads only the set count (`3`); `3 sets` and `— 3` also w
 ```
 
 Omitted sets are marked `?`. Duplicate and out-of-range numbers are rejected.
+Use either recorded set numbers or set counts in the same program, not both.
 
 ### Use a saved text program
 
@@ -94,6 +95,7 @@ Omitted sets are marked `?`. Duplicate and out-of-range numbers are rejected.
 ### Use a TOML program
 
 Copy the [example](program.example.toml) with `cp program.example.toml program.toml` and pass `--program program.toml`. For each `[[exercises]]`, supply `sets` and either `name` or a code from `catalog` in `garmin`. If you give both, `name` is the display label and the code takes precedence. With `name` alone, the tool uses saved mappings and the catalog just as it does for TXT. Use `garmin = "-"` to keep the original Garmin label and use your name only in the note and CSV.
+Unknown fields in an exercise block are reported as errors.
 
 ```toml
 name = "Lower A"
@@ -188,6 +190,7 @@ uv run app.py restore 'creds/backups/BACKUP-FILE.json'
 ```
 
 Check the ID in the prompt and type `restore`. This restores the original sets and note, as well as the previous local log entry (or removes it if there wasn't one). If the current data doesn't match the corresponding values from before or after the edit in the backup, the tool won't overwrite it.
+The tool also refuses the rollback if the local log no longer matches the backup. A backup from an older version cannot overwrite a different log entry if the tool cannot verify which save created it.
 
 The Garmin interface is unofficial. Sets and notes are saved in separate requests, so a network failure may save only part of the edit. Check the activity in Garmin and use the backup to roll it back.
 

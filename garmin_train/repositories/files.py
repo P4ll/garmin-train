@@ -81,8 +81,8 @@ def read_workout(root, activity_id):
     return read_json(journal) if journal.is_file() else None
 
 
-def backup_workout(root, activity_id, before, after, prior):
-    backup = {"activity_id": activity_id, "before": before, "after": after, "prior": prior}
+def backup_workout(root, activity_id, before, after, prior, revision):
+    backup = {"activity_id": activity_id, "before": before, "after": after, "prior": prior, "revision": revision}
     return _save_json(root / "backups", backup, f"{activity_id}-")
 
 

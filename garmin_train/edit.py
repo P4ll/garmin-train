@@ -1,6 +1,12 @@
 import sys
 
-from garmin_train.activity import assign_exercise, kg, parse_measurements, recorded_name
+from garmin_train.activity import (
+    assign_exercise,
+    kg,
+    parse_measurements,
+    recorded_name,
+    set_label_key,
+)
 from garmin_train.catalog import catalog_rows, parse_code
 from garmin_train.i18n import language, tr
 from garmin_train.repositories.files import exercise_catalog, read_aliases, read_workout
@@ -103,11 +109,14 @@ def edit_workout(repository, root, activity_id):
             after = before | {"sets": before["sets"] | {"exerciseSets": rows}}
             prior = read_workout(root, activity_id)
             program = prior["program"] if prior is not None else title
-            previous = prior["sets"] if prior is not None and len(prior["sets"]) == len(active) else None
+            previous = {}
+            if prior is not None and "label_keys" in prior:
+                previous = {
+                    tuple(key): row[1] for key, row in zip(prior["label_keys"], prior["sets"], strict=True)
+                    if key is not None
+                }
             names = (
-                previous[number][1] if previous is not None and rows[i].get("exercises") == original[i].get("exercises")
-                else _label(rows[i], "garmin_en")
-                for number, i in enumerate(active)
+                (previous and previous.get(set_label_key(rows[i]))) or _label(rows[i], "garmin_en") for i in active
             )
             save_update(repository, root, activity_id, before, after, day=day, program=program, names=names, prior=prior)
             return

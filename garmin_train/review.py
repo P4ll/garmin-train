@@ -1,5 +1,6 @@
 import sys
 from dataclasses import replace
+from uuid import uuid4
 
 from garmin_train.activity import (
     apply_program,
@@ -8,6 +9,7 @@ from garmin_train.activity import (
     parse_measurements,
     propose,
     recorded_name,
+    set_label_key,
     snapshot_values,
 )
 from garmin_train.catalog import format_code, normalize, parse_code
@@ -32,14 +34,17 @@ def _write_and_check(repository, activity_id, before, after):
 
 
 def save_update(repository, root, activity_id, before, after, *, day, program, names, prior):
-    backup = files.backup_workout(root, activity_id, before, after, prior)
+    revision = uuid4().hex
+    backup = files.backup_workout(root, activity_id, before, after, prior, revision)
     print(tr("Backup: {path}", path=backup))
     saved = _write_and_check(repository, activity_id, before, after)
     rows = (row for row in saved["sets"]["exerciseSets"] if row["setType"] == "ACTIVE")
-    sets = [[number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")]
-            for number, (name, row) in enumerate(zip(names, rows, strict=True), 1)]
-    files.save_workout(root, activity_id, {"date": day.isoformat(), "program": program,
-                                           "activity_id": activity_id, "sets": sets})
+    sets, label_keys = [], []
+    for number, (name, row) in enumerate(zip(names, rows, strict=True), 1):
+        sets.append([number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")])
+        label_keys.append(set_label_key(row))
+    files.save_workout(root, activity_id, {"date": day.isoformat(), "program": program, "activity_id": activity_id,
+                                           "sets": sets, "label_keys": label_keys, "revision": revision})
     url = f"https://connect.garmin.com/modern/activity/{activity_id}"
     print(tr("Garmin confirmed the update: {url}", url=url))
 
@@ -152,9 +157,7 @@ def review(repository, root, activity_id, program, preview):
                 if aliases.get(key) != alias:
                     aliases[key] = alias
                     aliases_dirty = True
-                for i, ex in enumerate(exercises):
-                    if normalize(ex.name) == key:
-                        exercises[i] = replace(ex, code=code)
+                exercises[choice - 1] = replace(exercises[choice - 1], code=code)
                 show()
                 continue
             error = "Enter a set number and an exercise number; see show."
@@ -190,10 +193,17 @@ def restore(repository, root, backup_path):
     if (snapshot_values(current) not in (snapshot_values(before), snapshot_values(after))
             or current["description"] not in (before["description"], after["description"])):
         raise ValueError(tr("The workout changed after this update. Restoring could overwrite those changes."))
+    prior, revision = backup["prior"], backup.get("revision")
+    journal = files.read_workout(root, activity_id)
+    log_error = "The local workout log does not match this backup. Restoring could overwrite newer changes."
+    if journal != prior and (revision is None or journal is None or journal.get("revision") != revision):
+        raise ValueError(tr(log_error))
     prompt = tr("{day} · {title} ({activity_id}). Type restore to continue: ",
                 day=day, title=title, activity_id=activity_id)
     if input(prompt).strip() != "restore":
         return
+    if files.read_workout(root, activity_id) != journal:
+        raise ValueError(tr(log_error))
     _write_and_check(repository, activity_id, current, before)
-    files.save_workout(root, activity_id, backup["prior"])
+    files.save_workout(root, activity_id, prior)
     print(tr("Garmin confirmed the original sets and note."))

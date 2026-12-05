@@ -74,7 +74,9 @@ def parse_text_program(text, title, aliases):
         parsed.append((name, key, count, code))
 
     numbered = None
-    if has_group or (all(refs) and all(count is None for _, _, count, _ in parsed)):
+    if has_group or any(ref and count is None for ref, (_, _, count, _) in zip(refs, parsed, strict=True)):
+        if any(count is not None for _, _, count, _ in parsed):
+            raise ValueError(tr("Do not mix recorded set numbers with set counts in a TXT program."))
         if not all(refs):
             raise ValueError(tr("Specify set numbers on every line of a numbered program."))
         numbered = []
@@ -124,6 +126,10 @@ def load_program(path, root):
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             raise ValueError(tr("Exercise {number}: an [[exercises]] block is required.", number=number))
+        unknown = entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg"}
+        if unknown:
+            raise ValueError(tr("Exercise {number}: unknown TOML fields: {fields}.",
+                                number=number, fields=", ".join(sorted(unknown))))
         label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label.splitlines()) != 1
                                   or NOTE_START in label or NOTE_END in label):
