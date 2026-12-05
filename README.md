@@ -52,6 +52,7 @@ uv run app.py edit 12345678901
 | `save` / `q` | Back up and save to Garmin, or quit without saving. |
 
 Edited rows are marked with `*`. Rest periods, timing, and the Garmin description stay unchanged.
+For previously saved workouts whose working set count hasn't changed, `edit` keeps the program name and exercise labels in CSV unless you assign a different exercise to a set.
 
 ### Edit using a program
 

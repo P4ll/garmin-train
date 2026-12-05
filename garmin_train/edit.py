@@ -3,7 +3,7 @@ import sys
 from garmin_train.activity import assign_exercise, kg, parse_measurements, recorded_name
 from garmin_train.catalog import catalog_rows, parse_code
 from garmin_train.i18n import language, tr
-from garmin_train.repositories.files import exercise_catalog, read_aliases
+from garmin_train.repositories.files import exercise_catalog, read_aliases, read_workout
 from garmin_train.review import save_update
 
 PAGE_SIZE = 10
@@ -101,8 +101,15 @@ def edit_workout(repository, root, activity_id):
                 print(tr("No changes to save."))
                 return
             after = before | {"sets": before["sets"] | {"exerciseSets": rows}}
-            names = (_label(rows[i], "garmin_en") for i in active)
-            save_update(repository, root, activity_id, before, after, day=day, program=title, names=names)
+            prior = read_workout(root, activity_id)
+            program = prior["program"] if prior is not None else title
+            previous = prior["sets"] if prior is not None and len(prior["sets"]) == len(active) else None
+            names = (
+                previous[number][1] if previous is not None and rows[i].get("exercises") == original[i].get("exercises")
+                else _label(rows[i], "garmin_en")
+                for number, i in enumerate(active)
+            )
+            save_update(repository, root, activity_id, before, after, day=day, program=program, names=names, prior=prior)
             return
         if command in ("", "show"):
             show()

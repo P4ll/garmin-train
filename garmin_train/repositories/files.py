@@ -76,11 +76,12 @@ def save_aliases(root, aliases):
     _save_json(root, aliases, "aliases-", root / "aliases.json")
 
 
-def backup_workout(root, activity_id, before, after):
-    directory = root / "workouts"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    journal = directory / f"{activity_id}.json"
-    prior = read_json(journal) if journal.is_file() else None
+def read_workout(root, activity_id):
+    journal = root / "workouts" / f"{activity_id}.json"
+    return read_json(journal) if journal.is_file() else None
+
+
+def backup_workout(root, activity_id, before, after, prior):
     backup = {"activity_id": activity_id, "before": before, "after": after, "prior": prior}
     return _save_json(root / "backups", backup, f"{activity_id}-")
 

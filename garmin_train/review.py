@@ -31,8 +31,8 @@ def _write_and_check(repository, activity_id, before, after):
     return saved
 
 
-def save_update(repository, root, activity_id, before, after, *, day, program, names):
-    backup = files.backup_workout(root, activity_id, before, after)
+def save_update(repository, root, activity_id, before, after, *, day, program, names, prior):
+    backup = files.backup_workout(root, activity_id, before, after, prior)
     print(tr("Backup: {path}", path=backup))
     saved = _write_and_check(repository, activity_id, before, after)
     rows = (row for row in saved["sets"]["exerciseSets"] if row["setType"] == "ACTIVE")
@@ -174,7 +174,8 @@ def review(repository, root, activity_id, program, preview):
         except (ValueError, ArithmeticError) as exc:
             print(tr("Error: {message}", message=exc), file=sys.stderr)
 
-    save_update(repository, root, activity_id, before, after, day=day, program=program, names=names)
+    prior = files.read_workout(root, activity_id)
+    save_update(repository, root, activity_id, before, after, day=day, program=program, names=names, prior=prior)
     if aliases_dirty:
         files.save_aliases(root, aliases)
 

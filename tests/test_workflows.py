@@ -125,6 +125,25 @@ class TestWorkflow:
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.rows == original
 
+    @pytest.mark.parametrize(("selection", "fourth_label"), [
+        ("", "My machine exercise"),
+        ("4 SQUAT/LEG_PRESS\n1\n", "Leg Press"),
+    ])
+    def test_edit_keeps_program_and_unreassigned_exercise_names_in_export(self, selection, fourth_label):
+        code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
+        assert code == 0, err
+        code, _, err = self.cli("edit", ID, answers=f"measure 4 12\n{selection}save\n")
+        assert code == 0, err
+
+        path = self.root / "edit-reviewed.csv"
+        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            exported = list(csv.DictReader(file))
+        assert {row["program"] for row in exported} == {"Lower A"}
+        assert (exported[3]["exercise"], exported[3]["reps"]) == (fourth_label, "12")
+        assert exported[4]["exercise"] == "My machine exercise"
+
+
     def test_edit_shows_catalog_and_saved_aliases_and_selects_their_codes(self):
         files.save_aliases(self.root, {"присед с гирей у груди": "SQUAT/GOBLET_SQUAT"})
         code, out, err = self.cli(

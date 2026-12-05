@@ -56,11 +56,22 @@ def test_catalog_searches_saved_aliases_without_changing_tsv_columns(run_cli, tm
     assert rows[0][:2] == ["SQUAT/GOBLET_SQUAT", "Goblet Squat"]
 
 
+def test_exact_garmin_code_ranks_above_conflicting_alias(run_cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+    files.save_aliases(tmp_path, {"squat": "SQUAT/BARBELL_HACK_SQUAT"})
+    code, out, err = run_cli("catalog", "SQUAT", "--tsv")
+    assert code == 0, err
+    codes = [line.split("\t")[0] for line in out.splitlines()[1:]]
+    assert codes[0] == "SQUAT"
+    assert "SQUAT/BARBELL_HACK_SQUAT" in codes
+
+
 @pytest.mark.parametrize(("query", "first_code"), [
     ("SQUAT", "SQUAT"),
     ("гакк-тренажёре приседания", "SQUAT"),
     ("приседания в гакк-тренажрое", "SQUAT"),
     ("barbel hack sqaut", "SQUAT/BARBELL_HACK_SQUAT"),
+    ("lat raise", "LATERAL_RAISE"),
 ])
 def test_catalog_ranks_exact_reordered_and_misspelled_queries(run_cli, tmp_path, monkeypatch, query, first_code):
     monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))

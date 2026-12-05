@@ -49,12 +49,12 @@ def parse_code(raw, where):
 def _match_rank(label, query, terms):
     if label == query:
         return 0, 0
-    if query in label:
+    if label.startswith(query) or f" {query}" in label:
         return 1, len(label)
     words = label.split()
     edits = 0
     for term, limit in terms:
-        if term in label:
+        if any(word.startswith(term) for word in words):
             continue
         if not limit:
             return None
@@ -123,7 +123,8 @@ def catalog_rows(query, muscle, sort, aliases):
         if sort == "muscle":
             return not primary, normalize(labels[primary[0]]) if primary else "", name, row["code"]
         if sort == "relevance":
-            return rank, name, row["code"]
+            exact_code = query and rank_name(row["code"]) == (0, 0)
+            return not exact_code, rank, name, row["code"]
         return name, row["code"]
 
     return [
