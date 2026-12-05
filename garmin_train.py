@@ -10,8 +10,12 @@ import tomllib
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import cache
 from getpass import getpass
+from itertools import groupby, zip_longest
 from pathlib import Path
+from shutil import get_terminal_size
+from textwrap import wrap
 
 from garminconnect import (
     Garmin,
@@ -19,16 +23,15 @@ from garminconnect import (
     GarminConnectConnectionError,
     GarminConnectTooManyRequestsError,
 )
-from garminconnect.exercises import CATEGORIES, EXERCISES
-from requests import RequestException, get
+from requests import RequestException
 
 STRENGTH = "strength_training"
 FITNESS_EQUIPMENT = "fitness_equipment"
 NOTE_START = "[garmin-train]"
 NOTE_END = "[/garmin-train]"
-RU_CATALOG = "https://connect.garmin.com/web-translations/exercise_types/exercise_types_ru.properties"
 PROGRAMS_DIR = Path(__file__).resolve().with_name("programs")
 WORKOUTS_DIR = PROGRAMS_DIR / "workouts"
+CATALOG_PATH = Path(__file__).resolve().with_name("exercises.tsv")
 SET_COUNT = re.compile(
     r"(?:\s*[:—–|]\s*|\s+-\s+)(?P<bare>\d+)\s*$|"
     r"(?:\s*[:—–|]\s*|\s+-\s+|\s+)(?P<count>\d+)\s*"
@@ -36,18 +39,24 @@ SET_COUNT = re.compile(
     re.IGNORECASE,
 )
 SET_INDEX = re.compile(r"^(?:(?P<group>\d+(?:\s*[,–—-]\s*\d+)+)[.):]?|(?P<single>\d+)[.):])\s+")
-COMMON_CODES = {
-    "разминка": ("WARM_UP", None),
-    "жим ногами": ("SQUAT", "LEG_PRESS"),
-    "сгибание ног сидя": ("LEG_CURL", "WEIGHTED_LEG_CURL"),
-    "сгибание ног сидя в блочном тренажере": ("LEG_CURL", "WEIGHTED_LEG_CURL"),
-    "подъем на гаке на икры": ("CALF_RAISE", "WEIGHTED_STANDING_CALF_RAISE"),
-    "молитва на пресс": ("CRUNCH", "KNEELING_CABLE_CRUNCH"),
-    "тяга верхнего блока сидя": ("PULL_UP", "LAT_PULLDOWN"),
-    "тяга т грифа": ("ROW", "T_BAR_ROW"),
-    "тяга блока сидя к животу": ("ROW", "SEATED_CABLE_ROW"),
-    "тяга в тренажере hammer сидя попеременно": ("ROW", "WEIGHTED_ROW"),
-    "гиперэкстензия": ("HYPEREXTENSION", None),
+MUSCLES = {
+    "ABDUCTORS": "Отводящие мышцы бедра",
+    "ABS": "Пресс",
+    "ADDUCTORS": "Приводящие мышцы бедра",
+    "BICEPS": "Бицепсы",
+    "CALVES": "Икры",
+    "CHEST": "Грудь",
+    "FOREARM": "Предплечья",
+    "GLUTES": "Ягодицы",
+    "HAMSTRINGS": "Задняя поверхность бедра",
+    "HIPS": "Мышцы тазобедренного сустава",
+    "LATS": "Широчайшие",
+    "LOWER_BACK": "Поясница",
+    "OBLIQUES": "Косые мышцы пресса",
+    "QUADS": "Квадрицепсы",
+    "SHOULDERS": "Плечи",
+    "TRAPS": "Трапеции",
+    "TRICEPS": "Трицепсы",
 }
 
 
@@ -70,32 +79,92 @@ def parse_code(raw, where):
     if not isinstance(raw, str):
         raise ValueError(f"{where}: код Garmin должен быть строкой.")
     category, _, variant = raw.partition("/")
-    if category not in CATEGORIES or (variant and not any(
-        (entry["category"], entry["exercise"]) == (category, variant) for entry in EXERCISES
-    )):
+    code = category if variant in ("", category) else raw
+    if code not in exercise_catalog():
         raise ValueError(f"{where}: неизвестный код Garmin {raw!r}; см. catalog.")
-    return category, None if variant in ("", category) else variant
+    return category, variant if "/" in code else None
 
 
-def exercise_catalog(localized=False):
-    labels = {}
-    if localized:
-        try:
-            response = get(RU_CATALOG, timeout=5)
-            response.raise_for_status()
-        except RequestException:
-            print("Не удалось загрузить русский каталог Garmin. Сохранённые коды по-прежнему работают.", file=sys.stderr)
-            return
-        labels = dict(line.split("=", 1) for line in response.content.decode("utf-8").splitlines() if "=" in line)
-        for category in CATEGORIES:
-            if label := labels.get(f"category_type_{category}"):
-                yield label, (category, None)
-    for entry in EXERCISES:
-        category, variant = entry["category"], entry["exercise"]
-        label = (labels.get(f"{category}_{variant}") or labels.get(f"exercise_type_{variant}")
-                 if localized else entry["name"])
-        if label:
-            yield label, (category, None if variant in ("", category) else variant)
+@cache
+def exercise_catalog():
+    with CATALOG_PATH.open(encoding="utf-8", newline="") as file:
+        return {row["code"]: row for row in csv.DictReader(file, delimiter="\t")}
+
+
+def show_catalog(query, muscle, sort, *, tsv=False):
+    query = normalize(query)
+    if muscle is not None:
+        muscle_key = normalize(muscle)
+        muscle = next((code for code, label in MUSCLES.items()
+                       if muscle_key in (normalize(code), normalize(label))), None)
+        if not muscle:
+            raise ValueError("Неизвестная группа мышц. Доступно: " + ", ".join(sorted(MUSCLES.values())))
+
+    matches = []
+    for row in exercise_catalog().values():
+        primary = row["primary"].split("|") if row["primary"] else []
+        if muscle and muscle not in primary:
+            continue
+        if query and not any(query in normalize(row[key])
+                             for key in ("code", "name_ru", "garmin_ru", "garmin_en", "aliases")):
+            continue
+        matches.append((row, primary))
+    if not matches and not tsv:
+        print("Упражнения не найдены.")
+        return
+
+    def sort_key(item):
+        row, primary = item
+        name = normalize(row["name_ru"])
+        if sort == "muscle":
+            return not primary, normalize(MUSCLES[primary[0]]) if primary else "", name, row["code"]
+        return name, row["code"]
+
+    rows = [
+        (row["code"], row["name_ru"], row["garmin_ru"] or "—", row["garmin_en"],
+         ", ".join(MUSCLES[key] for key in primary) or "—",
+         ", ".join(MUSCLES[key] for key in row["secondary"].split("|") if key) or "—")
+        for row, primary in sorted(matches, key=sort_key)
+    ]
+    if tsv:
+        writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+        writer.writerow(("Код Garmin", "Название", "Garmin (RU)", "Garmin (EN)",
+                         "Основные мышцы", "Дополнительные мышцы"))
+        writer.writerows(rows)
+    else:
+        print_catalog_table(rows, sort == "muscle")
+
+
+def print_catalog_table(rows, grouped):
+    width = min(132, get_terminal_size(fallback=(100, 24)).columns)
+    left = width * 2 // 5
+    right = width - left - 3
+    wide = width >= 72
+    separator = "─" * left + "─┼─" + "─" * right if wide else "─" * width
+
+    def lines(fields, size):
+        for field in fields:
+            yield from wrap(field, width=size, break_on_hyphens=False)
+
+    print(f"Упражнений: {len(rows)}")
+    for group, items in groupby(rows, key=lambda row: row[4].partition(", ")[0] if grouped else ""):
+        print()
+        if group:
+            for line in wrap(group if group != "—" else "Мышцы не указаны", width=width):
+                print(line)
+        if wide:
+            print(f"{'Упражнение':<{left}} │ Garmin")
+        print(separator)
+        for code, title, garmin_ru, garmin_en, primary, secondary in items:
+            exercise = (title, f"Основные: {primary}", f"Доп.: {secondary}")
+            garmin = (code, f"RU: {garmin_ru}", f"EN: {garmin_en}")
+            if wide:
+                for a, b in zip_longest(lines(exercise, left), lines(garmin, right), fillvalue=""):
+                    print(f"{a:<{left}} │ {b}".rstrip())
+            else:
+                for line in lines((*exercise, *garmin), width):
+                    print(line)
+            print(separator)
 
 
 def parse_text_program(text, title, aliases):
@@ -140,12 +209,11 @@ def parse_text_program(text, title, aliases):
                 ranges.append((first, last))
             numbered.append(ranges)
 
-    wanted = {key for _, key, _ in parsed if key not in aliases and key not in COMMON_CODES}
+    wanted = {key for _, key, _ in parsed if key not in aliases}
     matches = {}
     if wanted:
-        catalogs = (False, True) if any(re.search(r"[а-я]", key) for key in wanted) else (False,)
-        for localized in catalogs:
-            for label, code in exercise_catalog(localized):
+        for code, row in exercise_catalog().items():
+            for label in (row["name_ru"], row["garmin_en"], *row["aliases"].split("|")):
                 key = normalize(label)
                 if key in wanted:
                     matches.setdefault(key, set()).add(code)
@@ -155,7 +223,7 @@ def parse_text_program(text, title, aliases):
             code = parse_code(aliases[key], name)
         else:
             options = matches.get(key, ())
-            code = COMMON_CODES.get(key) or (next(iter(options)) if len(options) == 1 else None)
+            code = parse_code(next(iter(options)), name) if len(options) == 1 else None
         exercises.append(Exercise(name, count, code))
     return title, exercises, numbered
 
@@ -531,8 +599,11 @@ def main(argv=None):
     apply.add_argument("--preview", action="store_true", help="Только показать разбор, ничего не записывать.")
     recent = commands.add_parser("latest", help="Вставить программу и переименовать подходы последней силовой.")
     recent.add_argument("--preview", action="store_true", help="Только показать разбор, ничего не записывать.")
-    catalog = commands.add_parser("catalog", help="Поиск кодов Garmin по русскому или английскому названию.")
-    catalog.add_argument("query")
+    catalog = commands.add_parser("catalog", help="Список упражнений Garmin, поиск и сортировка по мышцам.")
+    catalog.add_argument("query", nargs="?", default="", help="Часть названия или кода.")
+    catalog.add_argument("--muscle", help="Фильтр по основной мышце: русское название или код, например LATS.")
+    catalog.add_argument("--sort", choices=("name", "muscle"), default="name", help="Сортировка по названию или первой основной мышце.")
+    catalog.add_argument("--tsv", action="store_true", help="Вывести строки TSV вместо таблицы.")
     correction = commands.add_parser("review", help="Сопоставить подходы с программой.")
     correction.add_argument("activity_id", type=int)
     correction.add_argument("program", type=Path)
@@ -549,11 +620,7 @@ def main(argv=None):
     try:
         match args.command:
             case "catalog":
-                query = normalize(args.query)
-                localized = bool(re.search(r"[а-я]", query))
-                for name, code in exercise_catalog(localized):
-                    if query in normalize(name):
-                        print(f"{format_code(code)}\t{name}")
+                show_catalog(args.query, args.muscle, args.sort, tsv=args.tsv)
             case "activities":
                 items = strength_activities(connect(root), 20)
                 if not items:

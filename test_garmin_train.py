@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from garminconnect import Garmin, GarminConnectConnectionError
-from requests import Response
+from garminconnect.exercises import EXERCISES
 
 import garmin_train
 
@@ -17,11 +17,6 @@ ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"
 SETS = f"{ACTIVITY}/exerciseSets"
 EXAMPLE = Path(__file__).with_name("program.example.toml")
-RU_BENCH_PRESS = (
-    "BENCH_PRESS_BARBELL_BENCH_PRESS=Жим штанги лежа\n"
-    "BENCH_PRESS_DECLINE_DUMBBELL_BENCH_PRESS=Жим гантелей на наклонной скамье\n"
-    "BENCH_PRESS_INCLINE_DUMBBELL_BENCH_PRESS=Жим гантелей на наклонной скамье\n"
-)
 
 
 def recorded_rows(count):
@@ -89,6 +84,15 @@ class WorkflowTest(unittest.TestCase):
         self.root = Path(directory)
         self.workouts = self.root / "checkout" / "programs" / "workouts"
         self.enterContext(patch.object(garmin_train, "WORKOUTS_DIR", self.workouts))
+        programs = self.workouts.parent
+        programs.mkdir(parents=True)
+        (programs / "pull.txt").write_text(
+            "# Тяги\nТяга в Хаммере — 5 подходов\n", encoding="utf-8",
+        )
+        (programs / "legs.txt").write_text(
+            "# Ноги\nСгибание ног сидя — 5 подходов\n", encoding="utf-8",
+        )
+        self.enterContext(patch.object(garmin_train, "PROGRAMS_DIR", programs))
         self.transport = GarminTransport(self.root)
         self.enterContext(patch.dict("os.environ", {"GARMIN_TRAIN_HOME": directory}))
         self.enterContext(patch.object(garmin_train, "connect", side_effect=lambda _: self.transport.api))
@@ -199,20 +203,13 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(self.transport.rows, original)
 
 
-    def russian_catalog(self):
-        response = Response()
-        response.status_code = 200
-        response._content = RU_BENCH_PRESS.encode()
-        return patch.object(garmin_train, "get", return_value=response)
-
     def test_latest_pasted_program_changes_only_exercises(self):
         original = deepcopy(self.transport.rows)
         text = ("# Верх А\n"
                 "1. Жим штанги лёжа — 3×8 по 60 кг\n\n"
                 "- Goblet Squat — 2 подхода по 15 с весом 50 кг\n"
                 ".\n")
-        with self.russian_catalog():
-            code, out, err = self.cli("latest", answers=text + "1 1 100 500\nsave\n")
+        code, out, err = self.cli("latest", answers=text + "1 1 100 500\nsave\n")
         self.assertEqual(code, 0, err)
         self.assertIn("Последняя силовая:", out)
         self.assertIn("можно менять только упражнение", err)
@@ -240,17 +237,15 @@ class WorkflowTest(unittest.TestCase):
 
     def test_latest_ambiguous_catalog_match_can_be_saved_as_alias(self):
         text = "Жим гантелей на наклонной скамье\n.\n"
-        with self.russian_catalog():
-            code, out, err = self.cli("latest", "--preview", answers=text)
-            self.assertEqual(code, 0, err)
-            self.assertIn("в заметку; код Garmin не меняется", out)
-            self.assertFalse(self.transport.writes)
-            code, _, err = self.cli("latest", answers=text + "code 1 BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS\nsave\n")
+        code, out, err = self.cli("latest", "--preview", answers=text)
+        self.assertEqual(code, 0, err)
+        self.assertIn("в заметку; код Garmin не меняется", out)
+        self.assertFalse(self.transport.writes)
+        code, _, err = self.cli("latest", answers=text + "code 1 BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS\nsave\n")
         self.assertEqual(code, 0, err)
         self.assertEqual([row["exercises"][0]["name"] for row in self.transport.rows[::2]],
                          ["INCLINE_DUMBBELL_BENCH_PRESS"] * 5)
-        with patch.object(garmin_train, "get", side_effect=AssertionError("Сохранённый код не требует каталога")):
-            code, out, err = self.cli("latest", "--preview", answers=text)
+        code, out, err = self.cli("latest", "--preview", answers=text)
         self.assertEqual(code, 0, err)
         self.assertIn("BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS", out)
 
@@ -293,8 +288,7 @@ class WorkflowTest(unittest.TestCase):
                 "9, 10, 11 тяга блока сидя к животу\n"
                 "12 - 14 тяга в хаммере на себя по очередно\n"
                 "15 - 16 гиперэкстензия\n.\n")
-        with self.russian_catalog():
-            code, _, err = self.cli("latest", answers=text + "save\n")
+        code, _, err = self.cli("latest", answers=text + "save\n")
         self.assertEqual(code, 0, err)
         expected = ([("WARM_UP", None)] + [("PULL_UP", "LAT_PULLDOWN")] * 4
                     + [("ROW", "T_BAR_ROW")] * 3 + [("ROW", "SEATED_CABLE_ROW")] * 3
@@ -326,8 +320,7 @@ class WorkflowTest(unittest.TestCase):
         text = ("разминка\n" + "жим ногами\n" * 4
                 + "".join(f"{name}\n" * 3 for name in movements)
                 + "гиперэкстензия\n" * 2 + ".\nsave\n")
-        with patch.object(garmin_train, "get", side_effect=AssertionError("Известные названия работают локально")):
-            code, _, err = self.cli("latest", answers=text)
+        code, _, err = self.cli("latest", answers=text)
         self.assertEqual(code, 0, err)
         self.assertEqual(self.transport.rows, expected)
         self.assertEqual(self.transport.writes, [SETS])
@@ -336,33 +329,31 @@ class WorkflowTest(unittest.TestCase):
         with patch.object(garmin_train, "connect", side_effect=AssertionError("Garmin не нужен")):
             code, out, err = self.cli("programs")
             self.assertEqual(code, 0, err)
-            self.assertIn("back", out.splitlines())
-            self.assertIn("legs-abs", out.splitlines())
-            code, _, err = self.cli("apply", "../back", "--preview")
+            self.assertEqual(out.splitlines(), ["legs", "pull"])
+            code, _, err = self.cli("apply", "../pull", "--preview")
             self.assertEqual(code, 1)
             self.assertIn("Нет программы", err)
 
     def test_apply_saved_programs_loads_preview_and_saves_exact_exercise_name(self):
-        self.transport = GarminTransport(self.root, count=16)
-        code, out, err = self.cli("apply", "legs-abs", "--preview")
+        code, out, err = self.cli("apply", "legs", "--preview")
         self.assertEqual(code, 0, err)
-        self.assertIn("Подход 6: UNKNOWN → Сгибание ног сидя в блочном тренажёре", out)
+        self.assertIn("Подход 5: UNKNOWN → Сгибание ног сидя", out)
         self.assertFalse(self.transport.writes)
 
-        code, _, err = self.cli("apply", "back", answers="save\n")
+        code, _, err = self.cli("apply", "pull", answers="save\n")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.transport.writes, [SETS])
         data = json.loads((self.workouts / f"{ID}.json").read_text(encoding="utf-8"))
-        self.assertEqual(data["program"], "Спина")
-        for row, log in zip(self.transport.rows[22:28:2], data["sets"][11:14], strict=True):
+        self.assertEqual(data["program"], "Тяги")
+        for row, log in zip(self.transport.rows[::2], data["sets"], strict=True):
             self.assertEqual(row["exercises"][0]["name"], "WEIGHTED_ROW")
-            self.assertEqual(log[1], "Тяга в тренажёре Hammer сидя, попеременно")
+            self.assertEqual(log[1], "Тяга в Хаммере")
 
     def test_apply_does_not_guess_when_workout_has_an_extra_set(self):
-        self.transport = GarminTransport(self.root, count=17)
-        code, out, err = self.cli("apply", "legs-abs", answers="save\nq\n")
+        self.transport = GarminTransport(self.root, count=6)
+        code, out, err = self.cli("apply", "legs", answers="save\nq\n")
         self.assertEqual(code, 0, err)
-        self.assertIn("Подход 17: UNKNOWN → ?", out)
+        self.assertIn("Подход 6: UNKNOWN → ?", out)
         self.assertIn("Подход 1: выбери упражнение", err)
         self.assertFalse(self.transport.writes)
 
@@ -388,6 +379,64 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("Подход 2: выбери упражнение", err)
         self.assertEqual([row["exercises"][0]["category"] for row in self.transport.rows[::2]],
                          ["SQUAT", "UNKNOWN", "SQUAT", "SQUAT", "SQUAT"])
+
+
+class CatalogTest(unittest.TestCase):
+    def cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = garmin_train.main(["catalog", *args])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_full_catalog_is_browsable_without_sign_in(self):
+        with patch.object(garmin_train, "connect", side_effect=AssertionError("Каталог не требует входа")):
+            code, out, err = self.cli("--tsv")
+        self.assertEqual(code, 0, err)
+        rows = list(csv.reader(io.StringIO(out), delimiter="\t"))
+        codes = {row[0] for row in rows[1:]}
+        self.assertEqual(len(codes), len(rows) - 1)
+        for entry in EXERCISES:
+            category, variant = entry["category"], entry["exercise"]
+            self.assertIn(category if category == variant else f"{category}/{variant}", codes)
+        self.assertIn("SLED/PULL", codes)
+
+    def test_filter_and_sort_by_muscle(self):
+        code, out, err = self.cli("--sort", "muscle", "--tsv")
+        self.assertEqual(code, 0, err)
+        rows = list(csv.reader(io.StringIO(out), delimiter="\t"))[1:]
+        groups = [row[4].split(", ")[0] for row in rows]
+        self.assertEqual(groups, sorted(groups, key=lambda name: (name == "—", name.casefold())))
+        code, out, err = self.cli("тяга т-грифа", "--muscle", "широчайшие", "--tsv")
+        self.assertEqual(code, 0, err)
+        self.assertIn("ROW/T_BAR_ROW\tТяга Т-грифа\tТяга штанги с одной стороны", out)
+        code, out, err = self.cli("тяга т-грифа", "--muscle", "BICEPS")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Упражнения не найдены", out)
+        code, _, err = self.cli("--muscle", "неизвестно")
+        self.assertEqual(code, 1)
+        self.assertIn("Неизвестная группа мышц", err)
+
+    def test_bad_garmin_translation_is_searchable_but_does_not_rename_sets(self):
+        code, out, err = self.cli("скручивания с гантелями", "--tsv")
+        self.assertEqual(code, 0, err)
+        self.assertIn("BENCH_PRESS/DUMBBELL_FLOOR_PRESS\tЖим гантелей лёжа на полу", out)
+        _, exercises, _ = garmin_train.parse_text_program(
+            "Жим гантелей лёжа на полу\nСкручивания с гантелями\n", "Верх", {},
+        )
+        self.assertEqual(exercises[0].code, ("BENCH_PRESS", "DUMBBELL_FLOOR_PRESS"))
+        self.assertNotEqual(exercises[1].code, exercises[0].code)
+
+    def test_catalog_table_groups_exercises_and_fits_terminal_width(self):
+        for width in (80, 42):
+            with self.subTest(width=width), patch.dict("os.environ", {"COLUMNS": str(width)}):
+                code, out, err = self.cli("жим штанги лёжа на скамье с наклоном вниз", "--sort", "muscle")
+                self.assertEqual(code, 0, err)
+                self.assertIn("\nГрудь\n", out)
+                self.assertIn("BENCH_PRESS/DECLINE_BARBELL_BENCH_PRESS", out)
+                self.assertIn("EN:", out)
+                self.assertNotIn("\t", out)
+                self.assertLessEqual(max(map(len, out.splitlines())), width)
+                self.assertEqual("│" in out, width >= 72)
 
 
 class LoginTest(unittest.TestCase):

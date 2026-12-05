@@ -15,14 +15,14 @@ uv sync --locked
 
 ## Готовые программы
 
-Два известных дня сплита хранятся в `programs/`: [спина](programs/back.txt)
-и [ноги и пресс](programs/legs-abs.txt).
+Списки упражнений лежат в `programs/`, например [спина](programs/back.txt)
+и [ноги и пресс](programs/legs2.txt).
 
 ```sh
 uv run garmin_train.py programs
 uv run garmin_train.py apply back --preview
 uv run garmin_train.py apply back
-uv run garmin_train.py apply legs-abs
+uv run garmin_train.py apply legs2
 ```
 
 `apply` берёт последнюю силовую и открывает предпросмотр выбранной программы.
@@ -74,8 +74,8 @@ uv run garmin_train.py latest
 оставит исходное упражнение Garmin. `save` подтверждает запись, `q` отменяет;
 `latest --preview` только показывает разбор.
 
-Утилита ищет однозначные совпадения в русском и английском каталогах. Если
-совпадения нет, найди код через `uv run garmin_train.py catalog "жим лёжа"` и
+Утилита ищет однозначные совпадения в локальном справочнике. Если совпадения
+нет, найди код через `uv run garmin_train.py catalog "жим лёжа"` и
 в редакторе введи, например, `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS`.
 После успешного сохранения такое соответствие запоминается. Если эквивалента
 в каталоге вообще нет, своё название попадёт в заметку и CSV, а поле упражнения
@@ -86,6 +86,35 @@ uv run garmin_train.py latest
 ```sh
 uv run garmin_train.py export 2026-11-01 2026-12-31 strength.csv
 ```
+
+## Каталог упражнений
+
+[`exercises.tsv`](exercises.tsv) — справочник в репозитории. Он содержит
+понятное русское название, оригинальные названия Garmin на русском и английском,
+код, основные и дополнительные мышцы и синонимы (`aliases`, через `|`).
+
+```sh
+uv run garmin_train.py catalog
+uv run garmin_train.py catalog --sort muscle
+uv run garmin_train.py catalog --muscle широчайшие
+uv run garmin_train.py catalog "молитва" --muscle ABS
+uv run garmin_train.py catalog --sort muscle | less
+uv run garmin_train.py catalog --tsv > catalog.tsv
+```
+
+По умолчанию каталог выводится таблицей с переносом длинных строк. `--sort muscle`
+группирует строки по первой основной мышце, а `--muscle` фильтрует по любой
+из основных. На узком экране вместо двух колонок выводится одна.
+Для импорта в таблицу или другой скрипт используй `--tsv`.
+Названия Garmin видны и доступны для поиска. Для автоматического исправления
+используются `name_ru`, английское имя и `aliases`, но не ошибочные варианты
+из `garmin_ru`. Если совпадений несколько, скрипт не выбирает за тебя.
+
+Данные взяты из [открытого каталога Garmin](https://connect.garmin.com/web-data/exercises/Exercises.json)
+и [русской локализации](https://connect.garmin.com/web-translations/exercise_types/exercise_types_ru.properties).
+Часть русских названий уточнена вручную, остальные основаны на локализации Garmin.
+Если Garmin не указал мышцы или русский перевод, соответствующее поле пустое.
+Для позиций без английской подписи используется название по коду Garmin.
 
 ## Сохранённые шаблоны TOML
 
