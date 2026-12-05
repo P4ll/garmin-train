@@ -88,6 +88,13 @@ def with_note(description, lines):
     return (f"{description}\n\n" if description else "") + "\n".join([NOTE_START, *lines, NOTE_END])
 
 
+def assign_exercise(row, code):
+    if [exercise_code(e) for e in row.get("exercises") or []] == [code]:
+        return row
+    category, name = code
+    return row | {"exercises": [{"category": category, "name": name, "probability": 100.0}]}
+
+
 def apply_program(before, rows, assignments, exercises):
     sets = rows.copy()
     names, notes = [], {}
@@ -102,9 +109,8 @@ def apply_program(before, rows, assignments, exercises):
         names.append(ex.name)
         if ex.code is None:
             notes.setdefault(ex.name, []).append(str(number))
-        elif [exercise_code(e) for e in row.get("exercises") or []] != [ex.code]:
-            category, name = ex.code
-            sets[i] = row | {"exercises": [{"category": category, "name": name, "probability": 100.0}]}
+        else:
+            sets[i] = assign_exercise(row, ex.code)
     lines = [tr("{name} — sets {numbers}", name=name, numbers=", ".join(numbers)) for name, numbers in notes.items()]
     return {"sets": before["sets"] | {"exerciseSets": sets},
             "description": with_note(before["description"], lines)}, names

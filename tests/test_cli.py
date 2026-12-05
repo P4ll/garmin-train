@@ -6,6 +6,7 @@ from garmin_train.repositories import files
 
 @pytest.mark.parametrize(("args", "command"), [
     (("-h",), "activities"),
+    (("edit", "-h"), "ACTIVITY"),
     (("review", "-h"), "--preview"),
 ])
 def test_help_accepts_short_flag(run_cli, args, command):
@@ -19,6 +20,9 @@ def test_help_accepts_short_flag(run_cli, args, command):
     (("review", "0"), "ACTIVITY"),
     (("review", "--", "-1"), "ACTIVITY"),
     (("review",), "ACTIVITY"),
+    (("edit", "0"), "ACTIVITY"),
+    (("edit", "latest"), "ACTIVITY"),
+    (("edit",), "ACTIVITY"),
     (("export", "2026-02-30", "2026-03-01", "out.csv"), "START"),
     (("catalog", "--sort", "unknown"), "--sort"),
     (("--lang", "invalid", "programs"), "--lang"),

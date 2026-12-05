@@ -1,4 +1,8 @@
 import re
+from functools import cache
+from itertools import chain
+
+from rapidfuzz.distance import DamerauLevenshtein
 
 from garmin_train.i18n import language, tr
 from garmin_train.repositories.files import exercise_catalog
@@ -42,7 +46,30 @@ def parse_code(raw, where):
     return category, variant if "/" in code else None
 
 
-def catalog_rows(query, muscle, sort):
+def _match_rank(label, query, terms):
+    if label == query:
+        return 0, 0
+    if query in label:
+        return 1, len(label)
+    words = label.split()
+    edits = 0
+    for term, limit in terms:
+        if term in label:
+            continue
+        if not limit:
+            return None
+        distance = min(
+            (DamerauLevenshtein.distance(term, word, score_cutoff=limit)
+             for word in words if abs(len(term) - len(word)) <= limit),
+            default=limit + 1,
+        )
+        if distance > limit:
+            return None
+        edits += distance
+    return 2 + edits, len(label)
+
+
+def catalog_rows(query, muscle, sort, aliases):
     name_key = "name_ru" if language.get() == "ru" else "garmin_en"
     labels = {code: tr(label) for code, label in MUSCLES.items()}
     query = normalize(query)
@@ -53,26 +80,55 @@ def catalog_rows(query, muscle, sort):
         if not muscle:
             raise ValueError(tr("Unknown muscle group. Available: {groups}", groups=", ".join(sorted(labels.values()))))
 
+    terms = [(term, min(2, len(term) // 4)) for term in query.split()]
+
+    @cache
+    def rank_name(name):
+        return _match_rank(normalize(name), query, terms)
+
+    saved_matches = {}
+    if query:
+        for alias, code in aliases.items():
+            if rank_name(alias) is not None:
+                code = format_code(parse_code(code, alias))
+                saved_matches.setdefault(code, []).append(alias)
+
     matches = []
     for row in exercise_catalog().values():
         primary = row["primary"].split("|") if row["primary"] else []
         if muscle and muscle not in primary:
             continue
-        if query and not any(query in normalize(row[key])
-                             for key in ("code", "name_ru", "garmin_ru", "garmin_en", "aliases")):
-            continue
-        matches.append((row, primary))
+        rank, alias_text = (0, 0), ""
+        if query:
+            rank = min(filter(None, (rank_name(row[key]) for key in ("code", "name_ru", "garmin_ru", "garmin_en"))),
+                       default=None)
+            found = {}
+            for alias in chain(row["aliases"].split("|"), saved_matches.get(row["code"], ())):
+                alias_rank = rank_name(alias)
+                if alias_rank is None:
+                    continue
+                if rank is None or alias_rank < rank:
+                    rank = alias_rank
+                found.setdefault(normalize(alias), alias)
+            if rank is None:
+                continue
+            if found:
+                found.pop(normalize(row[name_key]), None)
+                alias_text = "; ".join(found.values())
+        matches.append((row, primary, alias_text, rank))
 
     def sort_key(item):
-        row, primary = item
+        row, primary, _, rank = item
         name = normalize(row[name_key])
         if sort == "muscle":
             return not primary, normalize(labels[primary[0]]) if primary else "", name, row["code"]
+        if sort == "relevance":
+            return rank, name, row["code"]
         return name, row["code"]
 
     return [
         (row["code"], row[name_key], row["garmin_ru"] or "—", row["garmin_en"],
          ", ".join(labels[key] for key in primary) or "—",
-         ", ".join(labels[key] for key in row["secondary"].split("|") if key) or "—")
-        for row, primary in sorted(matches, key=sort_key)
+         ", ".join(labels[key] for key in row["secondary"].split("|") if key) or "—", alias_text)
+        for row, primary, alias_text, _ in sorted(matches, key=sort_key)
     ]

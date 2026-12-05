@@ -25,16 +25,35 @@ Put the command after `uv run app.py`.
 | Command | What it does |
 | --- | --- |
 | `activities` | Lists up to 20 recent Garmin strength workouts with their IDs, start times, and names. |
+| `edit ACTIVITY` | [Edits recorded sets directly](#edit-recorded-sets) by activity ID, with an interactive exercise catalog. |
 | `review ACTIVITY [--program PROGRAM] [--preview]` | [Edits a strength workout](#edit-a-workout). Choose `latest` or an activity ID, then paste a program or select a saved one. |
 | `programs` | Lists the saved `.txt` programs in `programs/`. |
 | `convert SOURCE DESTINATION` | [Converts a program](#convert-between-txt-and-toml) between `.txt` and `.toml` without connecting to Garmin. |
 | `export START END FILE.csv` | [Exports sets to CSV](#export-for-analysis) by date from the local workout log. Does not connect to Garmin. |
-| `catalog [QUERY] [--muscle MUSCLE] [--sort name\|muscle] [--tsv]` | [Looks up Garmin exercises and codes](#exercise-catalog) without connecting to your account. |
+| `catalog [QUERY] [--muscle MUSCLE] [--sort relevance\|name\|muscle] [--tsv]` | [Looks up Garmin exercises and codes](#exercise-catalog) without connecting to your account. |
 | `restore BACKUP_PATH` | [Rolls back saved edits](#undo-edits) from a backup after you confirm. |
 
 ## Edit a workout
 
 Sync your watch and choose the target: `latest` means the most recent strength workout; a numeric ID opens that exact activity. To find an ID, run `uv run app.py activities` and read the first column. If the workout isn't listed, copy the number from its Garmin Connect URL (`…/modern/activity/12345678901`).
+
+### Edit recorded sets
+
+```sh
+uv run app.py edit 12345678901
+```
+
+| Input | Result |
+| --- | --- |
+| `3`, `1-3`, or `1, 3` | Open the full catalog for one working set, a range, or a comma-separated list. You can combine them: `1, 3-5`. |
+| `3 bench press` | Open the catalog with a search already applied. |
+| `/bench press`, `/`, `n` / `p` | Inside the catalog: search by name, alias, or Garmin code; clear the filter; or turn pages. Matching aliases appear next to the Garmin entry. Enter an exercise number to select it, or `b` to go back. |
+| `measure 1, 3 10 22.5` | Set the selected sets to 10 reps at 22.5 kg. Use `.` to keep a value and `-` to clear it. |
+| `save` / `q` | Back up and save to Garmin, or quit without saving. |
+
+Edited rows are marked with `*`. Rest periods, timing, and the Garmin description stay unchanged.
+
+### Edit using a program
 
 ```sh
 uv run app.py review latest
@@ -138,7 +157,7 @@ uv run app.py export 2026-11-01 2026-11-30 november-strength.csv
 
 Open the CSV in Excel, Google Sheets, or LibreOffice. Each row is one recorded working set. The columns are `date`, `activity_id`, `program`, `set` (set number), `exercise`, `reps`, `weight_kg`, and `duration_sec`. Unknown values are blank. For example, filter to one exercise to compare weight and reps over time.
 
-`export` reads only `creds/workouts/` (or `workouts/` inside `GARMIN_TRAIN_HOME`). A workout gets there after a successful `save` in `review`. Previewing or quitting does not add a workout to the log, and later edits made directly in Garmin do not update it. If there are no saved workouts in the date range, no CSV is created. Use a new filename to export again: the command won't overwrite an existing file.
+`export` reads only `creds/workouts/` (or `workouts/` inside `GARMIN_TRAIN_HOME`). A workout gets there after a successful `save` in `edit` or `review`. Previewing or quitting does not add a workout to the log, and later edits made directly in Garmin do not update it. If there are no saved workouts in the date range, no CSV is created. Use a new filename to export again: the command won't overwrite an existing file.
 
 ### Full Garmin Connect history, including workouts you haven't edited
 
@@ -153,7 +172,7 @@ uv run app.py catalog --muscle LATS --sort muscle
 uv run app.py catalog --tsv > catalog.tsv
 ```
 
-With no query, `catalog` shows the full catalog. You can search Russian and English names regardless of the CLI language. `--muscle` filters by the name or code of any primary muscle. `--sort name` (the default) sorts by exercise name; `--sort muscle` groups by the first primary muscle. `--tsv` produces tab-separated output and keeps both Garmin title columns.
+With no query, `catalog` shows the full catalog. Search uses Russian and English names, catalog aliases, names saved with `code` in `review`, and Garmin codes. Words can be reordered, and longer words tolerate typos. Matching aliases appear in the table; `--tsv` keeps the original columns. Results are ranked by relevance by default. Use `--sort name` for alphabetical order, `--sort muscle` to group by first primary muscle, or `--muscle` to filter by a primary muscle.
 
 `review` automatically matches names in text programs and TOML exercises without an explicit code, only when the match is unambiguous. For any program format, look up a missing code with `catalog` and enter it **in the editor**, for example `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS` for exercise 1. A successful `save` remembers the mapping for future name-based matching. If there's no Garmin equivalent, the name appears in the note and CSV, and the Garmin exercise field stays unchanged.
 

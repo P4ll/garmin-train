@@ -6,6 +6,7 @@ import pytest
 from garminconnect.exercises import EXERCISES
 
 from garmin_train import handlers, programs
+from garmin_train.repositories import files
 
 
 def test_full_catalog_is_browsable_without_sign_in(run_cli):
@@ -36,6 +37,36 @@ def test_filter_and_sort_by_muscle(run_cli):
     code, _, err = run_cli("catalog", "--muscle", "неизвестно")
     assert code == 1
     assert "Unknown muscle group" in err
+
+
+def test_catalog_searches_saved_aliases_without_changing_tsv_columns(run_cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+    monkeypatch.setenv("COLUMNS", "132")
+    files.save_aliases(tmp_path, {"присед с гирей у груди": "SQUAT/GOBLET_SQUAT"})
+    code, out, err = run_cli("--lang", "ru", "catalog", "присед с гирей")
+    assert code == 0, err
+    assert "Гоблет-присед" in out
+    assert "Также известно как: присед с гирей у груди" in out
+
+    code, out, err = run_cli("catalog", "присед с гирей", "--tsv")
+    assert code == 0, err
+    headers, *rows = csv.reader(io.StringIO(out), delimiter="\t")
+    assert len(headers) == 6
+    assert all(len(row) == len(headers) for row in rows)
+    assert rows[0][:2] == ["SQUAT/GOBLET_SQUAT", "Goblet Squat"]
+
+
+@pytest.mark.parametrize(("query", "first_code"), [
+    ("SQUAT", "SQUAT"),
+    ("гакк-тренажёре приседания", "SQUAT"),
+    ("приседания в гакк-тренажрое", "SQUAT"),
+    ("barbel hack sqaut", "SQUAT/BARBELL_HACK_SQUAT"),
+])
+def test_catalog_ranks_exact_reordered_and_misspelled_queries(run_cli, tmp_path, monkeypatch, query, first_code):
+    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+    code, out, err = run_cli("catalog", query, "--tsv")
+    assert code == 0, err
+    assert out.splitlines()[1].split("\t")[0] == first_code
 
 
 def test_bad_garmin_translation_is_searchable_but_does_not_rename_sets(run_cli):

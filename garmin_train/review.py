@@ -31,6 +31,19 @@ def _write_and_check(repository, activity_id, before, after):
     return saved
 
 
+def save_update(repository, root, activity_id, before, after, *, day, program, names):
+    backup = files.backup_workout(root, activity_id, before, after)
+    print(tr("Backup: {path}", path=backup))
+    saved = _write_and_check(repository, activity_id, before, after)
+    rows = (row for row in saved["sets"]["exerciseSets"] if row["setType"] == "ACTIVE")
+    sets = [[number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")]
+            for number, (name, row) in enumerate(zip(names, rows, strict=True), 1)]
+    files.save_workout(root, activity_id, {"date": day.isoformat(), "program": program,
+                                           "activity_id": activity_id, "sets": sets})
+    url = f"https://connect.garmin.com/modern/activity/{activity_id}"
+    print(tr("Garmin confirmed the update: {url}", url=url))
+
+
 def _plan_changes(exercises, assignments):
     configured = {number: [] for number, ex in enumerate(exercises, 1) if ex.measurements is not None}
     changes = {}
@@ -161,16 +174,7 @@ def review(repository, root, activity_id, program, preview):
         except (ValueError, ArithmeticError) as exc:
             print(tr("Error: {message}", message=exc), file=sys.stderr)
 
-    backup = files.backup_workout(root, activity_id, before, after)
-    print(tr("Backup: {path}", path=backup))
-    saved = _write_and_check(repository, activity_id, before, after)
-    log = {"date": day.isoformat(), "program": program, "activity_id": activity_id, "sets": []}
-    for number, (i, name) in enumerate(zip(indices, names, strict=True), 1):
-        row = saved["sets"]["exerciseSets"][i]
-        log["sets"].append([number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")])
-    files.save_workout(root, activity_id, log)
-    url = f"https://connect.garmin.com/modern/activity/{activity_id}"
-    print(tr("Garmin confirmed the update: {url}", url=url))
+    save_update(repository, root, activity_id, before, after, day=day, program=program, names=names)
     if aliases_dirty:
         files.save_aliases(root, aliases)
 

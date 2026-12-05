@@ -9,7 +9,7 @@ from textwrap import wrap
 
 import click
 
-from garmin_train import review
+from garmin_train import edit, review
 from garmin_train.catalog import catalog_rows
 from garmin_train.cli_locale import LocalizedCommand
 from garmin_train.export import export
@@ -68,6 +68,16 @@ def _activity_id(ctx, param, value):
     return None
 
 
+@click.command("edit", cls=LocalizedCommand, help="Edit recorded sets with an interactive exercise catalog.")
+@click.argument("activity", type=click.IntRange(min=1))
+@click.pass_obj
+def edit_activity(root, activity):
+    try:
+        edit.edit_workout(_connect(root), root, activity)
+    except EOFError:
+        raise click.Abort from None
+
+
 @click.command("review", cls=LocalizedCommand, help="Review a strength workout by ID or use 'latest'.")
 @click.argument("activity", callback=_activity_id)
 @click.option("--program", help="Saved program name or .txt/.toml path. Omit to paste a program. TOML supports per-set reps and weight.")
@@ -107,11 +117,12 @@ def export_workouts(root, start, end, csv_path):
 @click.command("catalog", cls=LocalizedCommand, help="Browse Garmin exercises, search and sort by muscle group.")
 @click.argument("query", default="")
 @click.option("--muscle", help="Filter by primary muscle name or code, such as LATS.")
-@click.option("--sort", type=click.Choice(["name", "muscle"]), default="name",
-              help="Sort by exercise name or first primary muscle.")
+@click.option("--sort", type=click.Choice(["relevance", "name", "muscle"]), default="relevance",
+              help="Sort by relevance (default), exercise name, or first primary muscle.")
 @click.option("--tsv", is_flag=True, help="Print TSV rows instead of a table.")
-def search_catalog(query, muscle, sort, tsv):
-    rows = catalog_rows(query, muscle, sort)
+@click.pass_obj
+def search_catalog(root, query, muscle, sort, tsv):
+    rows = catalog_rows(query, muscle, sort, files.read_aliases(root) if query else {})
     if not rows and not tsv:
         click.echo(tr("No exercises found."))
         return
@@ -119,7 +130,7 @@ def search_catalog(query, muscle, sort, tsv):
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow((tr("Garmin code"), tr("Name"), "Garmin (RU)", "Garmin (EN)",
                          tr("Primary muscles"), tr("Secondary muscles")))
-        writer.writerows(rows)
+        writer.writerows(row[:-1] for row in rows)
     else:
         _print_catalog_table(rows, sort == "muscle")
 
@@ -144,8 +155,10 @@ def _print_catalog_table(rows, grouped):
         if wide:
             print(f"{tr('Exercise'):<{left}} │ Garmin")
         print(separator)
-        for code, title, garmin_ru, garmin_en, primary, secondary in items:
+        for code, title, garmin_ru, garmin_en, primary, secondary, aliases in items:
             exercise = (title, tr("Primary: {muscles}", muscles=primary), tr("Secondary: {muscles}", muscles=secondary))
+            if aliases:
+                exercise += (tr("Also known as: {aliases}", aliases=aliases),)
             garmin = (code, f"RU: {garmin_ru}", f"EN: {garmin_en}")
             if wide:
                 for a, b in zip_longest(lines(exercise, left), lines(garmin, right), fillvalue=""):

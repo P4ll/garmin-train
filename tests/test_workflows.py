@@ -97,6 +97,92 @@ class TestWorkflow:
     def backups(self):
         return list((self.root / "backups").glob("*.json"))
 
+    def test_edit_browses_catalog_and_saves_only_selected_working_sets(self):
+        original = deepcopy(self.transport.rows)
+        code, out, err = self.cli(
+            "--lang", "ru", "edit", ID,
+            answers="1-2\nn\np\n/zzzznothing\n/\n/жим штанги лёжа\n"
+                    "/BENCH_PRESS/BARBELL_BENCH_PRESS\n1\nmeasure 2 11 32,5\nsave\n",
+        )
+        assert code == 0, err
+        assert self.transport.writes == [SETS]
+        assert self.transport.description == "My note\n"
+        assert "11–20 из" in out
+        assert out.count("1–10 из") >= 3
+        assert out.count("Упражнения не найдены.") == 1
+        assert "Жим штанги лёжа (BENCH_PRESS/BARBELL_BENCH_PRESS)" in out
+        expected = deepcopy(original)
+        for i in (0, 2):
+            expected[i]["exercises"] = [
+                {"category": "BENCH_PRESS", "name": "BARBELL_BENCH_PRESS", "probability": 100.0},
+            ]
+        expected[2].update(repetitionCount=11, weight=32500)
+        assert self.transport.rows == expected
+        path = self.root / "edit.csv"
+        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
+        assert "2026-12-02,42,Strength workout,2,Barbell Bench Press,11,32.5,24.25" in path.read_text("utf-8-sig")
+        backup, = self.backups()
+        assert self.cli("restore", backup, answers="restore\n")[0] == 0
+        assert self.transport.rows == original
+
+    def test_edit_shows_catalog_and_saved_aliases_and_selects_their_codes(self):
+        files.save_aliases(self.root, {"присед с гирей у груди": "SQUAT/GOBLET_SQUAT"})
+        code, out, err = self.cli(
+            "--lang", "ru", "edit", ID,
+            answers="1\n/Приседания в гакк-тренажёре\n1\n2 присде с гирей у груди\n1\nsave\n",
+        )
+        assert code == 0, err
+        assert "Приседания (SQUAT) — Приседания в гакк-тренажёре" in out
+        assert "Гоблет-присед (SQUAT/GOBLET_SQUAT) — присед с гирей у груди" in out
+        assert self.transport.rows[0]["exercises"] == [{"category": "SQUAT", "name": None, "probability": 100.0}]
+        assert self.transport.rows[2]["exercises"] == [
+            {"category": "SQUAT", "name": "GOBLET_SQUAT", "probability": 100.0},
+        ]
+
+    @pytest.mark.parametrize(("selection", "numbers"), [
+        ("1-3", (1, 2, 3)),
+        ("1, 2, 3", (1, 2, 3)),
+        ("1,3-4", (1, 3, 4)),
+    ])
+    def test_edit_updates_exercise_and_measurements_for_multiple_sets(self, selection, numbers):
+        code, _, err = self.cli(
+            "edit", ID, answers=f"{selection} SQUAT/GOBLET_SQUAT\n1\nmeasure {selection} 10 22,5\nsave\n",
+        )
+        assert code == 0, err
+        assert not err
+        expected = recorded_rows(5)
+        for number in numbers:
+            expected[2 * (number - 1)].update(
+                exercises=[{"category": "SQUAT", "name": "GOBLET_SQUAT", "probability": 100.0}],
+                repetitionCount=10, weight=22500,
+            )
+        assert self.transport.rows == expected
+        assert self.transport.writes == [SETS]
+
+    @pytest.mark.parametrize(("finish", "exit_code"), [("q\n", 0), ("", 1)])
+    def test_edit_keeps_changes_local_until_save(self, finish, exit_code):
+        code, out, err = self.cli("edit", ID, answers=f"1 SQUAT/GOBLET_SQUAT\n1\n{finish}")
+        assert code == exit_code, err
+        assert "Goblet Squat" in out
+        assert self.transport.rows == recorded_rows(5)
+        assert not self.transport.writes
+        assert not self.backups()
+
+    def test_edit_rejects_invalid_ranges_and_measurements_without_writing(self):
+        code, out, err = self.cli(
+            "edit", ID, answers="2-1\n6\n1,,3\nmeasure 1, 6 10 25\nmeasure 1 8 NaN\n1\n11\nb\nsave\n",
+        )
+        assert code == 0, err
+        assert "Invalid set number or range: 2-1" in err
+        assert "Invalid set number or range: 6" in err
+        assert "Invalid set number or range: 1,,3" in err
+        assert "Invalid set number or range: 1, 6" in err
+        assert "Weight must be between" in err
+        assert "Choose an exercise number on this page" in err
+        assert "No changes to save." in out
+        assert not self.transport.writes
+        assert not self.backups()
+
     def test_preview_and_cancel_never_save(self):
         code, out, _ = self.cli("review", ID, "--program", EXAMPLE, "--preview")
         assert code == 0
