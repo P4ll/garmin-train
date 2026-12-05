@@ -74,7 +74,7 @@
   "Apply a saved program to the latest strength workout.": "Применить сохранённую программу к последней силовой.",
   "Show the proposed changes without saving.": "Только показать разбор, ничего не записывать.",
   "Paste a program and relabel sets in the latest strength workout.": "Вставить программу и переименовать подходы последней силовой.",
-  "Match recorded sets to a program.": "Сопоставить подходы с программой.",
+  "Match recorded sets to a .toml or .txt program.": "Сопоставить подходы с программой из файла .toml или .txt.",
   "Skip editing and do not write to Garmin.": "Не запрашивать правки и ничего не записывать в Garmin.",
   "The activity ID must be greater than zero.": "ID тренировки должен быть больше нуля.",
   "Restore a workout from a backup.": "Откатить правку из резервной копии.",

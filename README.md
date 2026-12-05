@@ -25,7 +25,7 @@ Put the command after `uv run app.py`.
 | Command | What it does |
 | --- | --- |
 | `activities` | Lists up to 20 recent Garmin strength workouts with their IDs, start times, and names. |
-| `review ID FILE.toml [--preview]` | [Opens a specific workout](#edit-a-specific-workout) by ID. Matches sets to your TOML program and lets you correct exercises, reps, and weight. |
+| `review ID PROGRAM [--preview]` | [Opens a specific workout](#edit-a-specific-workout) by ID. Accepts a `.txt` program to correct exercise labels or a TOML program to also edit reps and weight. |
 | `latest [--preview]` | [Opens the latest strength workout](#edit-the-latest-workout-with-a-pasted-program) and asks you to paste your program. Updates exercise assignments and, when needed, the activity note. |
 | `programs` | Lists the saved `.txt` programs in `programs/`. |
 | `apply NAME [--preview]` | [Applies a saved program](#edit-the-latest-workout-with-a-saved-program) to the latest strength workout without asking you to paste it. |
@@ -39,8 +39,21 @@ For `review`, `latest`, and `apply`, `--preview` shows the proposed set assignme
 
 Say you want to fix yesterday's leg workout but have already synced a newer one. Use `review` with an activity ID: `latest` and `apply` always select the most recent strength workout and do not accept an ID.
 
+### Use a saved text program
+
+Run `uv run app.py activities` to find the activity ID, then pass the path to the program. Replace `12345678901` with your ID:
+
+```sh
+uv run app.py review 12345678901 programs/back.txt --preview
+uv run app.py review 12345678901 programs/back.txt
+```
+
+This works like `apply`, but opens the workout you specify. Check the exercise assignments, then enter `save` to write the edits or `q` to quit. Reps and weight stay unchanged.
+
+### Use a TOML program
+
 1. **Find the workout.** Run `uv run app.py activities` and take the ID from the first column. If the workout isn't listed, open it in Garmin Connect and copy the number from the URL, for example `…/modern/activity/12345678901`.
-2. **Prepare your program.** Copy the [example](program.example.toml) with `cp program.example.toml program.toml`. List the exercises in the order you performed them, setting `name` and `sets` in each `[[exercises]]` block. Include warm-up sets if Garmin recorded them as working sets. Set `garmin` to a catalog code such as `SQUAT/GOBLET_SQUAT`, or use a category alone, such as `SQUAT`. If there's no matching code, omit `garmin`: your exercise name will appear in the activity note and CSV, and the exercise in Garmin's table will stay unchanged. If you already have a `.txt` program in `programs/`, copy its exercises and set counts into TOML; `review` does not read `.txt` files.
+2. **Prepare your program.** Copy the [example](program.example.toml) with `cp program.example.toml program.toml`. List the exercises in the order you performed them, setting `name` and `sets` in each `[[exercises]]` block. Include warm-up sets if Garmin recorded them as working sets. Set `garmin` to a catalog code such as `SQUAT/GOBLET_SQUAT`, or use a category alone, such as `SQUAT`. If there's no matching code, omit `garmin`: your exercise name will appear in the activity note and CSV, and the exercise in Garmin's table will stay unchanged.
 3. **Preview the proposed edits.** Replace `12345678901` with your activity ID:
 
    ```sh

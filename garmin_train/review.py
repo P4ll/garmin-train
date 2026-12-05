@@ -31,8 +31,15 @@ def _write_and_check(repository, activity_id, before, after):
     return saved
 
 
-def review(repository, root, activity_id, program, exercises, preview, *, aliases=None, numbered=None):
+def review(repository, root, activity_id, program, preview, *, fallback_title=None):
     title, day, before = repository.read_activity(activity_id)
+    aliases = previous = numbered = None
+    if isinstance(program, str):
+        previous = files.read_aliases(root)
+        aliases = previous.copy()
+        program, exercises, numbered = parse_text_program(program, fallback_title or title, aliases)
+    else:
+        program, exercises = program
     assignments = propose(before, exercises, numbered)
     indices = list(assignments)
     original = before["sets"]["exerciseSets"]
@@ -114,7 +121,8 @@ def review(repository, root, activity_id, program, exercises, preview, *, aliase
     files.save_workout(root, activity_id, log)
     url = f"https://connect.garmin.com/modern/activity/{activity_id}"
     print(tr("Garmin confirmed the update: {url}", url=url))
-    return True
+    if aliases is not None and aliases != previous:
+        files.save_aliases(root, aliases)
 
 
 def latest(repository, root, preview, *, text=None):
@@ -133,12 +141,7 @@ def latest(repository, root, preview, *, text=None):
         while (line := input().strip()) != ".":
             lines.append(line)
         text = "\n".join(lines)
-    previous = files.read_aliases(root)
-    aliases = previous.copy()
-    program, exercises, numbered = parse_text_program(text, title, aliases)
-    if (review(repository, root, activity_id, program, exercises, preview, aliases=aliases, numbered=numbered)
-            and aliases != previous):
-        files.save_aliases(root, aliases)
+    review(repository, root, activity_id, text, preview, fallback_title=title)
 
 
 def restore(repository, root, backup_path):

@@ -322,6 +322,9 @@ class TestWorkflow:
             code, _, err = self.cli("apply", "../pull", "--preview")
             assert code == 1
             assert "Program '../pull' not found" in err
+            code, _, err = self.cli("review", ID, files.PROGRAMS_DIR / "missing.txt", "--preview")
+            assert code == 1
+            assert "missing.txt" in err
 
     def test_apply_saved_programs_loads_preview_and_saves_exact_exercise_name(self):
         code, out, err = self.cli("apply", "legs", "--preview")
@@ -337,6 +340,28 @@ class TestWorkflow:
         for row, log in zip(self.transport.rows[::2], data["sets"], strict=True):
             assert row["exercises"][0]["name"] == "WEIGHTED_ROW"
             assert log[1] == "Weighted Row"
+
+    def test_review_saved_text_program_targets_selected_workout(self, monkeypatch):
+        monkeypatch.chdir(files.PROGRAMS_DIR.parent)
+        self.transport.activities[0]["activityId"] = ID + 1
+        program = "programs/pull.txt"
+
+        code, out, err = self.cli("review", ID, program, "--preview")
+        assert code == 0, err
+        assert f"({ID}) → Pull" in out
+        assert "Set 5: UNKNOWN → Weighted Row" in out
+        assert not self.transport.writes
+        assert not self.backups()
+
+        expected = deepcopy(self.transport.rows)
+        for row in expected[::2]:
+            row["exercises"] = [{"category": "ROW", "name": "WEIGHTED_ROW", "probability": 100.0}]
+        code, _, err = self.cli("review", ID, program, answers="1 1 100 500\nsave\n")
+        assert code == 0, err
+        assert "changes only the exercise" in err
+        assert self.transport.rows == expected
+        assert self.transport.writes == [SETS]
+        assert not self.transport.activity_queries
 
     def test_apply_does_not_guess_when_workout_has_an_extra_set(self):
         self.transport = GarminTransport(self.root, count=6)

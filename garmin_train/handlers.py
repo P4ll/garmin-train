@@ -69,7 +69,7 @@ def review_latest(root, preview):
     review.latest(_connect(root), root, preview)
 
 
-@click.command("review", cls=LocalizedCommand, help="Match recorded sets to a program.")
+@click.command("review", cls=LocalizedCommand, help="Match recorded sets to a .toml or .txt program.")
 @click.argument("activity_id", type=int)
 @click.argument("program", type=click.Path(path_type=Path))
 @click.option("--preview", is_flag=True, help="Skip editing and do not write to Garmin.")
@@ -77,8 +77,8 @@ def review_latest(root, preview):
 def review_activity(root, activity_id, program, preview):
     if activity_id < 1:
         raise ValueError(tr("The activity ID must be greater than zero."))
-    title, exercises = load_program(program)
-    review.review(_connect(root), root, activity_id, title, exercises, preview)
+    source = files.read_text_program(program) if program.suffix.lower() == ".txt" else load_program(program)
+    review.review(_connect(root), root, activity_id, source, preview)
 
 
 @click.command("restore", cls=LocalizedCommand, help="Restore a workout from a backup.")

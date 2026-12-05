@@ -25,6 +25,10 @@ def read_saved_program(name):
     path = _program_files().get(name)
     if path is None:
         raise ValueError(tr("Program {name!r} not found. Run programs to list saved programs.", name=name))
+    return read_text_program(path)
+
+
+def read_text_program(path):
     return path.read_text(encoding="utf-8")
 
 
