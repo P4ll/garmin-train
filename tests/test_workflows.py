@@ -98,17 +98,17 @@ class TestWorkflow:
         return list((self.root / "backups").glob("*.json"))
 
     def test_preview_and_cancel_never_save(self):
-        code, out, _ = self.cli("review", ID, EXAMPLE, "--preview")
+        code, out, _ = self.cli("review", ID, "--program", EXAMPLE, "--preview")
         assert code == 0
         assert "Set 2: UNKNOWN → Goblet Squat" in out
         assert "Set 4: UNKNOWN → My machine exercise" in out
-        assert self.cli("review", ID, EXAMPLE, answers="1 0 8 20\nq\n")[0] == 0
+        assert self.cli("review", ID, "--program", EXAMPLE, answers="1 0 8 20\nq\n")[0] == 0
         assert not self.transport.writes
         assert not self.backups()
 
     def test_save_export_and_restore_same_activity(self):
         original = deepcopy(self.transport.rows)
-        code, out, err = self.cli("review", ID, EXAMPLE, answers="2 1 12 22,125\nsave\n")
+        code, out, err = self.cli("review", ID, "--program", EXAMPLE, answers="2 1 12 22,125\nsave\n")
         assert code == 0, err
         assert "Garmin confirmed the update" in out
         journal = self.workouts / f"{ID}.json"
@@ -147,7 +147,7 @@ class TestWorkflow:
 
     def test_count_mismatch_requires_assignment_and_keeps_actual_slots(self):
         self.transport = GarminTransport(self.root, count=2)
-        code, out, err = self.cli("review", ID, EXAMPLE, answers="save\n2 1 . NaN\n2 1 - 0\n1 0\nsave\n")
+        code, out, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n2 1 . NaN\n2 1 - 0\n1 0\nsave\n")
         assert code == 0, err
         assert "Sets cannot be matched unambiguously" in out
         assert "Set 1: choose an exercise" in err
@@ -163,14 +163,14 @@ class TestWorkflow:
             return "save"
 
         with patch("builtins.input", change_and_save):
-            code, _, err = self.cli("review", ID, EXAMPLE)
+            code, _, err = self.cli("review", ID, "--program", EXAMPLE)
         assert code == 1
         assert "changed during preview" in err
         assert not self.transport.writes
 
     def test_readback_difference_not_archived(self):
         self.transport.corrupt_weight = True
-        code, _, err = self.cli("review", ID, EXAMPLE, answers="save\n")
+        code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
         assert code == 1
         assert "did not confirm the changes" in err
         assert not (self.workouts / f"{ID}.json").exists()
@@ -179,7 +179,7 @@ class TestWorkflow:
     def test_partial_write_can_be_restored_but_new_edits_are_not_overwritten(self):
         original = deepcopy(self.transport.rows)
         self.transport.fail_note = True
-        code, _, err = self.cli("review", ID, EXAMPLE, answers="save\n")
+        code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
         assert code == 1
         assert "Could not save the note" in err
         assert self.transport.rows != original
@@ -193,16 +193,15 @@ class TestWorkflow:
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.rows == original
 
-    def test_latest_pasted_program_changes_only_exercises(self):
+    def test_review_latest_with_pasted_program_changes_measurements_only_on_explicit_edit(self):
         original = deepcopy(self.transport.rows)
         text = ("# Upper A\n"
                 "1. Barbell Bench Press — 3×8 at 60 kg\n\n"
                 "- Goblet Squat — 2 sets of 15 at 50 kg\n"
                 ".\n")
-        code, out, err = self.cli("latest", answers=text + "1 1 100 500\nsave\n")
+        code, out, err = self.cli("review", "latest", answers=text + "2 1 12 22.5\nsave\n")
         assert code == 0, err
-        assert "Latest strength workout:" in out
-        assert "changes only the exercise" in err
+        assert f"Selected workout: 2026-12-02 · Strength workout ({ID})" in out
         assert self.transport.activity_queries == [
             {"start": "0", "limit": "1", "activityType": "fitness_equipment", "activitySubType": "strength_training"},
         ]
@@ -215,6 +214,7 @@ class TestWorkflow:
             ("SQUAT", "GOBLET_SQUAT"),
         ], strict=True):
             row["exercises"] = [{"category": label[0], "name": label[1], "probability": 100.0}]
+        expected[2]["repetitionCount"], expected[2]["weight"] = 12, 22500
         assert actual == expected
         assert self.transport.writes == [SETS]
 
@@ -225,40 +225,49 @@ class TestWorkflow:
         assert (rows[0]["program"], rows[0]["exercise"], rows[0]["reps"], rows[0]["weight_kg"]) == (
             "Upper A", "Barbell Bench Press", "9", "27.5",
         )
+        assert (rows[1]["reps"], rows[1]["weight_kg"]) == ("12", "22.5")
 
-    def test_latest_ambiguous_catalog_match_can_be_saved_as_alias(self):
-        text = "Жим гантелей на наклонной скамье\n.\n"
-        code, out, err = self.cli("latest", "--preview", answers=text)
+    @pytest.mark.parametrize("use_toml", [False, True])
+    def test_review_can_resolve_an_unmapped_exercise_in_either_format(self, use_toml):
+        name = "Жим гантелей на наклонной скамье"
+        text = f"{name}\n.\n"
+        args, program_input = ("review", ID), text
+        if use_toml:
+            path = self.root / "program.toml"
+            path.write_text(f'name = "Upper"\n[[exercises]]\nname = "{name}"\nsets = 5\n', encoding="utf-8")
+            args, program_input = ("review", ID, "--program", path), ""
+
+        code, out, err = self.cli(*args, "--preview", answers=program_input)
         assert code == 0, err
         assert "note only; Garmin code unchanged" in out
         assert not self.transport.writes
-        code, _, err = self.cli("latest", answers=text + "code 1 BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS\nsave\n")
+        code, _, err = self.cli(*args, answers=program_input + "code 1 BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS\nsave\n")
         assert code == 0, err
         assert [row["exercises"][0]["name"] for row in self.transport.rows[::2]] == ["INCLINE_DUMBBELL_BENCH_PRESS"] * 5
-        code, out, err = self.cli("latest", "--preview", answers=text)
+        code, out, err = self.cli("review", ID, "--preview", answers=text)
         assert code == 0, err
         assert "BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS" in out
 
-    def test_latest_uncounted_program_requires_assignment_when_not_unique(self):
+    def test_review_uncounted_program_requires_assignment_when_not_unique(self):
         self.transport = GarminTransport(self.root, count=3)
         text = "Goblet Squat\nClose-Grip Barbell Bench Press\n.\n"
-        code, out, err = self.cli("latest", answers=text + "save\n1 1\n2 0\n3 2\nsave\n")
+        code, out, err = self.cli("review", "latest", answers=text + "save\n1 1\n2 0\n3 2\nsave\n")
         assert code == 0, err
         assert "Sets cannot be matched unambiguously" in out
         assert "Set 1: choose an exercise" in err
         assert [row["exercises"][0]["category"] for row in self.transport.rows[::2]] == ["SQUAT", "UNKNOWN", "BENCH_PRESS"]
 
-    def test_latest_rejects_empty_program_and_exits_if_no_strength_activities(self):
-        code, _, err = self.cli("latest", answers="\n.\n")
+    def test_review_rejects_empty_program_and_exits_if_no_strength_activities(self):
+        code, _, err = self.cli("review", "latest", answers="\n.\n")
         assert code == 1
         assert "The program is empty" in err
         self.transport.activities = []
-        code, out, err = self.cli("latest")
+        code, out, err = self.cli("review", "latest")
         assert code == 0, err
         assert "No strength workouts found" in out
         assert not self.transport.writes
 
-    def test_latest_parses_16_numbered_sets_without_touching_measurements(self):
+    def test_review_parses_16_numbered_sets_without_touching_measurements(self):
         self.transport = GarminTransport(self.root, count=16)
         weights = [None, 55, 75, 85, 85, 20, 40, 40, 55, 65, 70, 40, 40, 40, None, None]
         reps = [4, 15, 12, 6, 10, 12, 12, 12, 10, 9, 10, 12, 12, 10, 15, 12]
@@ -277,7 +286,7 @@ class TestWorkflow:
                 "9, 10, 11 тяга блока сидя к животу\n"
                 "12 - 14 тяга в хаммере на себя по очередно\n"
                 "15 - 16 гиперэкстензия\n.\n")
-        code, _, err = self.cli("latest", answers=text + "save\n")
+        code, _, err = self.cli("review", "latest", answers=text + "save\n")
         assert code == 0, err
         expected = ([("WARM_UP", None)] + [("PULL_UP", "LAT_PULLDOWN")] * 4
                     + [("ROW", "T_BAR_ROW")] * 3 + [("ROW", "SEATED_CABLE_ROW")] * 3
@@ -288,7 +297,7 @@ class TestWorkflow:
         assert self.transport.rows == original
         assert "тяга в хаммере на себя по очередно — sets 12, 13, 14" in self.transport.description
 
-    def test_latest_leg_day_corrects_exercises_without_changing_measurements(self):
+    def test_review_leg_day_corrects_exercises_without_changing_measurements(self):
         self.transport = GarminTransport(self.root, count=16)
         existing = {1: ("WARM_UP", None), 13: ("BENCH_PRESS", None),
                     15: ("HYPEREXTENSION", None), 16: ("HYPEREXTENSION", None)}
@@ -309,7 +318,7 @@ class TestWorkflow:
         text = ("разминка\n" + "жим ногами\n" * 4
                 + "".join(f"{name}\n" * 3 for name in movements)
                 + "гиперэкстензия\n" * 2 + ".\nsave\n")
-        code, _, err = self.cli("latest", answers=text)
+        code, _, err = self.cli("review", "latest", answers=text)
         assert code == 0, err
         assert self.transport.rows == expected
         assert self.transport.writes == [SETS]
@@ -319,20 +328,20 @@ class TestWorkflow:
             code, out, err = self.cli("programs")
             assert code == 0, err
             assert out.splitlines() == ["legs", "pull"]
-            code, _, err = self.cli("apply", "../pull", "--preview")
+            code, _, err = self.cli("review", "latest", "--program", "../pull", "--preview")
             assert code == 1
             assert "Program '../pull' not found" in err
-            code, _, err = self.cli("review", ID, files.PROGRAMS_DIR / "missing.txt", "--preview")
+            code, _, err = self.cli("review", ID, "--program", files.PROGRAMS_DIR / "missing.txt", "--preview")
             assert code == 1
             assert "missing.txt" in err
 
-    def test_apply_saved_programs_loads_preview_and_saves_exact_exercise_name(self):
-        code, out, err = self.cli("apply", "legs", "--preview")
+    def test_review_latest_with_a_saved_program_loads_preview_and_saves_exact_exercise_name(self):
+        code, out, err = self.cli("review", "latest", "--program", "legs", "--preview")
         assert code == 0, err
         assert "Set 5: UNKNOWN → Weighted Leg Curl" in out
         assert not self.transport.writes
 
-        code, _, err = self.cli("apply", "pull", answers="save\n")
+        code, _, err = self.cli("review", "latest", "--program", "pull", answers="save\n")
         assert code == 0, err
         assert self.transport.writes == [SETS]
         data = json.loads((self.workouts / f"{ID}.json").read_text(encoding="utf-8"))
@@ -341,12 +350,12 @@ class TestWorkflow:
             assert row["exercises"][0]["name"] == "WEIGHTED_ROW"
             assert log[1] == "Weighted Row"
 
-    def test_review_saved_text_program_targets_selected_workout(self, monkeypatch):
+    @pytest.mark.parametrize("program", ["pull", "programs/pull.txt"])
+    def test_review_saved_text_program_targets_selected_workout(self, monkeypatch, program):
         monkeypatch.chdir(files.PROGRAMS_DIR.parent)
         self.transport.activities[0]["activityId"] = ID + 1
-        program = "programs/pull.txt"
 
-        code, out, err = self.cli("review", ID, program, "--preview")
+        code, out, err = self.cli("review", ID, "--program", program, "--preview")
         assert code == 0, err
         assert f"({ID}) → Pull" in out
         assert "Set 5: UNKNOWN → Weighted Row" in out
@@ -356,16 +365,15 @@ class TestWorkflow:
         expected = deepcopy(self.transport.rows)
         for row in expected[::2]:
             row["exercises"] = [{"category": "ROW", "name": "WEIGHTED_ROW", "probability": 100.0}]
-        code, _, err = self.cli("review", ID, program, answers="1 1 100 500\nsave\n")
+        code, _, err = self.cli("review", ID, "--program", program, answers="save\n")
         assert code == 0, err
-        assert "changes only the exercise" in err
         assert self.transport.rows == expected
         assert self.transport.writes == [SETS]
         assert not self.transport.activity_queries
 
-    def test_apply_does_not_guess_when_workout_has_an_extra_set(self):
+    def test_review_saved_program_does_not_guess_when_workout_has_an_extra_set(self):
         self.transport = GarminTransport(self.root, count=6)
-        code, out, err = self.cli("apply", "legs", answers="save\nq\n")
+        code, out, err = self.cli("review", "latest", "--program", "legs", answers="save\nq\n")
         assert code == 0, err
         assert "Set 6: UNKNOWN → ?" in out
         assert "Set 1: choose an exercise" in err
@@ -378,15 +386,15 @@ class TestWorkflow:
         ("1–2–3 Goblet Squat\n", "Invalid set number or range"),
         ("1–3 Goblet Squat\nLat Pull-down\n", "Specify set numbers on every line"),
     ])
-    def test_latest_numbered_sets_reject_duplicates_and_out_of_bounds(self, text, error):
-        code, _, err = self.cli("latest", answers=text + ".\nsave\n")
+    def test_review_numbered_sets_reject_duplicates_and_out_of_bounds(self, text, error):
+        code, _, err = self.cli("review", "latest", answers=text + ".\nsave\n")
         assert code == 1
         assert error in err
         assert not self.transport.writes
 
-    def test_latest_numbered_gap_requires_explicit_choice(self):
+    def test_review_numbered_gap_requires_explicit_choice(self):
         text = "1, 3–5 Goblet Squat\n.\n"
-        code, out, err = self.cli("latest", answers=text + "save\n2 0\nsave\n")
+        code, out, err = self.cli("review", "latest", answers=text + "save\n2 0\nsave\n")
         assert code == 0, err
         assert "Set 2: UNKNOWN → ?" in out
         assert "Set 2: choose an exercise" in err

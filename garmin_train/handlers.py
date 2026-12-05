@@ -53,32 +53,29 @@ def list_programs():
         click.echo(name)
 
 
-@click.command("apply", cls=LocalizedCommand, help="Apply a saved program to the latest strength workout.")
-@click.argument("program")
+def _activity_id(ctx, param, value):
+    if value != "latest":
+        return click.IntRange(min=1).convert(value, param, ctx)
+    return None
+
+
+@click.command("review", cls=LocalizedCommand, help="Review a strength workout by ID or use 'latest'.")
+@click.argument("activity", callback=_activity_id)
+@click.option("--program", help="Saved program name or .txt/.toml path. Omit to paste a program.")
 @click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
 @click.pass_obj
-def apply_program(root, program, preview):
-    text = files.read_saved_program(program)
-    review.latest(_connect(root), root, preview, text=text)
-
-
-@click.command("latest", cls=LocalizedCommand, help="Paste a program and relabel sets in the latest strength workout.")
-@click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
-@click.pass_obj
-def review_latest(root, preview):
-    review.latest(_connect(root), root, preview)
-
-
-@click.command("review", cls=LocalizedCommand, help="Match recorded sets to a .toml or .txt program.")
-@click.argument("activity_id", type=int)
-@click.argument("program", type=click.Path(path_type=Path))
-@click.option("--preview", is_flag=True, help="Skip editing and do not write to Garmin.")
-@click.pass_obj
-def review_activity(root, activity_id, program, preview):
-    if activity_id < 1:
-        raise ValueError(tr("The activity ID must be greater than zero."))
-    source = files.read_text_program(program) if program.suffix.lower() == ".txt" else load_program(program)
-    review.review(_connect(root), root, activity_id, source, preview)
+def review_activity(root, activity, program, preview):
+    source = None
+    if program is not None:
+        path = Path(program)
+        match path.suffix.lower():
+            case ".txt":
+                source = files.read_text_program(path)
+            case ".toml":
+                source = load_program(path)
+            case _:
+                source = files.read_saved_program(program)
+    review.review(_connect(root), root, activity, source, preview)
 
 
 @click.command("restore", cls=LocalizedCommand, help="Restore a workout from a backup.")

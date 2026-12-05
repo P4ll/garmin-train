@@ -14,8 +14,7 @@ from garmin_train.repositories.garmin import GARMIN_ERRORS
 @click.group(
     cls=LocalizedGroup,
     commands=[
-        handlers.list_activities, handlers.list_programs, handlers.apply_program,
-        handlers.review_latest, handlers.search_catalog, handlers.review_activity,
+        handlers.list_activities, handlers.list_programs, handlers.search_catalog, handlers.review_activity,
         handlers.restore_activity, handlers.export_workouts,
     ],
     context_settings={"help_option_names": ["-h", "--help"]},

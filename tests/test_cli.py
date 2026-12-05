@@ -15,7 +15,10 @@ def test_help_accepts_short_flag(run_cli, args, command):
 
 
 @pytest.mark.parametrize(("args", "param"), [
-    (("review", "not-an-id", "program.toml"), "ACTIVITY_ID"),
+    (("review", "not-an-id", "--program", "program.toml"), "ACTIVITY"),
+    (("review", "0"), "ACTIVITY"),
+    (("review", "--", "-1"), "ACTIVITY"),
+    (("review",), "ACTIVITY"),
     (("export", "2026-02-30", "2026-03-01", "out.csv"), "START"),
     (("catalog", "--sort", "unknown"), "--sort"),
     (("--lang", "invalid", "programs"), "--lang"),

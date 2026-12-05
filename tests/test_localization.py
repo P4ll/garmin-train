@@ -7,7 +7,8 @@ def test_russian_help_does_not_change_the_default_language(run_cli):
 
     code, out, err = run_cli("--lang", "ru", "review", "-h")
     assert code == 0, err
-    assert "Сопоставить подходы с программой из файла .toml или .txt." in out
+    assert "Правка силовой тренировки по ID или последней через latest." in out
+    assert "Имя сохранённой программы или путь к .txt/.toml." in out
     assert "Показать справку и выйти." in out
 
     code, out, err = run_cli("--help")
