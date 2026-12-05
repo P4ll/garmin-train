@@ -1,0 +1,85 @@
+from datetime import datetime
+from pathlib import Path
+
+from garminconnect import (
+    Garmin,
+    GarminConnectAuthenticationError,
+    GarminConnectConnectionError,
+    GarminConnectTooManyRequestsError,
+)
+from requests import RequestException
+
+from garmin_train.i18n import tr
+
+STRENGTH = "strength_training"
+FITNESS_EQUIPMENT = "fitness_equipment"
+TOKEN_FILE = Path("tokens/garmin_tokens.json")
+
+GARMIN_ERRORS = (
+    GarminConnectAuthenticationError,
+    GarminConnectConnectionError,
+    GarminConnectTooManyRequestsError,
+    RequestException,
+)
+
+
+class ExpiredSessionError(Exception):
+    """Garmin rejected the cached session."""
+
+
+class GarminRepository:
+    def __init__(self, api):
+        self._api = api
+
+    @classmethod
+    def resume(cls, root):
+        cache = root / TOKEN_FILE
+        if not cache.is_file():
+            return None
+        api = Garmin()
+        try:
+            api.login(str(cache))
+        except GarminConnectAuthenticationError as exc:
+            raise ExpiredSessionError from exc
+        return cls(api)
+
+    @classmethod
+    def sign_in(cls, root, email, password, *, prompt_mfa):
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        token_path = root / TOKEN_FILE
+        token_path.parent.mkdir(mode=0o700, exist_ok=True)
+        cache = str(token_path)
+        api = Garmin(email, password, prompt_mfa=prompt_mfa)
+        api.login(cache)
+        has_token = bool(api.client.di_token)
+        if has_token:
+            # The library's first save is best-effort; don't hide a token-store failure.
+            api.client.dump(cache)
+        return cls(api), has_token
+
+    def strength_activities(self, limit):
+        items = self._api.get_activities(limit=limit, activitytype=FITNESS_EQUIPMENT, activitysubtype=STRENGTH)
+        return items["activityList"] if isinstance(items, dict) else items
+
+    def read_activity(self, activity_id):
+        activity = self._api.get_activity(activity_id)
+        if not isinstance(activity, dict) or (activity.get("activityTypeDTO") or {}).get("typeKey") != STRENGTH:
+            raise ValueError(tr("Activity {activity_id} is not a strength workout.", activity_id=activity_id))
+        started = (activity.get("summaryDTO") or {}).get("startTimeLocal") or activity.get("startTimeLocal")
+        if not isinstance(started, str):
+            raise ValueError(tr("Garmin did not return the workout's local start time."))
+        payload = self._api.get_activity_exercise_sets(activity_id)
+        sets = payload.get("exerciseSets") if isinstance(payload, dict) else None
+        if (not isinstance(sets, list) or not all(isinstance(s, dict) and s.get("setType") for s in sets)
+                or not any(s["setType"] == "ACTIVE" for s in sets)):
+            raise ValueError(tr("Garmin did not return any recorded working sets."))
+        title = activity.get("activityName") or str(activity_id)
+        return title, datetime.fromisoformat(started).date(), {
+            "sets": payload, "description": activity.get("description") or "",
+        }
+
+    def save_sets(self, activity_id, sets):
+        self._api.set_activity_exercise_sets(activity_id, sets | {"activityId": activity_id})
+
+    def save_description(self, activity_id, description):
+        self._api.set_activity_description(activity_id, description)

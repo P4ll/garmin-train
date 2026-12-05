@@ -78,7 +78,7 @@ BENCH_PRESS/ALTERNATING_DUMBBELL_CHEST_PRESS_ON_SWISS_BALL	Попеременн�
 BENCH_PRESS/BARBELL_BENCH_PRESS	Жим штанги лёжа	Жим штанги лежа	Barbell Bench Press	CHEST	SHOULDERS|TRICEPS	
 BENCH_PRESS/BARBELL_BOARD_BENCH_PRESS	Жим штанги лёжа с доской на груди	Жим штанги	Barbell Board Bench Press	CHEST	SHOULDERS|TRICEPS	
 BENCH_PRESS/BARBELL_FLOOR_PRESS	Жим штанги лёжа на полу	Жим штанги в положении лежа на полу	Barbell Floor Press	CHEST	SHOULDERS|TRICEPS	
-BENCH_PRESS	Жим лёжа	Жим лежа на скамье	Bench Press	CHEST	SHOULDERS|TRICEPS	Жим лёжа на наклонной скамье|Жим от груди в тренажёре «Хаммер»
+BENCH_PRESS	Жим лёжа	Жим лежа на скамье	Bench Press	CHEST	SHOULDERS|TRICEPS	Жим лёжа на наклонной скамье|Жим от груди в тренажёре «Хаммер»|Incline Bench Press|Hammer Strength Chest Press
 BENCH_PRESS/CLOSE_GRIP_BARBELL_BENCH_PRESS	Жим штанги лёжа узким хватом	Жим штанги на скамье узким хватом	Close-grip Barbell Bench Press	TRICEPS	CHEST|SHOULDERS	Жим штанги на скамье узким хватом
 BENCH_PRESS/DECLINE_BARBELL_BENCH_PRESS	Жим штанги лёжа на скамье с наклоном вниз	Жим штанги лежа на наклонной скамье вниз	Decline Barbell Bench Press	CHEST	SHOULDERS|TRICEPS	
 BENCH_PRESS/DECLINE_DUMBBELL_BENCH_PRESS	Жим гантелей на скамье с наклоном вниз	Жим гантелей на наклонной скамье	Decline Dumbbell Bench Press	CHEST	SHOULDERS|TRICEPS	
@@ -121,7 +121,7 @@ CALF_RAISE/WEIGHTED_DONKEY_CALF_RAISE	Подъём на носках с отяг
 CALF_RAISE/WEIGHTED_SEATED_CALF_RAISE	Подъём на носках с отягощением сидя	Подъем на носках с отягощением сидя	Weighted Seated Calf Raise	CALVES		
 CALF_RAISE/WEIGHTED_SINGLE_LEG_BENT_KNEE_CALF_RAISE	Подъём на носке одной ноги с отягощением с согнутым коленом	Подъем на носке одной ноги с отягощением с согнутым коленом	Weighted Single-leg Bent-knee Calf Raise	CALVES		
 CALF_RAISE/WEIGHTED_SINGLE_LEG_DONKEY_CALF_RAISE	Подъём на носке одной ноги с отягощением в наклоне	Подъем на носке одной ноги с отягощением в наклоне	Weighted Single-leg Donkey Calf Raise	CALVES		
-CALF_RAISE/WEIGHTED_STANDING_CALF_RAISE	Подъём на носки стоя с отягощением	Подъем на носках с отягощением стоя	Weighted Standing Calf Raise	CALVES		Подъём на гаке на икры|Подъём на носки в гакк-тренажёре|Подъём на носки стоя в гакк-тренажёре
+CALF_RAISE/WEIGHTED_STANDING_CALF_RAISE	Подъём на носки стоя с отягощением	Подъем на носках с отягощением стоя	Weighted Standing Calf Raise	CALVES		Подъём на гаке на икры|Подъём на носки в гакк-тренажёре|Подъём на носки стоя в гакк-тренажёре|Standing Calf Raise on Hack Squat Machine
 CALF_RAISE/_3_WAY_CALF_RAISE	Тройной подъём на носки	Тройной подъем на носки	3-way Calf Raise	CALVES		
 CALF_RAISE/_3_WAY_SINGLE_LEG_CALF_RAISE	Тройной подъём на носок одной ноги	Тройной подъем на носок одной ноги	3-way Single-leg Calf Raise	CALVES		
 CALF_RAISE/_3_WAY_WEIGHTED_CALF_RAISE	Подъём на носках с отягощением с 3 положениями стоп	Подъем на носках с отягощением с 3 положениями стоп	3-way Weighted Calf Raise	CALVES		
@@ -335,7 +335,7 @@ CURL/BARBELL_REVERSE_WRIST_CURL	Разгибания запястий со шт�
 CURL/BARBELL_WRIST_CURL	Сгибания запястий со штангой	Сгибания запястий со  штангой	Barbell Wrist Curl	FOREARM		
 CURL/BEHIND_THE_BACK_BARBELL_REVERSE_WRIST_CURL	Разгибания запястий со штангой за спиной	Разгибания запястий со штангой за спиной	Behind-the-Back Barbell Reverse Wrist Curl	FOREARM		
 CURL/BEHIND_THE_BACK_ONE_ARM_CABLE_CURL	Подъёмы одной руки из-за спины на блоке	Подъемы одной руки из-за спины на блоке	Behind-the-Back One-arm Cable Curl	BICEPS	FOREARM	
-CURL/CABLE_BICEPS_CURL	Сгибание рук на бицепс на нижнем блоке	Сгибание на бицепс на тросовом тренажере	Cable Biceps Curl	BICEPS	FOREARM	Подъём на блоке на бицепс стоя|Сгибание на бицепс на тросовом тренажёре
+CURL/CABLE_BICEPS_CURL	Сгибание рук на бицепс на нижнем блоке	Сгибание на бицепс на тросовом тренажере	Cable Biceps Curl	BICEPS	FOREARM	Подъём на блоке на бицепс стоя|Сгибание на бицепс на тросовом тренажёре|Low Cable Biceps Curl
 CURL/CABLE_HAMMER_CURL	"Сгибание рук хватом ""молоток"""	"Сгибание рук хватом ""молоток"""	Cable Hammer Curl	BICEPS	FOREARM	
 CURL/CHEATING_BARBELL_BICEPS_CURL	Читинг при подъёме штанги для развития бицепсов	Читинг при подъеме штанги для развития бицепсов	Cheating Barbell Biceps Curl	BICEPS	FOREARM	
 CURL/CLOSE_GRIP_EZ_BAR_BICEPS_CURL	Поднятие ЕZ-штанги на бицепс узким хватом	Поднятие ЕZ-штанги на бицепс узким хватом	Close-grip EZ-Bar Biceps Curl	BICEPS	FOREARM	
@@ -560,7 +560,7 @@ LATERAL_RAISE	Разведение рук в стороны	Разведение
 LATERAL_RAISE/LEANING_DUMBBELL_LATERAL_RAISE	Отведение руки в сторону с гантелей у стойки	Отведение руки в сторону с гантелей у стойки	Leaning Dumbbell Lateral Raise	SHOULDERS	TRAPS	
 LATERAL_RAISE/LYING_DUMBBELL_RAISE	Подъём гантели лёжа	Подъем гантели лежа	Lying Dumbbell Raise	SHOULDERS	TRAPS	
 LATERAL_RAISE/MUSCLE_UP	Выход силой (прогрессия)	Выход силой (прогрессия)	Muscle-up (progression)	LATS|TRAPS	BICEPS|FOREARM|TRICEPS|CHEST	
-LATERAL_RAISE/ONE_ARM_CABLE_LATERAL_RAISE	Отведение одной руки в сторону на нижнем блоке	Подъемы одной руки в сторону на блоке	One-arm Cable Lateral Raise	SHOULDERS	TRAPS	Отведение одной руки в блоке|Подъёмы одной руки в сторону на блоке
+LATERAL_RAISE/ONE_ARM_CABLE_LATERAL_RAISE	Отведение одной руки в сторону на нижнем блоке	Подъемы одной руки в сторону на блоке	One-arm Cable Lateral Raise	SHOULDERS	TRAPS	Отведение одной руки в блоке|Подъёмы одной руки в сторону на блоке|Single-Arm Low Cable Lateral Raise
 LATERAL_RAISE/OVERHAND_GRIP_REAR_LATERAL_RAISE	Разведение гантелей через стороны в наклоне	Разведение гантелей через стороны в наклоне	Overhand-grip Rear Lateral Raise	SHOULDERS|TRAPS		
 LATERAL_RAISE/PLATE_RAISES	Подъём веса на вытянутых руках	Подъем веса на вытянутых руках	Plate Raises	SHOULDERS	TRAPS|CHEST	
 LATERAL_RAISE/RING_DIP	Отжимания на кольцах	Отжимания на кольцах	Ring Dip	TRICEPS	CHEST|SHOULDERS	
@@ -568,7 +568,7 @@ LATERAL_RAISE/RING_DIP_KIPPING	Отжимания на кольцах с рас�
 LATERAL_RAISE/RING_MUSCLE_UP	Выход силой на кольцах	Выход силой на кольцах	Ring Muscle-up	LATS|TRAPS	BICEPS|FOREARM|TRICEPS|CHEST	
 LATERAL_RAISE/ROPE_CLIMB	Лазанье по канату	Лазанье по канату	Rope Climb	SHOULDERS|LATS|FOREARM|BICEPS	QUADS|HAMSTRINGS|CALVES	
 LATERAL_RAISE/SCAPTION	Разведение рук в стороны	Разведение рук в стороны	Scaption	SHOULDERS	TRAPS|CHEST	
-LATERAL_RAISE/SEATED_LATERAL_RAISE	Разведение рук в стороны сидя	Разведение рук в стороны сидя	Seated Lateral Raise	SHOULDERS	TRAPS	Разведение рук в стороны сидя на наклонной скамье
+LATERAL_RAISE/SEATED_LATERAL_RAISE	Разведение рук в стороны сидя	Разведение рук в стороны сидя	Seated Lateral Raise	SHOULDERS	TRAPS	Разведение рук в стороны сидя на наклонной скамье|Seated Incline-Bench Lateral Raise
 LATERAL_RAISE/SEATED_REAR_LATERAL_RAISE	Разведение гантелей в наклоне	Разведение гантелей в наклоне	Seated Rear Lateral Raise	SHOULDERS|TRAPS		
 LATERAL_RAISE/SIDE_LYING_LATERAL_RAISE	Подъём гантели в сторону в положении лёжа на боку	Подъем гантели в сторону в положении лежа на боку	Side-lying Lateral Raise	SHOULDERS	TRAPS	
 LATERAL_RAISE/STANDING_LIFT	Подъём рук с выпрямлением тела	Подъем рук с выпрямлением тела	Standing Lift	OBLIQUES|ABS|SHOULDERS	LOWER_BACK|HIPS	
@@ -593,7 +593,7 @@ LEG_CURL/SPLIT_BARBELL_GOOD_MORNING	«Доброе утро» со штанго�
 LEG_CURL/SPLIT_STANCE_EXTENSION	Гибкость в положении выпада	Гибкость в положении выпада	Split-stance Extension	HAMSTRINGS	GLUTES|LOWER_BACK|CALVES	
 LEG_CURL/STAGGERED_STANCE_GOOD_MORNING	Наклоны вперед со штангой на плечах («Доброе утро»)	Наклоны вперед со штангой на плечах («Доброе утро»)	Staggered-stance Good Morning	HAMSTRINGS	GLUTES|LOWER_BACK|CALVES	
 LEG_CURL/SWISS_BALL_HIP_RAISE_AND_LEG_CURL	Поднятия таза со сгибанием ног на фитболе	Поднятия таза со сгибанием ног на фитболе	Swiss Ball Hip Raise and Leg Curl	HAMSTRINGS		
-LEG_CURL/WEIGHTED_LEG_CURL	Сгибание ног с отягощением	Сгибание ног с отягощением	Weighted Leg Curl	HAMSTRINGS		Сгибание ног сидя|Сгибание ног сидя в тренажёре|Сгибание ног сидя в блочном тренажёре|Сгибание ног в блочном тренажёре
+LEG_CURL/WEIGHTED_LEG_CURL	Сгибание ног с отягощением	Сгибание ног с отягощением	Weighted Leg Curl	HAMSTRINGS		Сгибание ног сидя|Сгибание ног сидя в тренажёре|Сгибание ног сидя в блочном тренажёре|Сгибание ног в блочном тренажёре|Cable Leg Curl|Seated Cable Leg Curl
 LEG_CURL/ZERCHER_GOOD_MORNING	"Наклоны ""Доброе утро"", штанга в изгибе локтей"	"Наклоны ""Доброе утро"", штанга в изгибе локтей"	Zercher Good Morning	HAMSTRINGS|BICEPS	GLUTES|LOWER_BACK	
 LEG_RAISE/HANGING_KNEE_RAISE	Поднятие колен в висе	Поднятие колен в висе	Hanging Knee Raise	ABS|QUADS	HIPS|FOREARM|SHOULDERS	
 LEG_RAISE/HANGING_LEG_RAISE	Подъём ноги	Подъем ноги	Hanging Leg Raise	ABS|QUADS	HIPS|FOREARM|SHOULDERS	
@@ -931,7 +931,7 @@ PULL_UP/JUMPING_PULL_UPS	Подтягивания с прыжком	Подтяг
 PULL_UP/KIPPING_PULL_UP	Подтягивания с раскачкой	Подтягивания с раскачкой	Kipping Pull-up	LATS|TRAPS|ABS|HIPS	BICEPS|FOREARM|SHOULDERS	
 PULL_UP/KNEELING_LAT_PULLDOWN	Тяга вниз стоя на коленях, тросы сбоку	Тяга вниз стоя на коленях, тросы сбоку	Kneeling Lat Pull-down	LATS	BICEPS|TRAPS|ABS|SHOULDERS	
 PULL_UP/KNEELING_UNDERHAND_GRIP_LAT_PULLDOWN	Тяга верхнего блока обратным хватом с колена	Тяга верхнего блока обратным хватом с колена	Kneeling Underhand-grip Lat Pull-down	LATS|BICEPS	TRAPS|ABS|SHOULDERS	
-PULL_UP/LAT_PULLDOWN	Тяга верхнего блока к груди сидя	Тяга верхнего блока к груди	Lat Pull-down	LATS	BICEPS|TRAPS|SHOULDERS	Тяга верхнего блока сидя|Тяга верхнего блока к груди
+PULL_UP/LAT_PULLDOWN	Тяга верхнего блока к груди сидя	Тяга верхнего блока к груди	Lat Pull-down	LATS	BICEPS|TRAPS|SHOULDERS	Тяга верхнего блока сидя|Тяга верхнего блока к груди|Seated Lat Pulldown
 PULL_UP/L_PULL_UP	Подтягивания уголком	Подтягивания уголком	L Pull-up	LATS|ABS|OBLIQUES	TRAPS|BICEPS|FOREARM|QUADS|HIPS|SHOULDERS	
 PULL_UP/MIXED_GRIP_CHIN_UP	Подтягивания смешанным хватом	Подтягивания смешанным хватом	Mixed-grip Chin-up	LATS|TRAPS|BICEPS	FOREARM|SHOULDERS	
 PULL_UP/MIXED_GRIP_PULL_UP	Подтягивания смешанным хватом	Подтягивания смешанным хватом	Mixed-grip Pull-up	LATS|TRAPS|BICEPS	FOREARM|SHOULDERS	
@@ -1099,7 +1099,7 @@ ROW/WEIGHTED_ELEVATED_FEET_INVERTED_ROW	Обратная тяга с ногам�
 ROW/WEIGHTED_INVERTED_ROW	Обратная тяга с отягощением	Обратная тяга с отягощением	Weighted Inverted Row	TRAPS|LATS	SHOULDERS|CHEST	
 ROW/WEIGHTED_INVERTED_ROW_WITH_FEET_ON_SWISS_BALL	Обратная тяга со ступнями на фитболе с отягощением	Обратная тяга со ступнями на фитболе с отягощением	Weighted Inverted Row with Feet on Swiss Ball	TRAPS|LATS	SHOULDERS|CHEST|ABS	
 ROW/WEIGHTED_MODIFIED_INVERTED_ROW	Видоизмененная обратная тяга с отягощением	Видоизмененная обратная тяга с отягощением	Weighted Modified Inverted Row	TRAPS|LATS	SHOULDERS|CHEST	
-ROW/WEIGHTED_ROW	Горизонтальная тяга с отягощением	Тяга к груди	Weighted Row	TRAPS|LATS	BICEPS|LOWER_BACK|SHOULDERS	Тяга в тренажёре Hammer сидя, попеременно|Тяга в Хаммере
+ROW/WEIGHTED_ROW	Горизонтальная тяга с отягощением	Тяга к груди	Weighted Row	TRAPS|LATS	BICEPS|LOWER_BACK|SHOULDERS	Тяга в тренажёре Hammer сидя, попеременно|Тяга в Хаммере|Alternating Seated Hammer Strength Row
 ROW/WEIGHTED_SINGLE_ARM_INVERTED_ROW	Обратная тяга одной рукой с отягощением	Обратная тяга одной рукой с отягощением	Weighted Single-arm Inverted Row	TRAPS|LATS	SHOULDERS|CHEST	
 ROW/WEIGHTED_SUSPENDED_INVERTED_ROW	Обратная тяга с отягощением на подвесном тренажёре	Обратная тяга с отягощением на подвесном тренажере	Weighted Suspended Inverted Row	TRAPS|LATS	SHOULDERS|CHEST	
 ROW/WEIGHTED_TOWEL_GRIP_INVERTED_ROW	Обратные подтягивания на полотенцах с отягощением	Обратные подтягивания на полотенцах с отягощением	Weighted Towel-grip Inverted Row	TRAPS|LATS	SHOULDERS|CHEST|FOREARM	
@@ -1155,7 +1155,7 @@ SHOULDER_PRESS/OVERHEAD_DUMBBELL_PRESS	Жим гантелей над голов
 SHOULDER_PRESS/RUCK_PRESS	Жим рюкзака	Жим рюкзака	Ruck Press	TRICEPS|CHEST|TRAPS		
 SHOULDER_PRESS/SEATED_BARBELL_SHOULDER_PRESS	Жим штанги сидя	Жим штанги сидя	Seated Barbell Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
 SHOULDER_PRESS/SEATED_DUMBBELL_SHOULDER_PRESS	Жим гантелей сидя	Жим гантелей сидя	Seated Dumbbell Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
-SHOULDER_PRESS	Жим на плечи	Жим	Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	Жим над головой сидя в тренажёре «Хаммер»
+SHOULDER_PRESS	Жим на плечи	Жим	Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	Жим над головой сидя в тренажёре «Хаммер»|Seated Hammer Strength Shoulder Press
 SHOULDER_PRESS/SINGLE_ARM_DUMBBELL_SHOULDER_PRESS	Жим гантели одной рукой	Жим гантели одной рукой	Single-arm Dumbbell Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
 SHOULDER_PRESS/SINGLE_ARM_STEP_UP_AND_PRESS	Жим гантели одной рукой с подъёмом на возвышение	Жим гантели одной рукой с подъемом на возвышение	Single-arm Step-up and Press	QUADS|GLUTES|SHOULDERS	HAMSTRINGS|CHEST|TRICEPS|TRAPS|HIPS	
 SHOULDER_PRESS/SMITH_MACHINE_OVERHEAD_PRESS	Жим на тренажёре Смита	Жим на тренажере Смита	Smith Machine Overhead Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
@@ -1335,7 +1335,7 @@ SQUAT/SAFETY_BAR_SQUAT	Приседания с безопасным грифом
 SQUAT/SINGLE_LEG_BENCH_GET_UP	Подъём со скамьи на одной ноге	Подъем со скамьи на одной ноге	Single-leg Bench Get-up	QUADS|GLUTES	HAMSTRINGS	
 SQUAT/SINGLE_LEG_BENCH_SQUAT	Приседание на одной ноге к скамье	Приседание на одной ноге к скамье	Single-leg Bench Squat	QUADS|GLUTES	HAMSTRINGS	
 SQUAT/SINGLE_LEG_SQUAT_ON_SWISS_BALL	Приседание на одной ноге на фитболе	Приседание на одной ноге на фитболе	Single-leg Squat on Swiss Ball	QUADS|GLUTES	HAMSTRINGS	
-SQUAT	Приседания	Приседания	Squat	QUADS|GLUTES	HAMSTRINGS	Приседания в гакк-тренажёре
+SQUAT	Приседания	Приседания	Squat	QUADS|GLUTES	HAMSTRINGS	Приседания в гакк-тренажёре|Machine Hack Squat
 SQUAT/SQUATS_WITH_BAND	Приседания с эластичной лентой	Приседания с эластичной лентой	Squats with Band	QUADS|GLUTES	HAMSTRINGS	
 SQUAT/SQUAT_AMERICAN_SWING	Мах гирей	Мах гирей	American Swing	QUADS|GLUTES|SHOULDERS|TRAPS	ADDUCTORS|HAMSTRINGS|ABS|TRICEPS	
 SQUAT/SQUAT_AND_SIDE_KICK	Приседания и удар ногой в сторону	Приседания и удар ногой в сторону	Squat and Side Kick	QUADS|GLUTES|ABDUCTORS	HAMSTRINGS	

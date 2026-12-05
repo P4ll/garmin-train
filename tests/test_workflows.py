@@ -1,0 +1,368 @@
+import csv
+import json
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from garminconnect import Garmin, GarminConnectConnectionError
+
+from garmin_train import handlers
+from garmin_train.repositories import files, garmin
+
+ID = 42
+ACTIVITY = f"/activity-service/activity/{ID}"
+SETS = f"{ACTIVITY}/exerciseSets"
+EXAMPLE = Path(__file__).resolve().parents[1] / "program.example.toml"
+
+
+def recorded_rows(count):
+    rows = []
+    for i in range(count * 2 - 1):
+        active = i % 2 == 0
+        rows.append({
+            "setType": "ACTIVE" if active else "REST",
+            "startTime": f"2026-12-01T21:00:{i:02}.0",
+            "duration": 24.25 if active else 57,
+            "messageIndex": i,
+            "wktStepIndex": i // 2,
+            "exercises": [{"category": "UNKNOWN", "name": None, "probability": 10}] if active else [],
+            "repetitionCount": 9 if active else None,
+            "weight": 27500 if active and i == 0 else -1,
+        })
+    return rows
+
+
+class GarminTransport:
+    def __init__(self, root, count=5):
+        self.root = root
+        self.rows = recorded_rows(count)
+        self.description = "My note\n"
+        self.writes = []
+        self.fail_note = False
+        self.corrupt_weight = False
+        self.api = Garmin()
+        self.api.connectapi = self.get
+        self.api.client.put = self.put
+        self.activity_queries = []
+        self.activities = [{"activityId": ID, "activityName": "Strength workout", "startTimeLocal": "2026-12-02T00:00:00"}]
+
+    def get(self, url, params=None):
+        if url == self.api.garmin_connect_activities:
+            self.activity_queries.append(params)
+            return deepcopy(self.activities)
+        if url == ACTIVITY:
+            return {"activityName": "Strength workout", "description": self.description,
+                    "activityTypeDTO": {"typeKey": "strength_training"},
+                    "summaryDTO": {"startTimeLocal": "2026-12-02T00:00:00.0"}}
+        if url == SETS:
+            return {"activityId": ID, "exerciseSets": deepcopy(self.rows)}
+        raise AssertionError(url)
+
+    def put(self, host, url, *, json, api):
+        if not list((self.root / "backups").glob("*.json")):
+            raise AssertionError("Write attempted before backup")
+        self.writes.append(url)
+        if url == SETS and int(json["activityId"]) == ID:
+            self.rows = deepcopy(json["exerciseSets"])
+            if self.corrupt_weight:
+                self.rows[0]["weight"] = 13
+        elif url == ACTIVITY and int(json["activityId"]) == ID:
+            if self.fail_note:
+                raise GarminConnectConnectionError("Could not save the note")
+            self.description = json["description"]
+        else:
+            raise AssertionError(url)
+
+
+class TestWorkflow:
+    @pytest.fixture(autouse=True)
+    def _setup(self, tmp_path, monkeypatch, run_cli):
+        self.root = tmp_path
+        self.workouts = tmp_path / "workouts"
+        programs = tmp_path / "checkout" / "programs"
+        programs.mkdir(parents=True)
+        (programs / "pull.txt").write_text(
+            "# Pull\nWeighted Row — 5 sets\n", encoding="utf-8",
+        )
+        (programs / "legs.txt").write_text(
+            "# Legs\nWeighted Leg Curl — 5 sets\n", encoding="utf-8",
+        )
+        monkeypatch.setattr(files, "PROGRAMS_DIR", programs)
+        self.transport = GarminTransport(tmp_path)
+        monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+        monkeypatch.setattr(handlers, "_connect", lambda _: garmin.GarminRepository(self.transport.api))
+        self.cli = run_cli
+
+    def backups(self):
+        return list((self.root / "backups").glob("*.json"))
+
+    def test_preview_and_cancel_never_save(self):
+        code, out, _ = self.cli("review", ID, EXAMPLE, "--preview")
+        assert code == 0
+        assert "Set 2: UNKNOWN → Goblet Squat" in out
+        assert "Set 4: UNKNOWN → My machine exercise" in out
+        assert self.cli("review", ID, EXAMPLE, answers="1 0 8 20\nq\n")[0] == 0
+        assert not self.transport.writes
+        assert not self.backups()
+
+    def test_save_export_and_restore_same_activity(self):
+        original = deepcopy(self.transport.rows)
+        code, out, err = self.cli("review", ID, EXAMPLE, answers="2 1 12 22,125\nsave\n")
+        assert code == 0, err
+        assert "Garmin confirmed the update" in out
+        journal = self.workouts / f"{ID}.json"
+        assert journal.is_file()
+        assert not (files.PROGRAMS_DIR / "workouts").exists()
+        assert self.transport.writes == [SETS, ACTIVITY]
+        rows = self.transport.rows
+        assert rows[1::2] == original[1::2]
+        for key in ("startTime", "duration", "messageIndex", "wktStepIndex"):
+            assert [row[key] for row in rows] == [row[key] for row in original]
+        assert rows[0]["weight"] == 27500
+        assert (rows[2]["repetitionCount"], rows[2]["weight"]) == (12, 22125)
+        assert rows[4]["exercises"][0]["name"] == "GOBLET_SQUAT"
+        assert rows[6:] == original[6:]
+        assert self.transport.description == ("My note\n\n\n[garmin-train]\n"
+            "My machine exercise — sets 4, 5\n[/garmin-train]")
+
+        path = self.root / "out.csv"
+        assert self.cli("export", "2026-12-01", "2026-12-01", path)[0] == 1
+        assert not path.exists()
+        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            exported = list(csv.DictReader(file))
+        assert [r["set"] for r in exported] == ["1", "2", "3", "4", "5"]
+        assert (exported[1]["reps"], exported[1]["weight_kg"]) == ("12", "22.125")
+        assert (exported[3]["exercise"], exported[3]["weight_kg"]) == ("My machine exercise", "")
+        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 1
+
+        backup, = self.backups()
+        assert json.loads(backup.read_text())["before"]["sets"]["exerciseSets"] == original
+        assert self.cli("restore", backup, answers="restore\n")[0] == 0
+        assert self.transport.rows == original
+        assert self.transport.description == "My note\n"
+        assert not journal.exists()
+        assert self.cli("export", "2026-12-02", "2026-12-02", self.root / "restored.csv")[0] == 1
+
+    def test_count_mismatch_requires_assignment_and_keeps_actual_slots(self):
+        self.transport = GarminTransport(self.root, count=2)
+        code, out, err = self.cli("review", ID, EXAMPLE, answers="save\n2 1 . NaN\n2 1 - 0\n1 0\nsave\n")
+        assert code == 0, err
+        assert "Sets cannot be matched unambiguously" in out
+        assert "Set 1: choose an exercise" in err
+        assert "Weight must be between" in err
+        one, rest, two = self.transport.rows
+        assert (one["exercises"][0]["category"], rest["setType"]) == ("UNKNOWN", "REST")
+        assert (two["repetitionCount"], two["weight"]) == (None, 0)
+        assert self.transport.writes == [SETS]
+
+    def test_concurrent_edit_refuses_to_overwrite(self):
+        def change_and_save(_):
+            self.transport.rows[0]["repetitionCount"] = 99
+            return "save"
+
+        with patch("builtins.input", change_and_save):
+            code, _, err = self.cli("review", ID, EXAMPLE)
+        assert code == 1
+        assert "changed during preview" in err
+        assert not self.transport.writes
+
+    def test_readback_difference_not_archived(self):
+        self.transport.corrupt_weight = True
+        code, _, err = self.cli("review", ID, EXAMPLE, answers="save\n")
+        assert code == 1
+        assert "did not confirm the changes" in err
+        assert not (self.workouts / f"{ID}.json").exists()
+        assert len(self.backups()) == 1
+
+    def test_partial_write_can_be_restored_but_new_edits_are_not_overwritten(self):
+        original = deepcopy(self.transport.rows)
+        self.transport.fail_note = True
+        code, _, err = self.cli("review", ID, EXAMPLE, answers="save\n")
+        assert code == 1
+        assert "Could not save the note" in err
+        assert self.transport.rows != original
+        assert self.transport.description == "My note\n"
+        backup, = self.backups()
+        self.transport.description = "New note"
+        code, _, err = self.cli("restore", backup, answers="restore\n")
+        assert code == 1
+        assert "Restoring could overwrite those changes" in err
+        self.transport.description = "My note\n"
+        assert self.cli("restore", backup, answers="restore\n")[0] == 0
+        assert self.transport.rows == original
+
+    def test_latest_pasted_program_changes_only_exercises(self):
+        original = deepcopy(self.transport.rows)
+        text = ("# Upper A\n"
+                "1. Barbell Bench Press — 3×8 at 60 kg\n\n"
+                "- Goblet Squat — 2 sets of 15 at 50 kg\n"
+                ".\n")
+        code, out, err = self.cli("latest", answers=text + "1 1 100 500\nsave\n")
+        assert code == 0, err
+        assert "Latest strength workout:" in out
+        assert "changes only the exercise" in err
+        assert self.transport.activity_queries == [
+            {"start": "0", "limit": "1", "activityType": "fitness_equipment", "activitySubType": "strength_training"},
+        ]
+        actual, expected = self.transport.rows, deepcopy(original)
+        for row, label in zip(expected[::2], [
+            ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
+            ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
+            ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
+            ("SQUAT", "GOBLET_SQUAT"),
+            ("SQUAT", "GOBLET_SQUAT"),
+        ], strict=True):
+            row["exercises"] = [{"category": label[0], "name": label[1], "probability": 100.0}]
+        assert actual == expected
+        assert self.transport.writes == [SETS]
+
+        exported = self.root / "latest.csv"
+        assert self.cli("export", "2026-12-02", "2026-12-02", exported)[0] == 0
+        with exported.open(encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert (rows[0]["program"], rows[0]["exercise"], rows[0]["reps"], rows[0]["weight_kg"]) == (
+            "Upper A", "Barbell Bench Press", "9", "27.5",
+        )
+
+    def test_latest_ambiguous_catalog_match_can_be_saved_as_alias(self):
+        text = "Жим гантелей на наклонной скамье\n.\n"
+        code, out, err = self.cli("latest", "--preview", answers=text)
+        assert code == 0, err
+        assert "note only; Garmin code unchanged" in out
+        assert not self.transport.writes
+        code, _, err = self.cli("latest", answers=text + "code 1 BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS\nsave\n")
+        assert code == 0, err
+        assert [row["exercises"][0]["name"] for row in self.transport.rows[::2]] == ["INCLINE_DUMBBELL_BENCH_PRESS"] * 5
+        code, out, err = self.cli("latest", "--preview", answers=text)
+        assert code == 0, err
+        assert "BENCH_PRESS/INCLINE_DUMBBELL_BENCH_PRESS" in out
+
+    def test_latest_uncounted_program_requires_assignment_when_not_unique(self):
+        self.transport = GarminTransport(self.root, count=3)
+        text = "Goblet Squat\nClose-Grip Barbell Bench Press\n.\n"
+        code, out, err = self.cli("latest", answers=text + "save\n1 1\n2 0\n3 2\nsave\n")
+        assert code == 0, err
+        assert "Sets cannot be matched unambiguously" in out
+        assert "Set 1: choose an exercise" in err
+        assert [row["exercises"][0]["category"] for row in self.transport.rows[::2]] == ["SQUAT", "UNKNOWN", "BENCH_PRESS"]
+
+    def test_latest_rejects_empty_program_and_exits_if_no_strength_activities(self):
+        code, _, err = self.cli("latest", answers="\n.\n")
+        assert code == 1
+        assert "The program is empty" in err
+        self.transport.activities = []
+        code, out, err = self.cli("latest")
+        assert code == 0, err
+        assert "No strength workouts found" in out
+        assert not self.transport.writes
+
+    def test_latest_parses_16_numbered_sets_without_touching_measurements(self):
+        self.transport = GarminTransport(self.root, count=16)
+        weights = [None, 55, 75, 85, 85, 20, 40, 40, 55, 65, 70, 40, 40, 40, None, None]
+        reps = [4, 15, 12, 6, 10, 12, 12, 12, 10, 9, 10, 12, 12, 10, 15, 12]
+        for row, weight, count in zip(self.transport.rows[::2], weights, reps, strict=True):
+            row["weight"] = -1 if weight is None else weight * 1000
+            row["repetitionCount"] = count
+        for number, category in ((2, "BENCH_PRESS"), (6, "ROW"), (7, "ROW"), (8, "ROW"), (13, "ROW")):
+            self.transport.rows[2 * (number - 1)]["exercises"][0]["category"] = category
+        original = deepcopy(self.transport.rows)
+        text = ("1. разминка\n"
+                "2. тяга верхнего блока сидя\n"
+                "3. тяга верхнего блока сидя\n"
+                "4. тяга верхнего блока сидя\n"
+                "5. тяга верхнего блока сидя\n"
+                "6, 7, 8 тяга т грифа\n"
+                "9, 10, 11 тяга блока сидя к животу\n"
+                "12 - 14 тяга в хаммере на себя по очередно\n"
+                "15 - 16 гиперэкстензия\n.\n")
+        code, _, err = self.cli("latest", answers=text + "save\n")
+        assert code == 0, err
+        expected = ([("WARM_UP", None)] + [("PULL_UP", "LAT_PULLDOWN")] * 4
+                    + [("ROW", "T_BAR_ROW")] * 3 + [("ROW", "SEATED_CABLE_ROW")] * 3
+                    + [None] * 3 + [("HYPEREXTENSION", None)] * 2)
+        for row, target in zip(original[::2], expected, strict=True):
+            if target:
+                row["exercises"] = [{"category": target[0], "name": target[1], "probability": 100.0}]
+        assert self.transport.rows == original
+        assert "тяга в хаммере на себя по очередно — sets 12, 13, 14" in self.transport.description
+
+    def test_latest_leg_day_corrects_exercises_without_changing_measurements(self):
+        self.transport = GarminTransport(self.root, count=16)
+        existing = {1: ("WARM_UP", None), 13: ("BENCH_PRESS", None),
+                    15: ("HYPEREXTENSION", None), 16: ("HYPEREXTENSION", None)}
+        existing.update(dict.fromkeys(range(2, 6), ("SQUAT", "LEG_PRESS")))
+        for number, (category, name) in existing.items():
+            self.transport.rows[2 * (number - 1)]["exercises"] = [
+                {"category": category, "name": name, "probability": 90},
+            ]
+        expected = deepcopy(self.transport.rows)
+        movements = {
+            "сгибание ног сидя в блочном тренажёре": ("LEG_CURL", "WEIGHTED_LEG_CURL"),
+            "подъём на гаке на икры": ("CALF_RAISE", "WEIGHTED_STANDING_CALF_RAISE"),
+            "молитва на пресс": ("CRUNCH", "KNEELING_CABLE_CRUNCH"),
+        }
+        for first, (category, name) in enumerate(movements.values()):
+            for row in expected[10 + first * 6:16 + first * 6:2]:
+                row["exercises"] = [{"category": category, "name": name, "probability": 100.0}]
+        text = ("разминка\n" + "жим ногами\n" * 4
+                + "".join(f"{name}\n" * 3 for name in movements)
+                + "гиперэкстензия\n" * 2 + ".\nsave\n")
+        code, _, err = self.cli("latest", answers=text)
+        assert code == 0, err
+        assert self.transport.rows == expected
+        assert self.transport.writes == [SETS]
+
+    def test_programs_and_unknown_program_do_not_connect_to_garmin(self):
+        with patch.object(handlers, "_connect", side_effect=AssertionError("This command does not need Garmin")):
+            code, out, err = self.cli("programs")
+            assert code == 0, err
+            assert out.splitlines() == ["legs", "pull"]
+            code, _, err = self.cli("apply", "../pull", "--preview")
+            assert code == 1
+            assert "Program '../pull' not found" in err
+
+    def test_apply_saved_programs_loads_preview_and_saves_exact_exercise_name(self):
+        code, out, err = self.cli("apply", "legs", "--preview")
+        assert code == 0, err
+        assert "Set 5: UNKNOWN → Weighted Leg Curl" in out
+        assert not self.transport.writes
+
+        code, _, err = self.cli("apply", "pull", answers="save\n")
+        assert code == 0, err
+        assert self.transport.writes == [SETS]
+        data = json.loads((self.workouts / f"{ID}.json").read_text(encoding="utf-8"))
+        assert data["program"] == "Pull"
+        for row, log in zip(self.transport.rows[::2], data["sets"], strict=True):
+            assert row["exercises"][0]["name"] == "WEIGHTED_ROW"
+            assert log[1] == "Weighted Row"
+
+    def test_apply_does_not_guess_when_workout_has_an_extra_set(self):
+        self.transport = GarminTransport(self.root, count=6)
+        code, out, err = self.cli("apply", "legs", answers="save\nq\n")
+        assert code == 0, err
+        assert "Set 6: UNKNOWN → ?" in out
+        assert "Set 1: choose an exercise" in err
+        assert not self.transport.writes
+
+    @pytest.mark.parametrize(("text", "error"), [
+        ("1–3 Goblet Squat\n3, 5 Lat Pull-down\n", "Set 3 is listed more than once"),
+        ("1–6 Goblet Squat\n", "Set 6 does not exist"),
+        ("5–1 Goblet Squat\n", "Invalid set number or range"),
+        ("1–2–3 Goblet Squat\n", "Invalid set number or range"),
+        ("1–3 Goblet Squat\nLat Pull-down\n", "Specify set numbers on every line"),
+    ])
+    def test_latest_numbered_sets_reject_duplicates_and_out_of_bounds(self, text, error):
+        code, _, err = self.cli("latest", answers=text + ".\nsave\n")
+        assert code == 1
+        assert error in err
+        assert not self.transport.writes
+
+    def test_latest_numbered_gap_requires_explicit_choice(self):
+        text = "1, 3–5 Goblet Squat\n.\n"
+        code, out, err = self.cli("latest", answers=text + "save\n2 0\nsave\n")
+        assert code == 0, err
+        assert "Set 2: UNKNOWN → ?" in out
+        assert "Set 2: choose an exercise" in err
+        assert [row["exercises"][0]["category"] for row in self.transport.rows[::2]] == ["SQUAT", "UNKNOWN", "SQUAT", "SQUAT", "SQUAT"]

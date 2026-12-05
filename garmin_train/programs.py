@@ -1,10 +1,10 @@
 import re
-import tomllib
 from dataclasses import dataclass
 
-from .activity import NOTE_END, NOTE_START
-from .catalog import exercise_catalog, normalize, parse_code
-
+from garmin_train.activity import NOTE_END, NOTE_START
+from garmin_train.catalog import normalize, parse_code
+from garmin_train.i18n import tr
+from garmin_train.repositories.files import exercise_catalog, read_toml
 
 SET_COUNT = re.compile(
     r"(?:\s*[:—–|]\s*|\s+-\s+)(?P<bare>\d+)\s*$|"
@@ -27,7 +27,7 @@ def parse_text_program(text, title, aliases):
     if lines and re.match(r"^#+\s", lines[0]):
         title = lines.pop(0).lstrip("#").strip()
     if not lines:
-        raise ValueError("Программа пуста. Вставь по одному упражнению на строку.")
+        raise ValueError(tr("The program is empty. Enter one exercise per line."))
 
     parsed = []
     refs = []
@@ -44,15 +44,15 @@ def parse_text_program(text, title, aliases):
         name = line[:match.start()].strip() if match else line
         key = normalize(name)
         if not key or NOTE_START in name or NOTE_END in name or name.startswith("#"):
-            raise ValueError(f"Строка {number}: нужно название упражнения.")
+            raise ValueError(tr("Line {number}: an exercise name is required.", number=number))
         if count == 0:
-            raise ValueError(f"Строка {number}: число подходов должно быть больше нуля.")
+            raise ValueError(tr("Line {number}: the set count must be greater than zero.", number=number))
         parsed.append((name, key, count))
 
     numbered = None
     if has_group or (all(refs) and all(count is None for _, _, count in parsed)):
         if not all(refs):
-            raise ValueError("Укажи номера подходов на всех строках программы с диапазонами.")
+            raise ValueError(tr("Specify set numbers on every line of a numbered program."))
         numbered = []
         for ref in refs:
             ranges = []
@@ -60,7 +60,7 @@ def parse_text_program(text, title, aliases):
                 bounds = re.split(r"[-–—]", token)
                 first, last = int(bounds[0]), int(bounds[-1])
                 if len(bounds) > 2 or not 1 <= first <= last:
-                    raise ValueError(f"Неверный номер или диапазон подходов: {token.strip()}.")
+                    raise ValueError(tr("Invalid set number or range: {token}.", token=token.strip()))
                 ranges.append((first, last))
             numbered.append(ranges)
 
@@ -84,21 +84,20 @@ def parse_text_program(text, title, aliases):
 
 
 def load_program(path):
-    with path.open("rb") as file:
-        data = tomllib.load(file)
+    data = read_toml(path)
     name, entries = data.get("name"), data.get("exercises")
     if not isinstance(name, str) or not name.strip() or not isinstance(entries, list) or not entries:
-        raise ValueError("В программе нужны name и хотя бы один блок [[exercises]].")
+        raise ValueError(tr("The program requires a name and at least one [[exercises]] block."))
     exercises = []
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
-            raise ValueError(f"Упражнение {number}: нужен блок [[exercises]].")
+            raise ValueError(tr("Exercise {number}: an [[exercises]] block is required.", number=number))
         label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")
         if (not isinstance(label, str) or not label.strip() or len(label.splitlines()) != 1
                 or NOTE_START in label or NOTE_END in label):
-            raise ValueError(f"Упражнение {number}: name должен быть непустой строкой без переноса.")
+            raise ValueError(tr("Exercise {number}: name must be a non-empty single line.", number=number))
         if type(count) is not int or count < 1:
-            raise ValueError(f"Упражнение {number}: sets должен быть целым числом больше 0.")
-        code = parse_code(raw, f"Упражнение {number}") if raw is not None else None
+            raise ValueError(tr("Exercise {number}: sets must be a positive integer.", number=number))
+        code = parse_code(raw, tr("Exercise {number}", number=number)) if raw is not None else None
         exercises.append(Exercise(label.strip(), count, code))
     return name.strip(), exercises

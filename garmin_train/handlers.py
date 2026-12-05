@@ -1,68 +1,121 @@
 import csv
 import sys
+from datetime import date
+from getpass import getpass
 from itertools import groupby, zip_longest
+from pathlib import Path
 from shutil import get_terminal_size
 from textwrap import wrap
 
-from . import review, storage
-from .catalog import catalog_rows
-from .garmin import connect, strength_activities
-from .programs import load_program
+import click
+
+from garmin_train import review
+from garmin_train.catalog import catalog_rows
+from garmin_train.cli_locale import LocalizedCommand
+from garmin_train.export import export
+from garmin_train.i18n import tr
+from garmin_train.programs import load_program
+from garmin_train.repositories import files
+from garmin_train.repositories.garmin import ExpiredSessionError, GarminRepository
 
 
-def list_activities(_args, root):
-    items = strength_activities(connect(root), 20)
+def _connect(root):
+    try:
+        repository = GarminRepository.resume(root)
+        if repository is not None:
+            return repository
+    except ExpiredSessionError:
+        click.echo(tr("The Garmin session expired. Sign in again."), err=True)
+    if not sys.stdin.isatty():
+        raise ValueError(tr("Run this command in a terminal to sign in to Garmin."))
+    repository, has_token = GarminRepository.sign_in(
+        root, input(tr("Garmin email: ")).strip(), getpass(tr("Garmin password: ")),
+        prompt_mfa=lambda: input(tr("Garmin code: ")).strip(),
+    )
+    if not has_token:
+        click.echo(tr("Garmin returned a temporary session without a token to save."), err=True)
+    return repository
+
+
+@click.command("activities", cls=LocalizedCommand, help="List recent strength workouts and their IDs.")
+@click.pass_obj
+def list_activities(root):
+    items = _connect(root).strength_activities(20)
     if not items:
-        print("Силовые тренировки не найдены.")
+        click.echo(tr("No strength workouts found."))
     for activity in items:
-        print(f"{activity['activityId']}\t{activity['startTimeLocal']}\t{activity['activityName']}")
+        click.echo(f"{activity['activityId']}\t{activity['startTimeLocal']}\t{activity['activityName']}")
 
 
-def list_programs(_args, _root):
-    for name in storage.program_files():
-        print(name)
+@click.command("programs", cls=LocalizedCommand, help="List saved text programs.")
+def list_programs():
+    for name in files.list_programs():
+        click.echo(name)
 
 
-def apply_program(args, root):
-    path = storage.program_files().get(args.program)
-    if path is None:
-        raise ValueError(f"Нет программы {args.program!r}. Список программ: programs.")
-    text = path.read_text(encoding="utf-8")
-    review.latest(connect(root), root, args.preview, text=text)
+@click.command("apply", cls=LocalizedCommand, help="Apply a saved program to the latest strength workout.")
+@click.argument("program")
+@click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
+@click.pass_obj
+def apply_program(root, program, preview):
+    text = files.read_saved_program(program)
+    review.latest(_connect(root), root, preview, text=text)
 
 
-def review_latest(args, root):
-    review.latest(connect(root), root, args.preview)
+@click.command("latest", cls=LocalizedCommand, help="Paste a program and relabel sets in the latest strength workout.")
+@click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
+@click.pass_obj
+def review_latest(root, preview):
+    review.latest(_connect(root), root, preview)
 
 
-def review_activity(args, root):
-    if args.activity_id < 1:
-        raise ValueError("ID тренировки должен быть больше нуля.")
-    program, exercises = load_program(args.program)
-    review.review(connect(root), root, args.activity_id, program, exercises, args.preview)
+@click.command("review", cls=LocalizedCommand, help="Match recorded sets to a program.")
+@click.argument("activity_id", type=int)
+@click.argument("program", type=click.Path(path_type=Path))
+@click.option("--preview", is_flag=True, help="Skip editing and do not write to Garmin.")
+@click.pass_obj
+def review_activity(root, activity_id, program, preview):
+    if activity_id < 1:
+        raise ValueError(tr("The activity ID must be greater than zero."))
+    title, exercises = load_program(program)
+    review.review(_connect(root), root, activity_id, title, exercises, preview)
 
 
-def restore_activity(args, root):
-    review.restore(connect(root), args.backup)
+@click.command("restore", cls=LocalizedCommand, help="Restore a workout from a backup.")
+@click.argument("backup", type=click.Path(path_type=Path))
+@click.pass_obj
+def restore_activity(root, backup):
+    review.restore(_connect(root), root, backup)
 
 
-def export_workouts(args, _root):
-    count = storage.export(args.start, args.end, args.csv)
-    print(f"CSV: {args.csv} ({count} тренировок)")
+@click.command("export", cls=LocalizedCommand, help="Export confirmed workouts to CSV for an inclusive date range.")
+@click.argument("start", type=date.fromisoformat)
+@click.argument("end", type=date.fromisoformat)
+@click.argument("csv_path", metavar="CSV", type=click.Path(path_type=Path))
+@click.pass_obj
+def export_workouts(root, start, end, csv_path):
+    count = export(root, start, end, csv_path)
+    click.echo(tr("CSV: {path} (workouts: {count})", path=csv_path, count=count))
 
 
-def search_catalog(args, _root):
-    rows = catalog_rows(args.query, args.muscle, args.sort)
-    if not rows and not args.tsv:
-        print("Упражнения не найдены.")
+@click.command("catalog", cls=LocalizedCommand, help="Browse Garmin exercises, search and sort by muscle group.")
+@click.argument("query", default="")
+@click.option("--muscle", help="Filter by primary muscle name or code, such as LATS.")
+@click.option("--sort", type=click.Choice(["name", "muscle"]), default="name",
+              help="Sort by exercise name or first primary muscle.")
+@click.option("--tsv", is_flag=True, help="Print TSV rows instead of a table.")
+def search_catalog(query, muscle, sort, tsv):
+    rows = catalog_rows(query, muscle, sort)
+    if not rows and not tsv:
+        click.echo(tr("No exercises found."))
         return
-    if args.tsv:
+    if tsv:
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-        writer.writerow(("Код Garmin", "Название", "Garmin (RU)", "Garmin (EN)",
-                         "Основные мышцы", "Дополнительные мышцы"))
+        writer.writerow((tr("Garmin code"), tr("Name"), "Garmin (RU)", "Garmin (EN)",
+                         tr("Primary muscles"), tr("Secondary muscles")))
         writer.writerows(rows)
     else:
-        _print_catalog_table(rows, args.sort == "muscle")
+        _print_catalog_table(rows, sort == "muscle")
 
 
 def _print_catalog_table(rows, grouped):
@@ -76,17 +129,17 @@ def _print_catalog_table(rows, grouped):
         for field in fields:
             yield from wrap(field, width=size, break_on_hyphens=False)
 
-    print(f"Упражнений: {len(rows)}")
+    print(tr("Exercises: {count}", count=len(rows)))
     for group, items in groupby(rows, key=lambda row: row[4].partition(", ")[0] if grouped else ""):
         print()
         if group:
-            for line in wrap(group if group != "—" else "Мышцы не указаны", width=width):
+            for line in wrap(group if group != "—" else tr("Muscles not specified"), width=width):
                 print(line)
         if wide:
-            print(f"{'Упражнение':<{left}} │ Garmin")
+            print(f"{tr('Exercise'):<{left}} │ Garmin")
         print(separator)
         for code, title, garmin_ru, garmin_en, primary, secondary in items:
-            exercise = (title, f"Основные: {primary}", f"Доп.: {secondary}")
+            exercise = (title, tr("Primary: {muscles}", muscles=primary), tr("Secondary: {muscles}", muscles=secondary))
             garmin = (code, f"RU: {garmin_ru}", f"EN: {garmin_en}")
             if wide:
                 for a, b in zip_longest(lines(exercise, left), lines(garmin, right), fillvalue=""):

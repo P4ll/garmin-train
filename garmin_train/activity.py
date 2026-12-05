@@ -1,6 +1,7 @@
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
+from garmin_train.i18n import tr
 
 NOTE_START = "[garmin-train]"
 NOTE_END = "[/garmin-train]"
@@ -14,9 +15,9 @@ def exercise_code(exercise):
 def recorded_name(row):
     exercises = row.get("exercises") or []
     if not exercises:
-        return "Неизвестно"
+        return tr("Unknown")
     primary = max(exercises, key=lambda e: e.get("probability") or 0)
-    return "/".join(filter(None, exercise_code(primary))) or "Неизвестно"
+    return "/".join(filter(None, exercise_code(primary))) or tr("Unknown")
 
 
 def kg(weight):
@@ -30,29 +31,37 @@ def propose(before, exercises, numbered=None):
         for choice, ranges in enumerate(numbered, 1):
             for first, last in ranges:
                 if last > len(active):
-                    raise ValueError(f"Подхода {last} нет: Garmin записал {len(active)} подходов.")
+                    raise ValueError(tr("Set {last} does not exist: Garmin recorded {count} sets.",
+                                        last=last, count=len(active)))
                 for number in range(first, last + 1):
                     i = active[number - 1]
                     if assignments[i] is not None:
-                        raise ValueError(f"Подход {number} указан больше одного раза.")
+                        raise ValueError(tr("Set {number} is listed more than once.", number=number))
                     assignments[i] = choice
         return assignments
     missing = sum(ex.count is None for ex in exercises)
     remaining = len(active) - sum(ex.count or 0 for ex in exercises)
     if remaining < missing or (missing != 1 and remaining != missing):
-        # shortcut: не угадывать сдвиг, пока нет надёжных отметок упражнений от часов.
+        # shortcut: do not guess where sets shifted without reliable exercise markers from the watch.
         return dict.fromkeys(active)
     inferred = remaining if missing == 1 else 1
     ordered = (i for i, ex in enumerate(exercises, 1) for _ in range(ex.count or inferred))
     return dict(zip(active, ordered, strict=True))
 
 
+def parse_integer(value, error):
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ValueError(tr(error)) from exc
+
+
 def change_measurements(row, fields):
     updated = row.copy()
     if fields and fields[0] != ".":
-        updated["repetitionCount"] = None if fields[0] == "-" else int(fields[0])
+        updated["repetitionCount"] = None if fields[0] == "-" else parse_integer(fields[0], "Reps must be an integer.")
         if updated["repetitionCount"] is not None and updated["repetitionCount"] < 0:
-            raise ValueError("Повторы должны быть неотрицательными.")
+            raise ValueError(tr("Reps must be non-negative."))
     if len(fields) == 2 and fields[1] != ".":
         if fields[1] == "-":
             updated["weight"] = -1
@@ -60,9 +69,9 @@ def change_measurements(row, fields):
             try:
                 grams = Decimal(fields[1].replace(",", ".")) * 1000
             except InvalidOperation as exc:
-                raise ValueError("Вес должен быть числом в кг.") from exc
+                raise ValueError(tr("Weight must be a number in kg.")) from exc
             if not grams.is_finite() or not 0 <= grams <= 10_000_000 or grams != grams.to_integral_value():
-                raise ValueError("Вес должен быть от 0 до 10000 кг, с точностью до грамма.")
+                raise ValueError(tr("Weight must be between 0 and 10000 kg, to the nearest gram."))
             updated["weight"] = int(grams)
     return updated
 
@@ -72,7 +81,7 @@ def with_note(description, lines):
         first, sep, tail = description.partition(NOTE_START)
         if (not sep or (first and not first.endswith("\n\n")) or not tail.startswith("\n")
                 or not tail.endswith(f"\n{NOTE_END}") or NOTE_START in tail or tail.count(NOTE_END) != 1):
-            raise ValueError("Блок garmin-train в заметке изменён вручную. Исправь его в Garmin перед записью.")
+            raise ValueError(tr("The garmin-train note block was edited manually. Fix it in Garmin before saving."))
         description = first.removesuffix("\n\n")
     if not lines:
         return description
@@ -85,7 +94,7 @@ def apply_program(before, rows, assignments, exercises):
     for number, (i, choice) in enumerate(assignments.items(), 1):
         row = rows[i]
         if choice is None:
-            raise ValueError(f"Подход {number}: выбери упражнение или 0, чтобы оставить название Garmin.")
+            raise ValueError(tr("Set {number}: choose an exercise or 0 to keep the Garmin label.", number=number))
         if not choice:
             names.append(recorded_name(row))
             continue
@@ -96,7 +105,7 @@ def apply_program(before, rows, assignments, exercises):
         elif [exercise_code(e) for e in row.get("exercises") or []] != [ex.code]:
             category, name = ex.code
             sets[i] = row | {"exercises": [{"category": category, "name": name, "probability": 100.0}]}
-    lines = [f"{name} — подходы {', '.join(numbers)}" for name, numbers in notes.items()]
+    lines = [tr("{name} — sets {numbers}", name=name, numbers=", ".join(numbers)) for name, numbers in notes.items()]
     return {"sets": before["sets"] | {"exerciseSets": sets},
             "description": with_note(before["description"], lines)}, names
 

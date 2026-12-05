@@ -1,10 +1,10 @@
-name = "Низ А"
+name = "Lower A"
 
 [[exercises]]
-name = "Гоблет-присед"
+name = "Goblet Squat"
 sets = 3
 garmin = "SQUAT/GOBLET_SQUAT"
 
 [[exercises]]
-name = "Моё упражнение на тренажёре"
+name = "My machine exercise"
 sets = 2
