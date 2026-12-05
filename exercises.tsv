@@ -560,7 +560,7 @@ LATERAL_RAISE	Разведение рук в стороны	Разведение
 LATERAL_RAISE/LEANING_DUMBBELL_LATERAL_RAISE	Отведение руки в сторону с гантелей у стойки	Отведение руки в сторону с гантелей у стойки	Leaning Dumbbell Lateral Raise	SHOULDERS	TRAPS	
 LATERAL_RAISE/LYING_DUMBBELL_RAISE	Подъём гантели лёжа	Подъем гантели лежа	Lying Dumbbell Raise	SHOULDERS	TRAPS	
 LATERAL_RAISE/MUSCLE_UP	Выход силой (прогрессия)	Выход силой (прогрессия)	Muscle-up (progression)	LATS|TRAPS	BICEPS|FOREARM|TRICEPS|CHEST	
-LATERAL_RAISE/ONE_ARM_CABLE_LATERAL_RAISE	Подъёмы одной руки в сторону на блоке	Подъемы одной руки в сторону на блоке	One-arm Cable Lateral Raise	SHOULDERS	TRAPS	
+LATERAL_RAISE/ONE_ARM_CABLE_LATERAL_RAISE	Отведение одной руки в сторону на нижнем блоке	Подъемы одной руки в сторону на блоке	One-arm Cable Lateral Raise	SHOULDERS	TRAPS	Отведение одной руки в блоке|Подъёмы одной руки в сторону на блоке
 LATERAL_RAISE/OVERHAND_GRIP_REAR_LATERAL_RAISE	Разведение гантелей через стороны в наклоне	Разведение гантелей через стороны в наклоне	Overhand-grip Rear Lateral Raise	SHOULDERS|TRAPS		
 LATERAL_RAISE/PLATE_RAISES	Подъём веса на вытянутых руках	Подъем веса на вытянутых руках	Plate Raises	SHOULDERS	TRAPS|CHEST	
 LATERAL_RAISE/RING_DIP	Отжимания на кольцах	Отжимания на кольцах	Ring Dip	TRICEPS	CHEST|SHOULDERS	
