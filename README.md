@@ -1,5 +1,7 @@
 # garmin-train
 
+![Watch with a barbell and a check mark](logo.svg)
+
 [Русская версия](readme_ru.md)
 
 Fix exercise labels in **recorded strength workouts** in Garmin Connect and export your saved sets to CSV. Record and sync your workout as usual, then check which exercises Garmin assigned to your sets. Edits update the existing Garmin activity; they don't create a duplicate.
@@ -51,7 +53,7 @@ uv run app.py edit 12345678901
 | `measure 1, 3 10 22.5` | Set the selected sets to 10 reps at 22.5 kg. Use `.` to keep a value and `-` to clear it. |
 | `save` / `q` | Back up and save to Garmin, or quit without saving. |
 
-Edited rows are marked with `*`. Rest periods, timing, and the Garmin description stay unchanged.
+Edited rows are marked with `*`. Rest periods and timing stay unchanged. If you change a set's exercise, `edit` removes that set's old label from the garmin-train note block. It does not change your own notes.
 `edit` keeps the saved program name in CSV. It keeps a saved exercise label only when the same recorded set still has the same Garmin exercise. For older log entries without this information, it uses the Garmin exercise names; a new save in `review` records the program labels again.
 
 ### Edit using a program
@@ -191,6 +193,7 @@ uv run app.py restore 'creds/backups/BACKUP-FILE.json'
 
 Check the ID in the prompt and type `restore`. This restores the original sets and note, as well as the previous local log entry (or removes it if there wasn't one). If the current data doesn't match the corresponding values from before or after the edit in the backup, the tool won't overwrite it.
 The tool also refuses the rollback if the local log no longer matches the backup. A backup from an older version cannot overwrite a different log entry if the tool cannot verify which save created it.
+Only one command using the same local data directory can save or restore a given workout at a time. This does not lock the activity in Garmin Connect itself.
 
 The Garmin interface is unofficial. Sets and notes are saved in separate requests, so a network failure may save only part of the edit. Check the activity in Garmin and use the backup to roll it back.
 

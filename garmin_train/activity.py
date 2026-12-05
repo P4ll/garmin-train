@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -5,6 +6,7 @@ from garmin_train.i18n import tr
 
 NOTE_START = "[garmin-train]"
 NOTE_END = "[/garmin-train]"
+_NOTE_SET_LINE = re.compile(r"(.+ — (?:sets|подходы) )([1-9][0-9]*(?:, [1-9][0-9]*)*)")
 
 
 def exercise_code(exercise):
@@ -86,16 +88,40 @@ def parse_measurements(fields):
     return updated
 
 
-def with_note(description, lines):
-    if NOTE_START in description or NOTE_END in description:
-        first, sep, tail = description.partition(NOTE_START)
-        if (not sep or (first and not first.endswith("\n\n")) or not tail.startswith("\n")
-                or not tail.endswith(f"\n{NOTE_END}") or NOTE_START in tail or tail.count(NOTE_END) != 1):
-            raise ValueError(tr("The garmin-train note block was edited manually. Fix it in Garmin before saving."))
-        description = first.removesuffix("\n\n")
+def _split_note(description):
+    if NOTE_START not in description and NOTE_END not in description:
+        return description, []
+    first, sep, tail = description.partition(NOTE_START)
+    if (not sep or (first and not first.endswith("\n\n")) or not tail.startswith("\n")
+            or not tail.endswith(f"\n{NOTE_END}") or NOTE_START in tail or tail.count(NOTE_END) != 1):
+        raise ValueError(tr("The garmin-train note block was edited manually. Fix it in Garmin before saving."))
+    return first.removesuffix("\n\n"), tail[1:].removesuffix(f"\n{NOTE_END}").split("\n")
+
+
+def _join_note(description, lines):
     if not lines:
         return description
     return (f"{description}\n\n" if description else "") + "\n".join([NOTE_START, *lines, NOTE_END])
+
+
+def with_note(description, lines):
+    original, _ = _split_note(description)
+    return _join_note(original, lines)
+
+
+def without_note_sets(description, numbers):
+    if not numbers:
+        return description
+    original, lines = _split_note(description)
+    removed = {str(number) for number in numbers}
+    kept = []
+    for line in lines:
+        match = _NOTE_SET_LINE.fullmatch(line)
+        if match is None:
+            kept.append(line)
+        elif remaining := [number for number in match[2].split(", ") if number not in removed]:
+            kept.append(match[1] + ", ".join(remaining))
+    return _join_note(original, kept)
 
 
 def assign_exercise(row, code):
@@ -132,6 +158,6 @@ def snapshot_values(state):
         return (row["setType"], row.get("messageIndex"), row.get("wktStepIndex"),
                 datetime.fromisoformat(start) if start else None, row.get("duration"),
                 row.get("repetitionCount"), kg(row.get("weight")),
-                [exercise_code(e) for e in row.get("exercises") or []])
+                [exercise_code(e) for e in row.get("exercises") or []], _recorded_code(row))
 
     return [comparable(row) for row in state["sets"]["exerciseSets"]]

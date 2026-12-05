@@ -115,6 +115,8 @@
   "Primary: {muscles}": "Основные: {muscles}",
   "Secondary: {muscles}": "Доп.: {muscles}",
   "The workout changed during preview. Open it again.": "Тренировка изменилась во время предпросмотра. Открой её заново.",
+  "Another command is saving or restoring this workout. Try again when it finishes.": "Другая команда сохраняет или восстанавливает эту тренировку. Повтори после её завершения.",
+  "The local workout log changed during preview. Open the workout again.": "Локальный журнал изменился во время предпросмотра. Открой тренировку заново.",
   "Garmin did not confirm the changes. Check the activity and the backup.": "Повторное чтение из Garmin не подтвердило правки. Проверь активность и резервную копию.",
   "note only; Garmin code unchanged": "в заметку; код Garmin не меняется",
   "keep Garmin label": "без переименования",

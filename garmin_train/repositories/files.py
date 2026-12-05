@@ -1,12 +1,19 @@
 import csv
+import errno
 import json
 import os
 import tempfile
 import tomllib
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
 from garmin_train.i18n import tr
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 CATALOG_PATH = PROJECT_DIR / "exercises.tsv"
@@ -76,6 +83,25 @@ def save_aliases(root, aliases):
     _save_json(root, aliases, "aliases-", root / "aliases.json")
 
 
+@contextmanager
+def lock_workout(root, activity_id):
+    directory = root / "workouts"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Keep the lock file so another process always locks the same inode.
+    with (directory / f".{activity_id}.lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            raise ValueError(tr("Another command is saving or restoring this workout. Try again when it finishes.")) from exc
+        yield
+
+
 def read_workout(root, activity_id):
     journal = root / "workouts" / f"{activity_id}.json"
     return read_json(journal) if journal.is_file() else None
@@ -100,5 +126,16 @@ def workout_logs(root):
 
 
 def write_csv(path, rows):
-    with path.open("x", encoding="utf-8-sig", newline="") as file:
-        csv.writer(file).writerows(rows)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8-sig", newline="",
+                                         dir=path.parent, delete=False) as file:
+            temporary = Path(file.name)
+            csv.writer(file).writerows(rows)
+            file.flush()
+            os.fsync(file.fileno())
+        # Publish only the complete file, without replacing a concurrently created destination.
+        os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink()

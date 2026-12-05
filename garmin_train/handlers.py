@@ -13,7 +13,7 @@ from garmin_train import edit, review
 from garmin_train.catalog import catalog_rows
 from garmin_train.cli_locale import LocalizedCommand
 from garmin_train.export import export
-from garmin_train.i18n import tr
+from garmin_train.i18n import terminal_text, tr
 from garmin_train.programs import convert_program, load_program
 from garmin_train.repositories import files
 from garmin_train.repositories.garmin import ExpiredSessionError, GarminRepository
@@ -44,13 +44,13 @@ def list_activities(root):
     if not items:
         click.echo(tr("No strength workouts found."))
     for activity in items:
-        click.echo(f"{activity['activityId']}\t{activity['startTimeLocal']}\t{activity['activityName']}")
+        click.echo("\t".join(terminal_text(activity[key]) for key in ("activityId", "startTimeLocal", "activityName")))
 
 
 @click.command("programs", cls=LocalizedCommand, help="List saved text programs.")
 def list_programs():
     for name in files.list_programs():
-        click.echo(name)
+        click.echo(terminal_text(name))
 
 
 @click.command("convert", cls=LocalizedCommand, help="Convert a program between .txt and .toml without connecting to Garmin.")
@@ -59,7 +59,7 @@ def list_programs():
 @click.pass_obj
 def convert_workout_program(root, source, destination):
     convert_program(root, source, destination)
-    click.echo(tr("Program: {path}", path=destination))
+    click.echo(tr("Program: {path}", path=terminal_text(destination)))
 
 
 def _activity_id(ctx, param, value):
@@ -108,7 +108,7 @@ def restore_activity(root, backup):
 @click.pass_obj
 def export_workouts(root, start, end, csv_path):
     count = export(root, start, end, csv_path)
-    click.echo(tr("CSV: {path} (workouts: {count})", path=csv_path, count=count))
+    click.echo(tr("CSV: {path} (workouts: {count})", path=terminal_text(csv_path), count=count))
 
 
 @click.command("catalog", cls=LocalizedCommand, help="Browse Garmin exercises, search and sort by muscle group.")
@@ -141,7 +141,7 @@ def _print_catalog_table(rows, grouped):
 
     def lines(fields, size):
         for field in fields:
-            yield from wrap(field, width=size, break_on_hyphens=False)
+            yield from wrap(terminal_text(field), width=size, break_on_hyphens=False)
 
     print(tr("Exercises: {count}", count=len(rows)))
     for group, items in groupby(rows, key=lambda row: row[4].partition(", ")[0] if grouped else ""):

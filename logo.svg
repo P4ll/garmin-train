@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 112 112">
+  <title>garmin-train</title>
+  <rect x="1" y="1" width="110" height="110" rx="25" fill="#192523" stroke="#53635e" stroke-width="2"/>
+  <path d="M45 32V20h22v12m0 48v12H45V80" fill="none" stroke="#879c94" stroke-width="4" stroke-linejoin="round"/>
+  <rect x="32" y="31" width="48" height="50" rx="12" fill="#192523" stroke="#f5f3e9" stroke-width="4"/>
+  <path d="M40 51h32m-26-7v14m20-14v14" fill="none" stroke="#f5f3e9" stroke-width="4" stroke-linecap="round"/>
+  <path d="m50 66 4 4 8-8" fill="none" stroke="#bde5bd" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

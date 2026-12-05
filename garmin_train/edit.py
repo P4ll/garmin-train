@@ -6,9 +6,10 @@ from garmin_train.activity import (
     parse_measurements,
     recorded_name,
     set_label_key,
+    without_note_sets,
 )
 from garmin_train.catalog import catalog_rows, parse_code
-from garmin_train.i18n import language, tr
+from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.files import exercise_catalog, read_aliases, read_workout
 from garmin_train.review import save_update
 
@@ -45,8 +46,8 @@ def _pick_exercise(target, query, aliases):
                  target=target, first=start + 1 if end else 0, last=end, total=len(matches)))
         for index in range(start, end):
             code, name, _, _, _, _, matched_aliases = matches[index]
-            suffix = f" — {matched_aliases}" if matched_aliases else ""
-            print(f"  {index + 1:>4}  {name} ({code}){suffix}")
+            suffix = f" — {terminal_text(matched_aliases)}" if matched_aliases else ""
+            print(f"  {index + 1:>4}  {terminal_text(name)} ({terminal_text(code)}){suffix}")
         if not matches:
             print(tr("No exercises found."))
         print(tr("/SEARCH — filter, / — show all, n/p — next/previous, NUMBER — select, b — back."))
@@ -74,7 +75,7 @@ def _label(row, key):
 
 
 def _measurement(value):
-    return "—" if value is None else str(value)
+    return "—" if value is None else terminal_text(value)
 
 
 def edit_workout(repository, root, activity_id):
@@ -86,13 +87,14 @@ def edit_workout(repository, root, activity_id):
     name_key = "name_ru" if language.get() == "ru" else "garmin_en"
 
     def show():
-        print(tr("Selected workout: {day} · {title} ({activity_id})", day=day, title=title, activity_id=activity_id))
+        print(tr("Selected workout: {day} · {title} ({activity_id})",
+                 day=day, title=terminal_text(title), activity_id=activity_id))
         print(f"{tr('Set'):>6}   {tr('Reps'):>5}  {tr('kg'):>7}  {tr('Exercise')}")
         for number, i in enumerate(active, 1):
             row = rows[i]
             changed = "*" if row != original[i] else " "
             reps, weight = _measurement(row.get("repetitionCount")), _measurement(kg(row.get("weight")))
-            print(f"{number:>6} {changed} {reps:>5}  {weight:>7}  {_label(row, name_key)}")
+            print(f"{number:>6} {changed} {reps:>5}  {weight:>7}  {terminal_text(_label(row, name_key))}")
         print(tr("SETS [SEARCH] — pick an exercise (e.g. 1-3 or 1, 3), measure SETS REPS [KG] — "
                  "edit measurements (. keep, - clear)."))
         print(tr("show — preview, save — write to Garmin, q — quit."))
@@ -106,7 +108,10 @@ def edit_workout(repository, root, activity_id):
             if rows == original:
                 print(tr("No changes to save."))
                 return
-            after = before | {"sets": before["sets"] | {"exerciseSets": rows}}
+            relabelled = {number for number, i in enumerate(active, 1)
+                          if rows[i] is not original[i] and recorded_name(rows[i]) != recorded_name(original[i])}
+            description = without_note_sets(before["description"], relabelled)
+            after = {"sets": before["sets"] | {"exerciseSets": rows}, "description": description}
             prior = read_workout(root, activity_id)
             program = prior["program"] if prior is not None else title
             previous = {}
@@ -144,4 +149,4 @@ def edit_workout(repository, root, activity_id):
                     rows[i] = assign_exercise(rows[i], code)
             show()
         except (ValueError, ArithmeticError) as exc:
-            print(tr("Error: {message}", message=exc), file=sys.stderr)
+            print(tr("Error: {message}", message=terminal_text(exc)), file=sys.stderr)
