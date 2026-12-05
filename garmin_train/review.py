@@ -3,9 +3,9 @@ from dataclasses import replace
 
 from garmin_train.activity import (
     apply_program,
-    change_measurements,
     kg,
     parse_integer,
+    parse_measurements,
     propose,
     recorded_name,
     snapshot_values,
@@ -29,6 +29,29 @@ def _write_and_check(repository, activity_id, before, after):
     if snapshot_values(saved) != snapshot_values(after) or saved["description"] != after["description"]:
         raise ValueError(tr("Garmin did not confirm the changes. Check the activity and the backup."))
     return saved
+
+
+def _plan_changes(exercises, assignments):
+    configured = {number: [] for number, ex in enumerate(exercises, 1) if ex.measurements is not None}
+    changes = {}
+    if configured:
+        for index, choice in assignments.items():
+            if choice in configured:
+                configured[choice].append(index)
+        for choice, indices in configured.items():
+            plan = exercises[choice - 1].measurements
+            if len(indices) == len(plan):
+                changes.update(zip(indices, plan, strict=True))
+            else:
+                print(tr("Exercise {number}: skipping planned reps and weight ({assigned} sets assigned, {expected} expected).",
+                         number=choice, assigned=len(indices), expected=len(plan)))
+    return changes
+
+
+def _shown_measurement(before, after):
+    old = "—" if before is None else before
+    new = "—" if after is None else after
+    return new if old == new else f"{old} → {new}"
 
 
 def review(repository, root, activity_id, program, preview):
@@ -58,20 +81,31 @@ def review(repository, root, activity_id, program, preview):
     indices = list(assignments)
     original = before["sets"]["exerciseSets"]
     rows = original
+    manual = {}
 
     def show():
+        nonlocal rows
+        rows = original
         print(f"{day} · {title} ({activity_id}) → {program}")
         for number, ex in enumerate(exercises, 1):
             target = format_code(ex.code) if ex.code else tr("note only; Garmin code unchanged")
             count = f" × {ex.count}" if ex.count is not None and numbered is None else ""
             print(f"  {number}: {ex.name}{count} ({target})")
+        planned = _plan_changes(exercises, assignments)
         for number, (i, choice) in enumerate(assignments.items(), 1):
-            row = rows[i]
+            changes = planned.get(i)
+            if i in manual:
+                changes = changes | manual[i] if changes else manual[i]
+            row = original[i]
+            if changes:
+                if rows is original:
+                    rows = original.copy()
+                rows[i] = row | changes
             name = "?" if choice is None else exercises[choice - 1].name if choice else tr("keep Garmin label")
-            reps, weight = row.get("repetitionCount"), kg(row.get("weight"))
             print(tr("  Set {number}: {recorded} → {name}; reps {reps}, kg {weight}",
-                     number=number, recorded=recorded_name(original[i]), name=name,
-                     reps=reps if reps is not None else "—", weight=weight if weight is not None else "—"))
+                     number=number, recorded=recorded_name(row), name=name,
+                     reps=_shown_measurement(row.get("repetitionCount"), rows[i].get("repetitionCount")),
+                     weight=_shown_measurement(kg(row.get("weight")), kg(rows[i].get("weight")))))
         if None in assignments.values():
             print(tr("Sets cannot be matched unambiguously. Choose an exercise for each set marked ?"))
 
@@ -117,11 +151,11 @@ def review(repository, root, activity_id, program, preview):
             if not 1 <= number <= len(indices) or not 0 <= choice <= len(exercises):
                 raise ValueError(tr("No such set or exercise; see show."))
             i = indices[number - 1]
-            if len(command) > 2:
-                updated = change_measurements(rows[i], command[2:])
-                if rows is original:
-                    rows = original.copy()
-                rows[i] = updated
+            if changes := parse_measurements(command[2:]):
+                if i in manual:
+                    manual[i].update(changes)
+                else:
+                    manual[i] = changes
             assignments[i] = choice
             show()
         except (ValueError, ArithmeticError) as exc:

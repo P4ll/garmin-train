@@ -1,10 +1,13 @@
 name = "Lower A"
 
 [[exercises]]
-name = "Goblet Squat"
 sets = 3
 garmin = "SQUAT/GOBLET_SQUAT"
+# Optional targets, in working-set order. Uncomment to propose these edits.
+# reps = [12, 10, 8]
+# weight_kg = [20, 22.5, 25]
 
 [[exercises]]
 name = "My machine exercise"
 sets = 2
+garmin = "-"

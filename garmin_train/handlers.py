@@ -14,7 +14,7 @@ from garmin_train.catalog import catalog_rows
 from garmin_train.cli_locale import LocalizedCommand
 from garmin_train.export import export
 from garmin_train.i18n import tr
-from garmin_train.programs import load_program
+from garmin_train.programs import convert_program, load_program
 from garmin_train.repositories import files
 from garmin_train.repositories.garmin import ExpiredSessionError, GarminRepository
 
@@ -53,6 +53,15 @@ def list_programs():
         click.echo(name)
 
 
+@click.command("convert", cls=LocalizedCommand, help="Convert a program between .txt and .toml without connecting to Garmin.")
+@click.argument("source", type=click.Path(dir_okay=False, path_type=Path))
+@click.argument("destination", type=click.Path(dir_okay=False, path_type=Path))
+@click.pass_obj
+def convert_workout_program(root, source, destination):
+    convert_program(root, source, destination)
+    click.echo(tr("Program: {path}", path=destination))
+
+
 def _activity_id(ctx, param, value):
     if value != "latest":
         return click.IntRange(min=1).convert(value, param, ctx)
@@ -61,7 +70,7 @@ def _activity_id(ctx, param, value):
 
 @click.command("review", cls=LocalizedCommand, help="Review a strength workout by ID or use 'latest'.")
 @click.argument("activity", callback=_activity_id)
-@click.option("--program", help="Saved program name or .txt/.toml path. Omit to paste a program.")
+@click.option("--program", help="Saved program name or .txt/.toml path. Omit to paste a program. TOML supports per-set reps and weight.")
 @click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
 @click.pass_obj
 def review_activity(root, activity, program, preview):
@@ -72,7 +81,7 @@ def review_activity(root, activity, program, preview):
             case ".txt":
                 source = files.read_text_program(path)
             case ".toml":
-                source = load_program(path)
+                source = load_program(path, root)
             case _:
                 source = files.read_saved_program(program)
     review.review(_connect(root), root, activity, source, preview)

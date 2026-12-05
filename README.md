@@ -27,6 +27,7 @@ Put the command after `uv run app.py`.
 | `activities` | Lists up to 20 recent Garmin strength workouts with their IDs, start times, and names. |
 | `review ACTIVITY [--program PROGRAM] [--preview]` | [Edits a strength workout](#edit-a-workout). Choose `latest` or an activity ID, then paste a program or select a saved one. |
 | `programs` | Lists the saved `.txt` programs in `programs/`. |
+| `convert SOURCE DESTINATION` | [Converts a program](#convert-between-txt-and-toml) between `.txt` and `.toml` without connecting to Garmin. |
 | `export START END FILE.csv` | [Exports sets to CSV](#export-for-analysis) by date from the local workout log. Does not connect to Garmin. |
 | `catalog [QUERY] [--muscle MUSCLE] [--sort name\|muscle] [--tsv]` | [Looks up Garmin exercises and codes](#exercise-catalog) without connecting to your account. |
 | `restore BACKUP_PATH` | [Rolls back saved edits](#undo-edits) from a backup after you confirm. |
@@ -72,7 +73,24 @@ Omitted sets are marked `?`. Duplicate and out-of-range numbers are rejected.
 
 ### Use a TOML program
 
-Copy the [example](program.example.toml) with `cp program.example.toml program.toml` and pass `--program program.toml`. List exercises in order; each `[[exercises]]` block needs `name` and `sets`. Include warm-up sets if Garmin recorded them as working sets. For `garmin`, use a catalog code such as `SQUAT/GOBLET_SQUAT` or a category alone, such as `SQUAT`. Without a code, your exercise name goes in the note and CSV but the exercise label in Garmin stays unchanged.
+Copy the [example](program.example.toml) with `cp program.example.toml program.toml` and pass `--program program.toml`. For each `[[exercises]]`, supply `sets` and either `name` or a code from `catalog` in `garmin`. If you give both, `name` is the display label and the code takes precedence. With `name` alone, the tool uses saved mappings and the catalog just as it does for TXT. Use `garmin = "-"` to keep the original Garmin label and use your name only in the note and CSV.
+
+```toml
+name = "Lower A"
+
+[[exercises]]
+garmin = "SQUAT/GOBLET_SQUAT"
+sets = 3
+reps = [12, 10, 8]
+weight_kg = [20, 22.5, 25]
+
+[[exercises]]
+name = "Leg Press"
+sets = 2
+weight_kg = [".", 80]
+```
+
+`reps` and `weight_kg` are optional, independent arrays. Each supplied array must have exactly `sets` entries, in working-set order. Use integers for reps and kilograms for weight, `"."` to keep a value, or `"-"` to clear it. `--preview` shows old and proposed values. If an exercise has a different number of assigned sets, its planned reps and weights are skipped rather than guessed. Manual edits take precedence.
 
 ### Check and save edits
 
@@ -87,9 +105,22 @@ Check the workout ID and the proposed set assignments, especially if you perform
 | `save` | Create a backup and write edits to Garmin. |
 | `q` | Quit without saving. |
 
-The same editor works for every program source. The program doesn't overwrite recorded reps or weight; only explicit edits do. Set counts, timing, rest periods, and durations stay unchanged. When Garmin confirms the save, the workout is added to the local log for export.
+The same editor works for every program source. Reps and weight change only through explicit TOML values or manual edits. Set counts, timing, rest periods, and durations stay unchanged. When Garmin confirms the save, the workout is added to the local log for export.
 
 The old `latest` and `apply` commands are replaced by `review latest`; add `--program NAME` to use a saved program.
+
+## Convert between TXT and TOML
+
+```sh
+uv run app.py convert programs/back.txt back.toml
+uv run app.py convert program.example.toml my-program.txt
+```
+
+The output extension selects the format; the destination must not exist. Use the result directly with `review --program`. This converts program templates, not recorded workouts; use `export` for workout data.
+
+TXT to TOML uses the same catalog and saved exercise mappings as `review`. Give every exercise a set count, or number the sets from 1 through the last set without gaps or duplicates. In the numbered form, TOML follows the recorded set order, not the order of the text lines. Without a heading, the filename supplies the program name.
+
+TOML to TXT writes `Exercise — 3 [garmin=CATEGORY/CODE]` to preserve codes. `[garmin=-]` keeps an exercise note-only, even if its name normally matches the catalog. The program name must fit on one line. If the TOML contains per-set rep or weight edits, conversion refuses to drop them: remove those fields from a copy if you want a label-only TXT program.
 
 ## Export for analysis
 
@@ -124,7 +155,7 @@ uv run app.py catalog --tsv > catalog.tsv
 
 With no query, `catalog` shows the full catalog. You can search Russian and English names regardless of the CLI language. `--muscle` filters by the name or code of any primary muscle. `--sort name` (the default) sorts by exercise name; `--sort muscle` groups by the first primary muscle. `--tsv` produces tab-separated output and keeps both Garmin title columns.
 
-For text programs, `review` matches names automatically only when the match is unambiguous. For any program format, look up a missing code with `catalog` and enter it **in the editor**, for example `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS` for exercise 1. After a successful `save`, the mapping is remembered for future text programs. If there's no Garmin equivalent, leave the exercise without a code: your name appears in the note and CSV, and the Garmin exercise field stays unchanged.
+`review` automatically matches names in text programs and TOML exercises without an explicit code, only when the match is unambiguous. For any program format, look up a missing code with `catalog` and enter it **in the editor**, for example `code 1 BENCH_PRESS/BARBELL_BENCH_PRESS` for exercise 1. A successful `save` remembers the mapping for future name-based matching. If there's no Garmin equivalent, the name appears in the note and CSV, and the Garmin exercise field stays unchanged.
 
 The catalog comes from [Garmin](https://connect.garmin.com/web-data/exercises/Exercises.json) and its [Russian localization](https://connect.garmin.com/web-translations/exercise_types/exercise_types_ru.properties). [exercises.tsv](exercises.tsv) contains edited Russian names, the original Garmin titles, codes, primary and secondary muscles, and `aliases` separated by `|`. Automatic matching uses `name_ru`, the English title, and aliases, not the original `garmin_ru` translation.
 

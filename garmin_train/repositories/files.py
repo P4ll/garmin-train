@@ -37,6 +37,11 @@ def read_toml(path):
         return tomllib.load(file)
 
 
+def write_program(path, text):
+    with path.open("x", encoding="utf-8", newline="\n") as file:
+        file.write(text)
+
+
 @cache
 def exercise_catalog():
     with CATALOG_PATH.open(encoding="utf-8", newline="") as file:

@@ -106,6 +106,72 @@ class TestWorkflow:
         assert not self.transport.writes
         assert not self.backups()
 
+    def test_toml_code_or_name_and_per_set_measurements(self):
+        path = self.root / "program.toml"
+        path.write_text(
+            'name = "Lower A"\n'
+            '[[exercises]]\ngarmin = "SQUAT/GOBLET_SQUAT"\nsets = 3\n'
+            'reps = [12, 10, 8]\nweight_kg = [20, 22.5, 25]\n'
+            '[[exercises]]\nname = "Barbell Bench Press"\nsets = 2\n'
+            'reps = [".", 6]\nweight_kg = [0, "-"]\n',
+            encoding="utf-8",
+        )
+        self.transport.rows[8]["weight"] = 50000
+        original = deepcopy(self.transport.rows)
+        args = ("review", ID, "--program", path)
+        code, out, err = self.cli(*args, "--preview")
+        assert code == 0, err
+        assert "Goblet Squat × 3 (SQUAT/GOBLET_SQUAT)" in out
+        assert "Barbell Bench Press × 2 (BENCH_PRESS/BARBELL_BENCH_PRESS)" in out
+        assert "Set 1: UNKNOWN → Goblet Squat; reps 9 → 12, kg 27.5 → 20.0" in out
+        assert "Set 5: UNKNOWN → Barbell Bench Press; reps 9 → 6, kg 50.0 → —" in out
+        assert not self.transport.writes
+        assert not self.backups()
+        assert self.cli(*args, answers="q\n")[0] == 0
+        assert self.transport.rows == original
+        assert not self.backups()
+
+        code, _, err = self.cli(*args, answers="2 1 11 .\nsave\n")
+        assert code == 0, err
+        for index, (rep, weight) in enumerate([(12, 20000), (11, 22500), (8, 25000), (9, 0), (6, -1)]):
+            original[2 * index].update(
+                repetitionCount=rep, weight=weight,
+                exercises=[{"category": "SQUAT" if index < 3 else "BENCH_PRESS",
+                            "name": "GOBLET_SQUAT" if index < 3 else "BARBELL_BENCH_PRESS", "probability": 100.0}],
+            )
+        assert self.transport.rows == original
+        assert self.transport.writes == [SETS]
+
+    @pytest.mark.parametrize(("edits", "reps"), [
+        ("1 0\n", [9, 9, 9, 9, 9]),
+        ("1 2\n4 1\n", [9, 12, 10, 8, 9]),
+    ])
+    def test_toml_measurements_follow_final_assignments_without_guessing(self, edits, reps):
+        path = self.root / "program.toml"
+        path.write_text(
+            'name = "Lower A"\n[[exercises]]\nname = "Goblet Squat"\nsets = 3\nreps = [12, 10, 8]\n'
+            '[[exercises]]\nname = "Barbell Bench Press"\nsets = 2\n',
+            encoding="utf-8",
+        )
+        code, out, err = self.cli("review", ID, "--program", path, answers=edits + "save\n")
+        assert code == 0, err
+        assert "skipping planned reps and weight (2 sets assigned, 3 expected)" in out
+        assert [row["repetitionCount"] for row in self.transport.rows[::2]] == reps
+
+    @pytest.mark.parametrize(("fields", "message"), [
+        ('reps = [12]\n', "reps must contain one value per set"),
+        ('weight_kg = 22.5\n', "weight_kg must contain one value per set"),
+        ('reps = [12, true]\n', "set 2: Reps must be an integer"),
+        ('weight_kg = [22.5, nan]\n', "set 2: Weight must be between"),
+        ('weight_kg = [22.5, 22.5555]\n', "set 2: Weight must be between"),
+    ])
+    def test_review_rejects_invalid_toml_measurements_before_connecting(self, fields, message):
+        path = self.root / "bad.toml"
+        path.write_text('name = "Lower"\n[[exercises]]\nname = "Goblet Squat"\nsets = 2\n' + fields, encoding="utf-8")
+        with patch.object(handlers, "_connect", side_effect=AssertionError("Invalid TOML must not connect")):
+            code, _, err = self.cli("review", ID, "--program", path, "--preview")
+        assert code == 1 and message in err
+
     def test_save_export_and_restore_same_activity(self):
         original = deepcopy(self.transport.rows)
         code, out, err = self.cli("review", ID, "--program", EXAMPLE, answers="2 1 12 22,125\nsave\n")

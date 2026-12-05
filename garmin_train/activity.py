@@ -56,8 +56,8 @@ def parse_integer(value, error):
         raise ValueError(tr(error)) from exc
 
 
-def change_measurements(row, fields):
-    updated = row.copy()
+def parse_measurements(fields):
+    updated = {}
     if fields and fields[0] != ".":
         updated["repetitionCount"] = None if fields[0] == "-" else parse_integer(fields[0], "Reps must be an integer.")
         if updated["repetitionCount"] is not None and updated["repetitionCount"] < 0:
