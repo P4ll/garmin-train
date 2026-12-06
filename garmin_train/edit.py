@@ -9,32 +9,12 @@ from garmin_train.activity import (
     without_note_sets,
 )
 from garmin_train.catalog import catalog_rows, parse_code
+from garmin_train.editor_input import latest_activity_id, set_selection
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.files import exercise_catalog, read_aliases, read_workout
 from garmin_train.review import save_update
 
 PAGE_SIZE = 10
-
-
-def _set_selection(fields, count):
-    end = 1
-    while end < len(fields) and (fields[end - 1].endswith(",") or fields[end].startswith(",")):
-        end += 1
-    target = " ".join(fields[:end])
-    selected = set()
-    for token in target.split(","):
-        first, sep, last = token.partition("-")
-        try:
-            first = int(first)
-            last = int(last) if sep else first
-        except ValueError:
-            break
-        if not 1 <= first <= last <= count:
-            break
-        selected.update(range(first - 1, last))
-    else:
-        return target, selected, fields[end:]
-    raise ValueError(tr("Invalid set number or range: {token}.", token=target))
 
 
 def _pick_exercise(target, query, aliases):
@@ -78,7 +58,35 @@ def _measurement(value):
     return "—" if value is None else terminal_text(value)
 
 
+def _choose_activity(repository):
+    activities = repository.strength_activities(20)
+    if not activities:
+        print(tr("No strength workouts found."))
+        return None
+    print(tr("Recent strength workouts:"))
+    ids = {}
+    for number, activity in enumerate(activities, 1):
+        activity_id = int(activity["activityId"])
+        ids[str(number)] = activity_id
+        day = terminal_text(activity["startTimeLocal"][:10])
+        title = terminal_text(activity["activityName"])
+        print(f"  {number}. {day} · {title} ({activity_id})")
+    while True:
+        answer = input(tr("Enter a workout number or q to quit: ")).strip()
+        if answer == "q":
+            return None
+        if answer in ids:
+            return ids[answer]
+        print(tr("Choose a workout number from the list."), file=sys.stderr)
+
+
 def edit_workout(repository, root, activity_id):
+    if activity_id is None:
+        activity_id = latest_activity_id(repository)
+    elif activity_id == "choose":
+        activity_id = _choose_activity(repository)
+    if activity_id is None:
+        return
     title, day, before = repository.read_activity(activity_id)
     prior = read_workout(root, activity_id)
     aliases = read_aliases(root)
@@ -114,17 +122,26 @@ def edit_workout(repository, root, activity_id):
                           if rows[i] is not original[i] and recorded_name(rows[i]) != recorded_name(original[i])}
             description = without_note_sets(before["description"], relabelled)
             after = {"sets": before["sets"] | {"exerciseSets": rows}, "description": description}
-            program = prior["program"] if prior is not None else title
+            program_from_garmin = prior is None or "program" not in prior or prior.get("program_from_garmin", False)
+            program = title if program_from_garmin else prior["program"]
             previous = {}
             if prior is not None and "label_keys" in prior:
                 previous = {
-                    tuple(key): row[1] for key, row in zip(prior["label_keys"], prior["sets"], strict=True)
+                    tuple(key): row for key, row in zip(prior["label_keys"], prior["sets"], strict=True)
                     if key is not None
                 }
-            names = (
-                (previous and previous.get(set_label_key(rows[i]))) or _label(rows[i], "garmin_en") for i in active
-            )
-            save_update(repository, root, activity_id, before, after, day=day, program=program, names=names, prior=prior)
+            old_note_only = prior.get("note_only", ()) if prior else ()
+            names, retained_note_only = [], set()
+            for number, i in enumerate(active, 1):
+                saved = previous.get(set_label_key(rows[i])) if previous and number not in relabelled else None
+                if saved and saved[1]:
+                    names.append(saved[1])
+                    if saved[0] in old_note_only:
+                        retained_note_only.add(number)
+                else:
+                    names.append(_label(rows[i], "garmin_en"))
+            save_update(repository, root, activity_id, before, after, day=day, program=program, names=names,
+                        prior=prior, program_from_garmin=program_from_garmin, retained_note_only=retained_note_only)
             return
         if command in ("", "show"):
             show()
@@ -136,7 +153,7 @@ def edit_workout(repository, root, activity_id):
                 fields = fields[1:]
                 if len(fields) < 2:
                     raise ValueError(tr("Enter measure SETS REPS [KG]."))
-            target, selected, values = _set_selection(fields, len(active))
+            target, selected, values = set_selection(fields, len(active))
             if measure:
                 if not 1 <= len(values) <= 2:
                     raise ValueError(tr("Enter measure SETS REPS [KG]."))

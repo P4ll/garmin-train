@@ -1,6 +1,7 @@
 import csv
 import json
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +9,8 @@ import pytest
 from garminconnect import Garmin, GarminConnectConnectionError
 
 from garmin_train import handlers
+from garmin_train.coach import recommend
+from garmin_train.programs import Exercise
 from garmin_train.repositories import files, garmin
 
 ID = 42
@@ -54,7 +57,8 @@ class GarminTransport:
     def get(self, url, params=None):
         if url == self.api.garmin_connect_activities:
             self.activity_queries.append(params)
-            return deepcopy(self.activities)
+            start = int(params["start"])
+            return deepcopy(self.activities[start:start + int(params["limit"])])
         if url == self.activity:
             return {"activityName": "Strength workout", "description": self.description,
                     "activityTypeDTO": {"typeKey": "strength_training"},
@@ -83,7 +87,6 @@ class TestWorkflow:
     @pytest.fixture(autouse=True)
     def _setup(self, tmp_path, monkeypatch, run_cli):
         self.root = tmp_path
-        self.workouts = tmp_path / "workouts"
         programs = tmp_path / "checkout" / "programs"
         programs.mkdir(parents=True)
         (programs / "pull.txt").write_text(
@@ -157,6 +160,45 @@ class TestWorkflow:
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.description == before_note
 
+    @pytest.mark.parametrize("scenario", ["existing journal", "fresh journal", "no set ids", "note removed"])
+    def test_note_only_label_never_supplies_a_weight_for_the_retained_garmin_code(self, scenario, monkeypatch):
+        actual_code = ("SQUAT", "BARBELL_BACK_SQUAT")
+        for row in self.transport.rows[::2]:
+            row.update(exercises=[{"category": actual_code[0], "name": actual_code[1]}], weight=150000)
+        self.transport.activities[0]["activityType"] = {"typeKey": "strength_training"}
+        day = date(2026, 12, 2)
+        program = self.root / "hack.txt"
+        program.write_text("# Machine day\nHack squat — 5 [garmin=-]\n", encoding="utf-8")
+
+        code, _, err = self.cli("review", ID, "--program", program, answers="save\n")
+        assert code == 0, err
+        root = self.root
+        if scenario in ("fresh journal", "no set ids"):
+            root = self.root / "fresh"
+            monkeypatch.setenv("GARMIN_TRAIN_HOME", str(root))
+            if scenario == "no set ids":
+                for row in self.transport.rows[::2]:
+                    del row["messageIndex"], row["startTime"]
+        else:
+            if scenario == "note removed":
+                self.transport.description = "My note\n"
+            code, _, err = self.cli("edit", ID, answers="measure 1 11\nsave\n")
+            assert code == 0, err
+        code, _, err = self.cli("sync", day, day)
+        assert code == 0, err
+        if scenario == "no set ids":
+            code, _, err = self.cli("sync", day, day)
+            assert code == 0, err
+        expected_program = "Strength workout" if root != self.root else "Machine day"
+        assert files.read_workout(root, ID)["program"] == expected_program
+
+        barbell, machine = recommend(root, [
+            Exercise("Barbell Back Squat", 5, actual_code),
+            Exercise("Hack squat", 5, None),
+        ], today=day)
+        assert barbell.weight_kg is None
+        assert machine.weight_kg == 150
+
     @pytest.mark.parametrize(("change", "expected"), [
         ("code", "Leg Press"),
         ("identity", "Goblet Squat"),
@@ -174,10 +216,9 @@ class TestWorkflow:
         elif change == "identity":
             self.transport.rows[2]["startTime"] = "2026-12-01T21:00:03.0"
         else:
-            journal = self.workouts / f"{ID}.json"
-            prior = files.read_json(journal)
+            prior = files.read_workout(self.root, ID)
             del prior["label_keys"], prior["revision"]
-            journal.write_text(json.dumps(prior), encoding="utf-8")
+            files.save_workout(self.root, ID, prior)
         code, _, err = self.cli("edit", ID, answers="measure 1 12\nsave\n")
         assert code == 0, err
 
@@ -346,9 +387,9 @@ class TestWorkflow:
         code, out, err = self.cli("review", ID, "--program", EXAMPLE, answers="2 1 12 22,125\nsave\n")
         assert code == 0, err
         assert "Garmin confirmed the update" in out
-        journal = self.workouts / f"{ID}.json"
-        assert journal.is_file()
-        assert not (files.PROGRAMS_DIR / "workouts").exists()
+        assert files.read_workout(self.root, ID) is not None
+        assert (self.root / "training.sqlite3").is_file()
+        assert not (files.PROGRAMS_DIR / "training.sqlite3").exists()
         assert self.transport.writes == [SETS, ACTIVITY]
         rows = self.transport.rows
         assert rows[1::2] == original[1::2]
@@ -377,7 +418,7 @@ class TestWorkflow:
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.rows == original
         assert self.transport.description == "My note\n"
-        assert not journal.exists()
+        assert files.read_workout(self.root, ID) is None
         assert self.cli("export", "2026-12-02", "2026-12-02", self.root / "restored.csv")[0] == 1
 
     @pytest.mark.parametrize("legacy", [False, True])
@@ -399,10 +440,9 @@ class TestWorkflow:
         code, _, err = self.cli("restore", older, answers="restore\n")
         assert code == 1
         assert "local workout log does not match this backup" in err
-        journal = self.workouts / f"{ID}.json"
-        assert files.read_json(journal)["program"] == "Lower B"
+        assert files.read_workout(self.root, ID)["program"] == "Lower B"
         assert self.cli("restore", newer, answers="restore\n")[0] == 0
-        assert files.read_json(journal)["program"] == "Lower A"
+        assert files.read_workout(self.root, ID)["program"] == "Lower A"
         assert not self.transport.writes
 
     def test_save_and_restore_refuse_to_write_while_another_command_holds_the_workout(self):
@@ -567,22 +607,30 @@ class TestWorkflow:
         assert self.transport.writes == [SETS]
 
     def test_concurrent_edit_refuses_to_overwrite(self):
+        commands = iter(("measure 1 10", "save"))
+
         def change_and_save(_):
-            self.transport.rows[0]["repetitionCount"] = 99
-            return "save"
+            command = next(commands)
+            if command == "save":
+                self.transport.rows[0]["repetitionCount"] = 10
+            return command
 
         with patch("builtins.input", change_and_save):
-            code, _, err = self.cli("review", ID, "--program", EXAMPLE)
+            code, out, err = self.cli("edit", ID)
         assert code == 1
         assert "changed during preview" in err
         assert not self.transport.writes
+        assert self.transport.rows[0]["repetitionCount"] == 10
+        assert not self.backups()
+        assert "Backup:" not in out
+        assert "Restore with:" not in err
 
     def test_readback_difference_not_archived(self):
         self.transport.corrupt_weight = True
         code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
         assert code == 1
         assert "did not confirm the changes" in err
-        assert not (self.workouts / f"{ID}.json").exists()
+        assert files.read_workout(self.root, ID) is None
         assert len(self.backups()) == 1
 
     def test_partial_write_can_be_restored_but_new_edits_are_not_overwritten(self):
@@ -799,7 +847,7 @@ class TestWorkflow:
         code, _, err = self.cli("review", "latest", "--program", "pull", answers="save\n")
         assert code == 0, err
         assert self.transport.writes == [SETS]
-        data = json.loads((self.workouts / f"{ID}.json").read_text(encoding="utf-8"))
+        data = files.read_workout(self.root, ID)
         assert data["program"] == "Pull"
         for row, log in zip(self.transport.rows[::2], data["sets"], strict=True):
             assert row["exercises"][0]["name"] == "WEIGHTED_ROW"

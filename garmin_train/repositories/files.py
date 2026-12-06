@@ -2,9 +2,11 @@ import csv
 import errno
 import json
 import os
+import sqlite3
+import stat
 import tempfile
 import tomllib
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from functools import cache
 from pathlib import Path
 
@@ -62,17 +64,27 @@ def read_json(path):
 
 def _save_json(directory, value, prefix, target=None):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    content = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, prefix=prefix,
-                                     suffix=".json" if target is None else ".tmp", delete=False) as file:
-        file.write(content + "\n")
-        file.flush()
-        os.fsync(file.fileno())
-    path = Path(file.name)
-    if target is not None:
-        path.replace(target)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, prefix=prefix,
+                                         suffix=".json" if target is None else ".tmp", delete=False) as file:
+            temporary = Path(file.name)
+            json.dump(value, file, ensure_ascii=False, indent=2, allow_nan=False)
+            file.write("\n")
+            file.flush()
+            os.fsync(file.fileno())
+        if target is None:
+            target, temporary = temporary, None
+        else:
+            temporary.replace(target)
         return target
-    return path
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def write_json(path, value):
+    _save_json(path.parent, value, path.stem + "-", path)
 
 
 def read_aliases(root):
@@ -83,7 +95,7 @@ def read_aliases(root):
 def save_aliases(root, updates):
     with _lock(root / ".aliases.lock"):
         aliases = read_aliases(root) | updates
-        _save_json(root, aliases, "aliases-", root / "aliases.json")
+        write_json(root / "aliases.json", aliases)
 
 
 def lock_workout(root, activity_id):
@@ -109,9 +121,89 @@ def _lock(path, busy=None):
         yield
 
 
+@contextmanager
+def training_database(root):
+    """Open a private training database and commit or roll back one transaction."""
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = root / "training.sqlite3"
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        try:
+            # Publish a closed file; closing a raw descriptor on an active DB can release SQLite's locks.
+            with _new_file(path, "utf-8"):
+                pass
+        except FileExistsError:
+            pass
+        mode = path.lstat().st_mode
+    if not stat.S_ISREG(mode):
+        raise OSError(tr("The training database must be a regular file."))
+    if os.name != "nt" and stat.S_IMODE(mode) != 0o600:
+        path.chmod(0o600, follow_symlinks=False)
+    with closing(sqlite3.connect(path, timeout=30)) as db:
+        db.execute("PRAGMA foreign_keys = ON")
+        with db:
+            # Serialize migration and read-modify-write transactions before taking a snapshot.
+            db.execute("BEGIN IMMEDIATE")
+            _migrate_workouts(db, root)
+            yield db
+
+
+def _migrate_workouts(db, root):
+    db.execute("CREATE TABLE IF NOT EXISTS storage_migrations (name TEXT PRIMARY KEY)")
+    migration = "workout-json-v1"
+    if db.execute("SELECT 1 FROM storage_migrations WHERE name = ?", (migration,)).fetchone():
+        return
+    db.execute("""CREATE TABLE workouts (
+        activity_id INTEGER PRIMARY KEY,
+        date TEXT NOT NULL,
+        details TEXT NOT NULL
+    )""")
+    db.execute("""CREATE TABLE workout_sets (
+        activity_id INTEGER NOT NULL REFERENCES workouts(activity_id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        PRIMARY KEY (activity_id, position)
+    )""")
+    for path in sorted((root / "workouts").glob("*.json")):
+        log = read_json(path)
+        activity_id = log.get("activity_id") if isinstance(log, dict) else None
+        if type(activity_id) is not int or str(activity_id) != path.stem:
+            raise ValueError(tr("Invalid activity ID in workout journal: {name}", name=path.name))
+        _write_workout(db, activity_id, log)
+    db.execute("INSERT INTO storage_migrations (name) VALUES (?)", (migration,))
+
+
+def _write_workout(db, activity_id, log):
+    date, sets = log["date"], log["sets"]
+    if (type(log["activity_id"]) is not int or log["activity_id"] != activity_id
+            or not isinstance(date, str) or not isinstance(sets, list)):
+        raise ValueError(tr("Invalid workout log"))
+    details = {key: value for key, value in log.items() if key not in ("activity_id", "date", "sets")}
+    db.execute("""INSERT INTO workouts (activity_id, date, details) VALUES (?, ?, ?)
+        ON CONFLICT (activity_id) DO UPDATE SET date = excluded.date, details = excluded.details""",
+               (activity_id, date, json.dumps(details, allow_nan=False)))
+    db.execute("DELETE FROM workout_sets WHERE activity_id = ?", (activity_id,))
+    db.executemany("INSERT INTO workout_sets (activity_id, position, payload) VALUES (?, ?, ?)",
+                   ((activity_id, position, json.dumps(row, allow_nan=False)) for position, row in enumerate(sets)))
+
+
+def _read_workouts(db, activity_id=None):
+    where, params = ("", ()) if activity_id is None else (" WHERE activity_id = ?", (activity_id,))
+    logs = {
+        ident: {"activity_id": ident, "date": day, "sets": []} | json.loads(details)
+        for ident, day, details in db.execute("SELECT activity_id, date, details FROM workouts" + where, params)
+    }
+    for ident, payload in db.execute(
+        "SELECT activity_id, payload FROM workout_sets" + where + " ORDER BY activity_id, position", params,
+    ):
+        logs[ident]["sets"].append(json.loads(payload))
+    return logs
+
+
 def read_workout(root, activity_id):
-    journal = root / "workouts" / f"{activity_id}.json"
-    return read_json(journal) if journal.is_file() else None
+    with training_database(root) as db:
+        return _read_workouts(db, activity_id).get(activity_id)
 
 
 def backup_workout(root, activity_id, before, after, prior, revision):
@@ -120,16 +212,17 @@ def backup_workout(root, activity_id, before, after, prior, revision):
 
 
 def save_workout(root, activity_id, log):
-    journal = root / "workouts" / f"{activity_id}.json"
-    if log is None:
-        journal.unlink(missing_ok=True)
-    else:
-        _save_json(journal.parent, log, f"{activity_id}-", journal)
+    with training_database(root) as db:
+        if log is None:
+            db.execute("DELETE FROM workouts WHERE activity_id = ?", (activity_id,))
+        else:
+            _write_workout(db, activity_id, log)
 
 
 def workout_logs(root):
-    for path in (root / "workouts").glob("*.json"):
-        yield read_json(path)
+    with training_database(root) as db:
+        logs = _read_workouts(db)
+    yield from logs.values()
 
 
 @contextmanager

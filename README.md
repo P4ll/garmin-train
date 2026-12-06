@@ -4,7 +4,7 @@
 
 [Русская версия](readme_ru.md)
 
-Fix exercise labels in **recorded strength workouts** in Garmin Connect and export your saved sets to CSV. Record and sync your workout as usual, then check which exercises Garmin assigned to your sets. Edits update the existing Garmin activity; they don't create a duplicate.
+Import **recorded strength workouts** from Garmin Connect, correct exercise labels, and track progress. Edits update the existing Garmin activity; they don't create a duplicate.
 
 ## Getting started
 
@@ -27,10 +27,16 @@ Put the command after `uv run app.py`.
 | Command | What it does |
 | --- | --- |
 | `activities` | Lists up to 20 recent Garmin strength workouts with their IDs, start times, and names. |
-| `edit ACTIVITY` | [Edits recorded sets directly](#edit-recorded-sets) by activity ID, with an interactive exercise catalog. |
+| `edit [ACTIVITY]` | [Edits recorded sets](#edit-recorded-sets) from a numbered list, by ID, or with `latest`. |
 | `review ACTIVITY [--program PROGRAM] [--preview]` | [Edits a strength workout](#edit-a-workout). Choose `latest` or an activity ID, then paste a program or select a saved one. |
 | `programs` | Lists the saved `.txt` programs in `programs/`. |
 | `convert SOURCE DESTINATION` | [Converts a program](#convert-between-txt-and-toml) between `.txt` and `.toml` without connecting to Garmin. |
+| `sync START END` | [Imports strength workouts and working sets](#import-and-check-progress) without editing Garmin. |
+| `progress EXERCISE [--days DAYS]` | Shows the best set and recorded volume by day. |
+| `plan [--week DATE]` | [Shows a scheduled week or a proposal](#weekly-calendar-and-coach). |
+| `plan set [DATE=PROGRAM ...]` / `plan link DATE ACTIVITY` | Confirms a week or links a scheduled day to an imported Garmin workout. |
+| `coach [--program PROGRAM] [--step-kg EXERCISE=KG] [--explain]` | Suggests working sets, reps, and loads. |
+| `coach-login` | Signs in with ChatGPT for optional coach explanations. |
 | `export START END FILE.csv` | [Exports sets to CSV](#export-for-analysis) by date from the local workout log. Does not connect to Garmin. |
 | `catalog [QUERY] [--muscle MUSCLE] [--sort relevance\|name\|muscle] [--tsv]` | [Looks up Garmin exercises and codes](#exercise-catalog) without connecting to your account. |
 | `restore BACKUP_PATH` | [Rolls back saved edits](#undo-edits) from a backup after you confirm. |
@@ -42,7 +48,8 @@ Sync your watch and choose the target: `latest` means the most recent strength w
 ### Edit recorded sets
 
 ```sh
-uv run app.py edit 12345678901
+uv run app.py edit         # choose a workout from a numbered list
+uv run app.py edit latest  # open the latest strength workout
 ```
 
 | Input | Result |
@@ -124,6 +131,7 @@ Check the workout ID and the proposed set assignments, especially if you perform
 | Input | Result |
 | --- | --- |
 | `4 2` | Assign exercise 2 from your program to set 4. |
+| `2-5 1` or `2, 4-6 1` | Assign exercise 1 to several recorded sets at once. |
 | `4 2 10 22.5` | Do the same and set 10 reps at 22.5 kg. |
 | `4 0 . -` | Keep the Garmin exercise (`0`) and rep count (`.`), but clear the weight (`-`). |
 | `show` | Show the current edits. |
@@ -147,9 +155,43 @@ TXT to TOML uses the same catalog and saved exercise mappings as `review`. Give 
 
 TOML to TXT writes `Exercise — 3 [garmin=CATEGORY/CODE]` to preserve codes. `[garmin=-]` keeps an exercise note-only, even if its name normally matches the catalog. The program name must fit on one line. If the TOML contains per-set rep or weight edits, conversion refuses to drop them: remove those fields from a copy if you want a label-only TXT program.
 
+## Import and check progress
+
+```sh
+uv run app.py sync 2026-11-01 2026-11-30
+uv run app.py progress BENCH_PRESS/BARBELL_BENCH_PRESS --days 90
+```
+
+`sync` uses inclusive local Garmin dates. Running it again updates the same activities and refreshes titles from Garmin without replacing a program name assigned in `review`. Manual set labels are retained where the recorded set and its Garmin code still match. If a workout fails to download, its previous local entry is left intact; the command lists failures and exits with an error.
+
+On first import, `sync` also reads exercise labels from the garmin-train note block. Sets with those labels aren't counted under the retained Garmin exercise codes.
+
+`progress` accepts an exact exercise name, alias, or Garmin code. It shows the heaviest set (breaking ties by reps) and sums recorded weight × reps. Missing measurements are not counted as zero. Garmin labels can be wrong; a broad code such as `BENCH_PRESS` does not identify a specific press variant.
+
+If a broad code matches several recorded names, use the exact name rather than combining their totals. For older entries with a custom label and an uncertain code, use the saved name or review the workout again to confirm the mapping.
+
+## Weekly calendar and coach
+
+By default the calendar proposes Monday, Wednesday, and Friday using `back`, `legs2`, `chest-arm`, and `legs`. To change the usual weekdays or active templates, put a `plan.toml` file in the local data directory (`creds/` by default):
+
+```toml
+weekdays = ["tue", "thu", "sat"]
+programs = ["back", "legs2", "chest-arm", "legs"]
+```
+
+`plan` shows this week's appointments or proposes a week. `plan set` confirms the proposal. To override a single week's schedule, pass the full list of appointments, for example `plan set 2026-12-08=back 2026-12-12=legs`. Use `--week DATE` with `plan` or `plan set` to select another week. Changing defaults does not edit confirmed weeks. A missed workout does not move later appointments or carry over to the next week. After `sync`, use `plan link PLANNED_DATE ACTIVITY_ID` to confirm the actual Garmin workout, even if it was done on a different day.
+
+Calendar templates must give a fixed set count for every exercise.
+
+`coach` uses the next confirmed upcoming workout. For a one-off session, run `coach --program programs/chest-arm.txt` or `coach --program chest-arm`. The template supplies exercises and set counts. The coach uses available history and gives guidance, not a fabricated weight, when there is no comparable history. Supply equipment increments when known, for example `--step-kg 2=2.5` for exercise 2. This doesn't edit the template or Garmin.
+
+By default the coach runs locally. For explanations, run `coach-login`, consent in your browser, then add `--explain` to `coach`. That sends OpenAI the proposed exercises, targets, and reasons, which may summarize recent performance. It does not send Garmin activity IDs, credentials, or notes. Sign-in requires an eligible ChatGPT plan; the explanation does not change the local prescription.
+
+If you signed into an ineligible account or want to switch accounts, finish any running coach commands, remove only `creds/chatgpt/state.json` (or `chatgpt/state.json` inside `GARMIN_TRAIN_HOME`), then run `coach-login` and choose the eligible account. This resets the local ChatGPT registration without changing Garmin credentials, workouts, or plans.
+
 ## Export for analysis
 
-### All workouts saved with garmin-train
+### All workouts in the local journal
 
 ```sh
 uv run app.py export 0001-01-01 9999-12-31 all-strength.csv
@@ -163,11 +205,11 @@ uv run app.py export 2026-11-01 2026-11-30 november-strength.csv
 
 Open the CSV in Excel, Google Sheets, or LibreOffice. Each row is one recorded working set. The columns are `date`, `activity_id`, `program`, `set` (set number), `exercise`, `reps`, `weight_kg`, and `duration_sec`. Unknown values are blank. For example, filter to one exercise to compare weight and reps over time.
 
-`export` reads only `creds/workouts/` (or `workouts/` inside `GARMIN_TRAIN_HOME`). A workout gets there after a successful `save` in `edit` or `review`. Previewing or quitting does not add a workout to the log, and later edits made directly in Garmin do not update it. If there are no saved workouts in the date range, no CSV is created. Use a new filename to export again: the command won't overwrite an existing file.
+`export` reads the local journal. Workouts enter it through `sync` or a successful `save` in `edit` or `review`. After editing directly in Garmin, run `sync` again to refresh the journal. CSV export does not overwrite an existing file.
 
-### Full Garmin Connect history, including workouts you haven't edited
+### Other activities and original Garmin files
 
-The CLI does not download your entire account history. In Garmin Connect on the web, open **Activities → All Activities** and select **Export to CSV** at the bottom of the list. This is an activity summary, not a set-by-set export. For the original activity files, request an archive at [Garmin Account Data Management](https://www.garmin.com/account/datamanagement/) → **Export Your Data**. See [Garmin's export guide](https://support.garmin.com/en-US/?faq=W1TvTPW8JZ6LfJSfK512Q8).
+For a summary of all activity types, open **Activities → All Activities** in Garmin Connect and select **Export to CSV**. For original activity files, request an archive at [Garmin Account Data Management](https://www.garmin.com/account/datamanagement/) → **Export Your Data**. See [Garmin's export guide](https://support.garmin.com/en-US/?faq=W1TvTPW8JZ6LfJSfK512Q8).
 
 ## Exercise catalog
 
@@ -196,12 +238,12 @@ Check the ID in the prompt and type `restore`. This reverses the changes to sets
 The tool also refuses the rollback if the local log no longer matches the backup. A backup from an older version cannot overwrite a different log entry if the tool cannot verify which save created it.
 Only one command using the same local data directory can save or restore a given workout at a time. This does not lock the activity in Garmin Connect itself.
 
-The Garmin interface is unofficial. Sets and notes are saved in separate requests, so a network failure may save only part of the edit. Check the activity in Garmin and use the backup to roll it back.
+Garmin writes sets and the note separately. If a write was attempted but the save failed, the tool reports whether each part was confirmed, unchanged, or unknown on readback and prints a copyable restore command. It does not automatically retry the write or roll it back.
 
 ## Local data
 
-By default, tokens, backups, the workout log, and learned exercise mappings are stored in `creds/` in the project root. Git ignores that directory; the `.txt` programs in `programs/` are separate. Set `GARMIN_TRAIN_HOME` before running commands to store local data in a different directory.
+Tokens, backups, exercise mappings, and `training.sqlite3` are stored in `creds/` by default. Git ignores this directory. SQLite holds the workout journal and calendar; program templates remain separate. Set `GARMIN_TRAIN_HOME` to use another local data directory.
 
-When upgrading from an older version, create `creds/` with mode `700`. Copy `tokens/`, `backups/`, and `aliases.json`, if present, from `~/.local/share/garmin-train/` (or your old `GARMIN_TRAIN_HOME`), and move `programs/workouts/` to `creds/workouts/`. Do not overwrite existing files.
+Existing `workouts/*.json` journal records are imported into SQLite once and left unchanged. Backups remain JSON. If migrating from a release that stored journals under `programs/workouts/`, place them in `creds/workouts/` before opening the database; do not overwrite existing files.
 
 For development, run `uv run --locked pytest` for tests and `uv run --locked ruff check .` for linting.

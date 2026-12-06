@@ -6,7 +6,7 @@ from garmin_train.i18n import tr
 
 NOTE_START = "[garmin-train]"
 NOTE_END = "[/garmin-train]"
-_NOTE_SET_LINE = re.compile(r"(.+ — (?:sets|подходы) )([1-9][0-9]*(?:, [1-9][0-9]*)*)")
+_NOTE_SET_LINE = re.compile(r"(.+)( — (?:sets|подходы) )([1-9][0-9]*(?:, [1-9][0-9]*)*)")
 
 
 def exercise_code(exercise):
@@ -109,6 +109,16 @@ def with_note(description, lines):
     return _join_note(original, lines)
 
 
+def note_set_names(description):
+    try:
+        _, lines = _split_note(description)
+    except ValueError:
+        # A measurement-only edit may leave a malformed note untouched.
+        return None
+    return {number: match[1] for line in lines if (match := _NOTE_SET_LINE.fullmatch(line))
+            for number in match[3].split(", ")}
+
+
 def without_note_sets(description, numbers):
     if not numbers:
         return description
@@ -119,8 +129,8 @@ def without_note_sets(description, numbers):
         match = _NOTE_SET_LINE.fullmatch(line)
         if match is None:
             kept.append(line)
-        elif remaining := [number for number in match[2].split(", ") if number not in removed]:
-            kept.append(match[1] + ", ".join(remaining))
+        elif remaining := [number for number in match[3].split(", ") if number not in removed]:
+            kept.append(match[1] + match[2] + ", ".join(remaining))
     return _join_note(original, kept)
 
 

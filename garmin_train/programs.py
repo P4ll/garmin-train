@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from garmin_train.activity import NOTE_END, NOTE_START, parse_measurements
 from garmin_train.catalog import format_code, normalize, parse_code
@@ -98,6 +99,11 @@ def parse_text_program(text, title, aliases):
     return title, exercises, numbered
 
 
+def require_set_counts(exercises):
+    if any(exercise.count is None or exercise.count < 1 for exercise in exercises):
+        raise ValueError(tr("The coach needs a program with fixed set counts."))
+
+
 def _planned_measurements(entry, count, exercise):
     reps, weights = entry.get("reps"), entry.get("weight_kg")
     if reps is None and weights is None:
@@ -153,6 +159,33 @@ def load_program(path, root):
     codes = _matching_codes(keys, files.read_aliases(root)) if keys else {}
     return name.strip(), [Exercise(label, count, code or codes.get(key), changes)
                          for label, count, code, key, changes in parsed]
+
+
+def read_program_source(root, reference):
+    path = Path(reference)
+    match path.suffix.lower():
+        case ".txt":
+            return files.read_text_program(path)
+        case ".toml":
+            return load_program(path, root)
+        case _:
+            return files.read_saved_program(reference)
+
+
+def program_name(reference):
+    path = Path(reference)
+    return path.stem if path.suffix.lower() in (".txt", ".toml") else reference
+
+
+def load_counted_program(root, reference):
+    source = read_program_source(root, reference)
+    if not isinstance(source, str):
+        return source
+    name, exercises, numbered = parse_text_program(source, program_name(reference), files.read_aliases(root))
+    if numbered is not None:
+        raise ValueError(tr("The coach needs a program with set counts, not recorded set numbers."))
+    require_set_counts(exercises)
+    return name, exercises
 
 
 def _ordered_exercises(exercises, numbered):

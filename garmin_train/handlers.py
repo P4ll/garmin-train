@@ -9,14 +9,15 @@ from textwrap import wrap
 
 import click
 
-from garmin_train import edit, review
+from garmin_train import edit, progress, review
 from garmin_train.catalog import catalog_rows
 from garmin_train.cli_locale import LocalizedCommand
 from garmin_train.export import export
 from garmin_train.i18n import terminal_text, tr
-from garmin_train.programs import convert_program, load_program
+from garmin_train.programs import convert_program, read_program_source
 from garmin_train.repositories import files
 from garmin_train.repositories.garmin import ExpiredSessionError, GarminRepository
+from garmin_train.sync import sync
 
 
 def _connect(root):
@@ -63,13 +64,15 @@ def convert_workout_program(root, source, destination):
 
 
 def _activity_id(ctx, param, value):
-    if value != "latest":
-        return click.IntRange(min=1).convert(value, param, ctx)
-    return None
+    if value is None:
+        return "choose"
+    if value == "latest":
+        return None
+    return click.IntRange(min=1).convert(value, param, ctx)
 
 
 @click.command("edit", cls=LocalizedCommand, help="Edit recorded sets with an interactive exercise catalog.")
-@click.argument("activity", type=click.IntRange(min=1))
+@click.argument("activity", required=False, callback=_activity_id)
 @click.pass_obj
 def edit_activity(root, activity):
     edit.edit_workout(_connect(root), root, activity)
@@ -81,16 +84,7 @@ def edit_activity(root, activity):
 @click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
 @click.pass_obj
 def review_activity(root, activity, program, preview):
-    source = None
-    if program is not None:
-        path = Path(program)
-        match path.suffix.lower():
-            case ".txt":
-                source = files.read_text_program(path)
-            case ".toml":
-                source = load_program(path, root)
-            case _:
-                source = files.read_saved_program(program)
+    source = read_program_source(root, program) if program is not None else None
     review.review(_connect(root), root, activity, source, preview)
 
 
@@ -109,6 +103,45 @@ def restore_activity(root, backup):
 def export_workouts(root, start, end, csv_path):
     count = export(root, start, end, csv_path)
     click.echo(tr("CSV: {path} (workouts: {count})", path=terminal_text(csv_path), count=count))
+
+
+@click.command("sync", cls=LocalizedCommand, help="Import strength workouts for a date range without editing Garmin.")
+@click.argument("start", type=date.fromisoformat)
+@click.argument("end", type=date.fromisoformat)
+@click.pass_obj
+def sync_workouts(root, start, end):
+    if end < start:
+        raise ValueError(tr("The end date is before the start date."))
+    report = sync(root, _connect(root), start, end)
+    click.echo(tr("Garmin sync: {total} processed, {sets} with working sets, {empty} without, {failed} failed.",
+                  total=report.total, sets=report.with_sets, empty=report.no_sets, failed=len(report.failures)))
+    if report.search_error:
+        click.echo(terminal_text(report.search_error), err=True)
+    for activity_id, error in report.failures.items():
+        click.echo(f"{activity_id}: {terminal_text(error)}", err=True)
+    return int(bool(report.search_error or report.failures))
+
+
+@click.command("progress", cls=LocalizedCommand, help="Show results and training volume for one exercise.")
+@click.argument("exercise")
+@click.option("--days", type=click.IntRange(min=1), default=90, show_default=True,
+              help="Number of local calendar days to include, through today.")
+@click.pass_obj
+def show_progress(root, exercise, days):
+    today = date.today()
+    start = date.fromordinal(max(1, today.toordinal() - days + 1))
+    code = progress.resolve_exercise(root, exercise)
+    sessions = progress.exercise_sessions(files.workout_logs(root), exercise, start=start, end=today, code=code)
+    if not sessions:
+        raise ValueError(tr("No sets for this exercise in the selected period."))
+    click.echo(tr("Date | Best set | Recorded volume (kg × reps)"))
+    for item in progress.exercise_progress(sessions):
+        best = f"{item.best[0]:g} kg × {item.best[1]}" if item.best else "—"
+        volume = f"{item.volume_kg:g}" if item.volume_kg is not None else "—"
+        if item.partial_volume and item.volume_kg is not None:
+            volume += tr(" (partial)")
+        click.echo(f"{item.day} | {best} | {volume}")
+    click.echo(tr("Exercise labels from Garmin may be incorrect until reviewed."))
 
 
 @click.command("catalog", cls=LocalizedCommand, help="Browse Garmin exercises, search and sort by muscle group.")

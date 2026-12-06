@@ -1,13 +1,17 @@
+import os
 import sys
 from dataclasses import replace
 from datetime import date
 from math import isfinite
+from shlex import quote
+from sqlite3 import Error as SQLiteError
 from uuid import uuid4
 
 from garmin_train.activity import (
     apply_program,
     exercise_code,
     kg,
+    note_set_names,
     parse_integer,
     parse_measurements,
     propose,
@@ -16,41 +20,116 @@ from garmin_train.activity import (
     snapshot_values,
 )
 from garmin_train.catalog import format_code, normalize, parse_code
+from garmin_train.editor_input import latest_activity_id, set_selection
 from garmin_train.i18n import terminal_text, tr
 from garmin_train.programs import parse_text_program
 from garmin_train.repositories import files
+from garmin_train.repositories.garmin import GARMIN_ERRORS
+
+_SAVE_ERRORS = (ValueError, OSError, KeyError, SQLiteError, KeyboardInterrupt, *GARMIN_ERRORS)
 
 
-def _write_and_check(repository, activity_id, before, after):
-    _, _, latest = repository.read_activity(activity_id)
+def _check_current(latest, before):
     if (latest["sets"]["exerciseSets"] != before["sets"]["exerciseSets"]
             or latest["description"] != before["description"]):
         raise ValueError(tr("The workout changed during preview. Open it again."))
+
+
+def _write_changes(repository, activity_id, before, after):
     if before["sets"]["exerciseSets"] != after["sets"]["exerciseSets"]:
         repository.save_sets(activity_id, after["sets"])
     if before["description"] != after["description"]:
         repository.save_description(activity_id, after["description"])
-    _, _, saved = repository.read_activity(activity_id)
-    if snapshot_values(saved) != snapshot_values(after) or saved["description"] != after["description"]:
-        raise ValueError(tr("Garmin did not confirm the changes. Check the activity and the backup."))
-    return saved
 
 
-def save_update(repository, root, activity_id, before, after, *, day, program, names, prior):
+def _check_saved(saved, after):
+    error = "Garmin did not confirm the changes. Check the activity and the backup."
+    try:
+        matches = snapshot_values(saved) == snapshot_values(after) and saved["description"] == after["description"]
+    except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError(tr(error)) from exc
+    if not matches:
+        raise ValueError(tr(error))
+
+
+def _shell_path(path):
+    absolute = str(path.absolute())
+    if absolute == terminal_text(absolute):
+        return quote(absolute)
+    # Encode terminal controls without putting them in the copyable command.
+    if absolute.endswith("\n"):
+        # Only the home directory can end in a newline, which substitution would strip.
+        absolute += "/."
+    octets = "".join(f"\\0{byte:03o}" for byte in os.fsencode(absolute))
+    return f'"$(printf \'%b\' \'{octets}\')"'
+
+
+def _recovery_status(actual, before, after):
+    if actual == before:
+        return tr("unchanged")
+    if actual == after:
+        return tr("confirmed")
+    return tr("unknown")
+
+
+def _report_recovery(root, backup, actual, before, after):
+    sets = note = tr("unknown")
+    if isinstance(actual, dict):
+        try:
+            sets = _recovery_status(_set_values(actual), _set_values(before), _set_values(after))
+        except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+            pass
+        note = _recovery_status(actual.get("description"), before["description"], after["description"])
+    print(tr("Garmin readback — sets: {sets}; note: {note}.", sets=sets, note=note), file=sys.stderr)
+    command = f"GARMIN_TRAIN_HOME={_shell_path(root)} uv run app.py restore {_shell_path(backup)}"
+    print(tr("Restore with: {command}", command=command), file=sys.stderr)
+
+
+def save_update(repository, root, activity_id, before, after, *, day, program, names, prior, alias_updates=None,
+                program_from_garmin=False, retained_note_only=()):
     with files.lock_workout(root, activity_id):
         if files.read_workout(root, activity_id) != prior:
             raise ValueError(tr("The local workout log changed during preview. Open the workout again."))
+        _, _, latest = repository.read_activity(activity_id)
+        _check_current(latest, before)
         revision = uuid4().hex
         backup = files.backup_workout(root, activity_id, before, after, prior, revision)
         print(tr("Backup: {path}", path=terminal_text(backup)), flush=True)
-        saved = _write_and_check(repository, activity_id, before, after)
-        rows = (row for row in saved["sets"]["exerciseSets"] if row["setType"] == "ACTIVE")
-        sets, label_keys = [], []
-        for number, (name, row) in enumerate(zip(names, rows, strict=True), 1):
-            sets.append([number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")])
-            label_keys.append(set_label_key(row))
-        files.save_workout(root, activity_id, {"date": day.isoformat(), "program": program, "activity_id": activity_id,
-                                               "sets": sets, "label_keys": label_keys, "revision": revision})
+        actual = None
+        writing = True
+        try:
+            _write_changes(repository, activity_id, before, after)
+            writing = False
+            _, _, actual = repository.read_activity(activity_id)
+            _check_saved(actual, after)
+            rows = (row for row in actual["sets"]["exerciseSets"] if row["setType"] == "ACTIVE")
+            note_names = note_set_names(actual["description"])
+            sets, label_keys, note_only = [], [], []
+            for number, (name, row) in enumerate(zip(names, rows, strict=True), 1):
+                if note_names and (note_name := note_names.get(str(number))) is not None:
+                    name = note_name
+                    note_only.append(number)
+                elif number in retained_note_only:
+                    note_only.append(number)
+                sets.append([number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")])
+                label_keys.append(set_label_key(row))
+            log = {"date": day.isoformat(), "program": program, "activity_id": activity_id,
+                   "sets": sets, "label_keys": label_keys, "revision": revision}
+            if note_names is not None or note_only:
+                log["note_only"] = note_only
+            if program_from_garmin:
+                log["program_from_garmin"] = True
+            files.save_workout(root, activity_id, log)
+            if alias_updates:
+                files.save_aliases(root, alias_updates)
+        except _SAVE_ERRORS:
+            if writing:
+                try:
+                    _, _, actual = repository.read_activity(activity_id)
+                except _SAVE_ERRORS:
+                    pass
+            _report_recovery(root, backup, actual, before, after)
+            raise
     url = f"https://connect.garmin.com/modern/activity/{activity_id}"
     print(tr("Garmin confirmed the update: {url}", url=url))
 
@@ -80,11 +159,9 @@ def _shown_measurement(before, after):
 
 def review(repository, root, activity_id, program, preview):
     if activity_id is None:
-        items = repository.strength_activities(1)
-        if not items:
-            print(tr("No strength workouts found."))
+        activity_id = latest_activity_id(repository)
+        if activity_id is None:
             return
-        activity_id = int(items[0]["activityId"])
     title, day, before = repository.read_activity(activity_id)
     prior = None if preview else files.read_workout(root, activity_id)
     if program is None:
@@ -139,6 +216,7 @@ def review(repository, root, activity_id, program, preview):
         return
     print(tr("Edit: SET EXERCISE [REPS [KG]]; 0 keeps the Garmin label, "
              ". keeps a value, and - clears it."))
+    print(tr("Use a range or list (e.g. 2-5 1 or 2, 4-6 1) to assign an exercise to several sets."))
     print(tr("code EXERCISE GARMIN_CODE links a name to a catalog entry."))
     print(tr("show — preview, save — write to Garmin, q — quit."))
     while True:
@@ -162,25 +240,26 @@ def review(repository, root, activity_id, program, preview):
                 show()
                 continue
             error = "Enter a set number and an exercise number; see show."
-            if not 2 <= len(command) <= 4:
+            if len(command) < 2:
                 raise ValueError(tr(error))
-            number, choice = (parse_integer(value, error) for value in command[:2])
-            if not 1 <= number <= len(indices) or not 0 <= choice <= len(exercises):
+            target, selected, values = set_selection(command, len(indices))
+            if not 1 <= len(values) <= 3:
+                raise ValueError(tr(error))
+            if len(values) > 1 and ("," in target or "-" in target):
+                raise ValueError(tr("Set groups only accept an exercise number."))
+            choice = parse_integer(values[0], error)
+            if not 0 <= choice <= len(exercises):
                 raise ValueError(tr("No such set or exercise; see show."))
-            i = indices[number - 1]
-            if changes := parse_measurements(command[2:]):
-                if i in manual:
-                    manual[i].update(changes)
-                else:
-                    manual[i] = changes
-            assignments[i] = choice
+            if changes := parse_measurements(values[1:]):
+                manual.setdefault(indices[next(iter(selected))], {}).update(changes)
+            for number in selected:
+                assignments[indices[number]] = choice
             show()
         except (ValueError, ArithmeticError) as exc:
             print(tr("Error: {message}", message=terminal_text(exc)), file=sys.stderr)
 
-    save_update(repository, root, activity_id, before, after, day=day, program=program, names=names, prior=prior)
-    if alias_updates:
-        files.save_aliases(root, alias_updates)
+    save_update(repository, root, activity_id, before, after, day=day, program=program, names=names,
+                prior=prior, alias_updates=alias_updates)
 
 
 def _number_or_none(value):
@@ -204,11 +283,16 @@ def _validate_prior(prior, activity_id):
                 or any(key is not None and (not isinstance(key, list) or len(key) != 4
                        or any(type(part) not in (int, str, type(None)) for part in key)) for key in keys)):
             raise ValueError("Invalid workout log labels")
+    if "note_only" in prior and (not isinstance(prior["note_only"], list)
+                                or any(type(number) is not int for number in prior["note_only"])):
+        raise ValueError("Invalid note-only workout labels")
+    if "program_from_garmin" in prior and type(prior["program_from_garmin"]) is not bool:
+        raise ValueError("Invalid workout program source")
 
 
-def _backup_values(state):
+def _set_values(state):
     rows = state["sets"]["exerciseSets"]
-    if not isinstance(state["description"], str) or not isinstance(rows, list):
+    if not isinstance(rows, list):
         raise ValueError("Invalid workout snapshot")
     for row in rows:
         if not all(_number_or_none(row.get(field)) for field in ("repetitionCount", "weight")):
@@ -221,6 +305,12 @@ def _backup_values(state):
         )):
             raise ValueError("Invalid recorded exercises")
     return snapshot_values(state)
+
+
+def _backup_values(state):
+    if not isinstance(state["description"], str):
+        raise ValueError("Invalid workout snapshot")
+    return _set_values(state)
 
 
 def _read_backup(backup_path):
@@ -297,6 +387,10 @@ def restore(repository, root, backup_path):
     with files.lock_workout(root, activity_id):
         if files.read_workout(root, activity_id) != journal:
             raise ValueError(tr(log_error))
-        _write_and_check(repository, activity_id, current, restored)
+        _, _, latest = repository.read_activity(activity_id)
+        _check_current(latest, current)
+        _write_changes(repository, activity_id, current, restored)
+        _, _, saved = repository.read_activity(activity_id)
+        _check_saved(saved, restored)
         files.save_workout(root, activity_id, prior)
     print(tr("Garmin confirmed the original sets and note."))

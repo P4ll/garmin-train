@@ -1,11 +1,12 @@
 import logging
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
 import click
 
-from garmin_train import handlers
+from garmin_train import handlers, training_cli
 from garmin_train.cli_locale import LocalizedGroup, select_language, show_click_error
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.garmin import GARMIN_ERRORS
@@ -15,8 +16,9 @@ from garmin_train.repositories.garmin import GARMIN_ERRORS
     cls=LocalizedGroup,
     commands=[
         handlers.list_activities, handlers.list_programs, handlers.search_catalog, handlers.edit_activity,
-        handlers.review_activity, handlers.restore_activity, handlers.export_workouts,
-        handlers.convert_workout_program,
+        handlers.review_activity, handlers.restore_activity, handlers.export_workouts, handlers.show_progress,
+        handlers.convert_workout_program, handlers.sync_workouts,
+        training_cli.workout_plan, training_cli.coach_workout, training_cli.coach_login,
     ],
     context_settings={"help_option_names": ["-h", "--help"]},
 )
@@ -39,7 +41,7 @@ def main(argv=None):
         return exc.exit_code
     except click.Abort:
         click.echo(tr("Command interrupted."), err=True)
-    except (ValueError, OSError, KeyError, *GARMIN_ERRORS) as exc:
+    except (ValueError, OSError, KeyError, sqlite3.Error, *GARMIN_ERRORS) as exc:
         click.echo(tr("Error: {message}", message=terminal_text(exc)), err=True)
     finally:
         language.reset(active_language)

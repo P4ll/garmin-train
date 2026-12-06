@@ -61,14 +61,34 @@ class GarminRepository:
         items = self._api.get_activities(limit=limit, activitytype=FITNESS_EQUIPMENT, activitysubtype=STRENGTH)
         return items["activityList"] if isinstance(items, dict) else items
 
-    def read_activity(self, activity_id):
+    def strength_activity_page(self, start, end, offset):
+        items = self._api.search_activities(
+            start=offset, limit=20, startDate=start.isoformat(), endDate=end.isoformat(),
+            activityType=FITNESS_EQUIPMENT, activitySubType=STRENGTH,
+        )
+        return items.get("activityList") if isinstance(items, dict) else items
+
+    def read_exercise_sets(self, activity_id):
+        return self._api.get_activity_exercise_sets(activity_id)
+
+    def _strength_activity(self, activity_id):
         activity = self._api.get_activity(activity_id)
         if not isinstance(activity, dict) or (activity.get("activityTypeDTO") or {}).get("typeKey") != STRENGTH:
             raise ValueError(tr("Activity {activity_id} is not a strength workout.", activity_id=activity_id))
+        return activity
+
+    def read_activity_description(self, activity_id):
+        description = self._strength_activity(activity_id).get("description")
+        if description is not None and not isinstance(description, str):
+            raise ValueError(tr("Invalid Garmin activity description."))
+        return description or ""
+
+    def read_activity(self, activity_id):
+        activity = self._strength_activity(activity_id)
         started = (activity.get("summaryDTO") or {}).get("startTimeLocal") or activity.get("startTimeLocal")
         if not isinstance(started, str):
             raise ValueError(tr("Garmin did not return the workout's local start time."))
-        payload = self._api.get_activity_exercise_sets(activity_id)
+        payload = self.read_exercise_sets(activity_id)
         sets = payload.get("exerciseSets") if isinstance(payload, dict) else None
         if (not isinstance(sets, list) or not all(isinstance(s, dict) and s.get("setType") for s in sets)
                 or not any(s["setType"] == "ACTIVE" for s in sets)):
