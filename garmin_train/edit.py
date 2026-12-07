@@ -80,6 +80,37 @@ def _choose_activity(repository):
         print(tr("Choose a workout number from the list."), file=sys.stderr)
 
 
+def save_recorded_edits(repository, root, activity_id, workout, rows, prior, *, report=None):
+    title, day, before = workout
+    original = before["sets"]["exerciseSets"]
+    if rows == original:
+        return False
+    active = [i for i, row in enumerate(original) if row["setType"] == "ACTIVE"]
+    relabelled = {number for number, i in enumerate(active, 1)
+                  if rows[i] is not original[i] and recorded_name(rows[i]) != recorded_name(original[i])}
+    description = without_note_sets(before["description"], relabelled)
+    after = {"sets": before["sets"] | {"exerciseSets": rows}, "description": description}
+    program_from_garmin = prior is None or "program" not in prior or prior.get("program_from_garmin", False)
+    program = title if program_from_garmin else prior["program"]
+    previous = {}
+    if prior is not None and "label_keys" in prior:
+        previous = {tuple(key): row for key, row in zip(prior["label_keys"], prior["sets"], strict=True)
+                    if key is not None}
+    old_note_only = prior.get("note_only", ()) if prior else ()
+    names, retained_note_only = [], set()
+    for number, i in enumerate(active, 1):
+        saved = previous.get(set_label_key(rows[i])) if previous and number not in relabelled else None
+        if saved and saved[1]:
+            names.append(saved[1])
+            if saved[0] in old_note_only:
+                retained_note_only.add(number)
+        else:
+            names.append(_label(rows[i], "garmin_en"))
+    save_update(repository, root, activity_id, before, after, day=day, program=program, names=names,
+                prior=prior, program_from_garmin=program_from_garmin, retained_note_only=retained_note_only, report=report)
+    return True
+
+
 def edit_workout(repository, root, activity_id):
     if activity_id is None:
         activity_id = latest_activity_id(repository)
@@ -87,7 +118,8 @@ def edit_workout(repository, root, activity_id):
         activity_id = _choose_activity(repository)
     if activity_id is None:
         return
-    title, day, before = repository.read_activity(activity_id)
+    workout = repository.read_activity(activity_id)
+    title, day, before = workout
     prior = read_workout(root, activity_id)
     aliases = read_aliases(root)
     original = before["sets"]["exerciseSets"]
@@ -115,33 +147,8 @@ def edit_workout(repository, root, activity_id):
         if command == "q":
             return
         if command == "save":
-            if rows == original:
+            if not save_recorded_edits(repository, root, activity_id, workout, rows, prior):
                 print(tr("No changes to save."))
-                return
-            relabelled = {number for number, i in enumerate(active, 1)
-                          if rows[i] is not original[i] and recorded_name(rows[i]) != recorded_name(original[i])}
-            description = without_note_sets(before["description"], relabelled)
-            after = {"sets": before["sets"] | {"exerciseSets": rows}, "description": description}
-            program_from_garmin = prior is None or "program" not in prior or prior.get("program_from_garmin", False)
-            program = title if program_from_garmin else prior["program"]
-            previous = {}
-            if prior is not None and "label_keys" in prior:
-                previous = {
-                    tuple(key): row for key, row in zip(prior["label_keys"], prior["sets"], strict=True)
-                    if key is not None
-                }
-            old_note_only = prior.get("note_only", ()) if prior else ()
-            names, retained_note_only = [], set()
-            for number, i in enumerate(active, 1):
-                saved = previous.get(set_label_key(rows[i])) if previous and number not in relabelled else None
-                if saved and saved[1]:
-                    names.append(saved[1])
-                    if saved[0] in old_note_only:
-                        retained_note_only.add(number)
-                else:
-                    names.append(_label(rows[i], "garmin_en"))
-            save_update(repository, root, activity_id, before, after, day=day, program=program, names=names,
-                        prior=prior, program_from_garmin=program_from_garmin, retained_note_only=retained_note_only)
             return
         if command in ("", "show"):
             show()

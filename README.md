@@ -175,9 +175,15 @@ If a broad code matches several recorded names, use the exact name rather than c
 
 ## Weekly calendar and coach
 
-In the browser, choose a program for each day or leave it free, then confirm the week. The workout panel shows targets and lets you save the weight increments available for that program. **Sync with Garmin** reads the two weeks ending at the selected week's Sunday or today, whichever comes first. To mark a session complete, choose its actual Garmin activity by date and name. No Garmin activity is edited.
+In the browser, choose a program for each day or leave it free, then confirm the week. The workout panel shows targets and lets you save the weight increments available for that program. **Sync with Garmin** reads the two weeks ending at the selected week's Sunday or today, whichever comes first. To mark a session complete, choose its actual Garmin activity by date and name. Syncing and linking do not change the activity in Garmin.
 
-The browser reuses a saved Garmin session. If sign-in is needed, run `uv run app.py activities` once, then return to the browser. Editing Garmin sets, CSV export, and ChatGPT explanations remain in the CLI.
+To correct a recorded workout, click **Исправить** next to it in the calendar. Change exercises, reps or weight, then select **Сохранить в Garmin**. A backup is created before any write. If another edit changed the activity in the meantime, reopen it before saving.
+
+To fill the whole draft, select a TXT or TOML file from `programs/` and click **Применить к черновику**. Check the matched sets and any preset measurements before saving. If set counts do not match, assign unresolved sets by hand or keep the Garmin label.
+
+The browser reuses a saved Garmin session. If sign-in is needed, run `uv run app.py activities` once, then return to the browser. Restoring from a backup and CSV export remain in the CLI.
+
+Open **Чат с тренером** to discuss the next workout, working loads, or returning after a break. Sign in with `uv run app.py coach-login` using an eligible ChatGPT plan. The question and up to five previous exchanges go to ChatGPT when you send. Optionally attach the nearest plan and sets from up to six local workouts in the past four weeks; the attachment does not include Garmin IDs, credentials, or notes. The chat cannot edit Garmin or the calendar, and is cleared on server restart.
 
 By default the calendar proposes Monday, Wednesday, and Friday using `back`, `legs2`, `chest-arm`, and `legs`. To change the usual weekdays or active templates, put a `plan.toml` file in the local data directory (`creds/` by default):
 

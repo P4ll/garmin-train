@@ -14,6 +14,7 @@ from garmin_train.activity import (
     note_set_names,
     parse_integer,
     parse_measurements,
+    planned_measurements,
     propose,
     recorded_name,
     set_label_key,
@@ -72,7 +73,11 @@ def _recovery_status(actual, before, after):
     return tr("unknown")
 
 
-def _report_recovery(root, backup, actual, before, after):
+def _print_save_message(message, *, error=False):
+    print(message, file=sys.stderr if error else sys.stdout, flush=True)
+
+
+def _report_recovery(root, backup, actual, before, after, report):
     sets = note = tr("unknown")
     if isinstance(actual, dict):
         try:
@@ -80,13 +85,15 @@ def _report_recovery(root, backup, actual, before, after):
         except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
             pass
         note = _recovery_status(actual.get("description"), before["description"], after["description"])
-    print(tr("Garmin readback — sets: {sets}; note: {note}.", sets=sets, note=note), file=sys.stderr)
+    report(tr("Garmin readback — sets: {sets}; note: {note}.", sets=sets, note=note), error=True)
     command = f"GARMIN_TRAIN_HOME={_shell_path(root)} uv run app.py restore {_shell_path(backup)}"
-    print(tr("Restore with: {command}", command=command), file=sys.stderr)
+    report(tr("Restore with: {command}", command=command), error=True)
 
 
 def save_update(repository, root, activity_id, before, after, *, day, program, names, prior, alias_updates=None,
-                program_from_garmin=False, retained_note_only=()):
+                program_from_garmin=False, retained_note_only=(), report=None):
+    if report is None:
+        report = _print_save_message
     with files.lock_workout(root, activity_id):
         if files.read_workout(root, activity_id) != prior:
             raise ValueError(tr("The local workout log changed during preview. Open the workout again."))
@@ -94,7 +101,7 @@ def save_update(repository, root, activity_id, before, after, *, day, program, n
         _check_current(latest, before)
         revision = uuid4().hex
         backup = files.backup_workout(root, activity_id, before, after, prior, revision)
-        print(tr("Backup: {path}", path=terminal_text(backup)), flush=True)
+        report(tr("Backup: {path}", path=terminal_text(backup)))
         actual = None
         writing = True
         try:
@@ -128,27 +135,10 @@ def save_update(repository, root, activity_id, before, after, *, day, program, n
                     _, _, actual = repository.read_activity(activity_id)
                 except _SAVE_ERRORS:
                     pass
-            _report_recovery(root, backup, actual, before, after)
+            _report_recovery(root, backup, actual, before, after, report)
             raise
     url = f"https://connect.garmin.com/modern/activity/{activity_id}"
-    print(tr("Garmin confirmed the update: {url}", url=url))
-
-
-def _plan_changes(exercises, assignments):
-    configured = {number: [] for number, ex in enumerate(exercises, 1) if ex.measurements is not None}
-    changes = {}
-    if configured:
-        for index, choice in assignments.items():
-            if choice in configured:
-                configured[choice].append(index)
-        for choice, indices in configured.items():
-            plan = exercises[choice - 1].measurements
-            if len(indices) == len(plan):
-                changes.update(zip(indices, plan, strict=True))
-            else:
-                print(tr("Exercise {number}: skipping planned reps and weight ({assigned} sets assigned, {expected} expected).",
-                         number=choice, assigned=len(indices), expected=len(plan)))
-    return changes
+    report(tr("Garmin confirmed the update: {url}", url=url))
 
 
 def _shown_measurement(before, after):
@@ -193,7 +183,10 @@ def review(repository, root, activity_id, program, preview):
             target = terminal_text(format_code(ex.code)) if ex.code else tr("note only; Garmin code unchanged")
             count = f" × {ex.count}" if ex.count is not None and numbered is None else ""
             print(f"  {number}: {terminal_text(ex.name)}{count} ({target})")
-        planned = _plan_changes(exercises, assignments)
+        planned, skipped = planned_measurements(exercises, assignments)
+        for number, assigned, expected in skipped:
+            print(tr("Exercise {number}: skipping planned reps and weight ({assigned} sets assigned, {expected} expected).",
+                     number=number, assigned=assigned, expected=expected))
         for number, (i, choice) in enumerate(assignments.items(), 1):
             changes = planned.get(i)
             if i in manual:

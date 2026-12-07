@@ -1,9 +1,11 @@
 import re
+from copy import deepcopy
 from datetime import date, timedelta
+from json import loads
 
 import pytest
 
-from garmin_train import plan
+from garmin_train import chatgpt, plan
 from garmin_train.repositories import files
 from garmin_train.web import GarminRepository, create_app
 
@@ -136,3 +138,260 @@ def test_browser_rejects_other_hosts_and_unverified_form_posts(browser, tmp_path
     assert response.status_code == 403
     assert plan.week(tmp_path, monday) == ()
     assert "frame-ancestors 'none'" in browser.get("/").headers["Content-Security-Policy"]
+
+
+@pytest.fixture
+def recorded_session(tmp_path, monkeypatch):
+    day = date.today() - timedelta(days=3)
+    path = "/workouts/71/edit"
+    rows = [
+        {"setType": "ACTIVE", "messageIndex": 0, "repetitionCount": 8, "weight": 20000, "duration": 15},
+        {"setType": "REST", "messageIndex": 1, "duration": 60},
+        {"setType": "ACTIVE", "messageIndex": 2, "repetitionCount": 10, "weight": 25000, "duration": 20},
+    ]
+
+    class GarminForEditor:
+        def __init__(self):
+            self.state = {"sets": {"exerciseSets": rows},
+                          "description": "Моя заметка\n\n[garmin-train]\nСтарое — sets 1\n[/garmin-train]"}
+            self.reject_note = False
+            self.writes = []
+
+        def read_activity(self, activity_id):
+            assert activity_id == 71
+            return "Силовая", day, deepcopy(self.state)
+
+        def save_sets(self, activity_id, sets):
+            assert activity_id == 71
+            assert list((tmp_path / "backups").glob("71-*.json"))
+            self.writes.append("sets")
+            self.state["sets"] = deepcopy(sets)
+
+        def save_description(self, activity_id, description):
+            assert activity_id == 71
+            self.writes.append("description")
+            if self.reject_note:
+                raise OSError("Note not written")
+            self.state["description"] = description
+
+    repository = GarminForEditor()
+    files.save_workout(tmp_path, 71, {"date": str(day), "activity_id": 71, "program": "Ноги и пресс",
+                                     "sets": [[1, "Старое", 8, 20, 15], [2, "", 10, 25, 20]]})
+    monkeypatch.setattr(GarminRepository, "resume", lambda _root: repository)
+    return day, path, repository
+
+
+def editor_form(browser, path):
+    page = browser.get(path)
+    assert page.status_code == 200
+    return {name: re.search(rf'name="{name}" value="([^"]+)"', page.text).group(1) for name in ("csrf", "version")}
+
+
+def test_browser_edits_an_imported_workout_and_keeps_rest_and_notes(browser, tmp_path, recorded_session):
+    day, path, repository = recorded_session
+    calendar = browser.get("/", query_string={"week": day})
+    assert f'href="{path}"' in calendar.text
+    fields = editor_form(browser, path)
+    original = deepcopy(repository.state)
+    assert not repository.writes
+
+    updated = browser.post(path, data=fields | {"exercise-1": "SQUAT/GOBLET_SQUAT", "reps-1": "11", "weight-1": "22,5",
+                                              "weight-2": ""}, follow_redirects=True)
+
+    assert updated.status_code == 200
+    assert "Garmin подтвердил запись" in updated.text
+    first, rest, second = repository.state["sets"]["exerciseSets"]
+    assert (first["repetitionCount"], first["weight"], first["exercises"][0]["name"]) == (11, 22500, "GOBLET_SQUAT")
+    assert rest == original["sets"]["exerciseSets"][1]
+    assert (second["repetitionCount"], second["weight"], second["duration"]) == (10, -1, 20)
+    assert repository.state["description"] == "Моя заметка"
+    saved = files.read_workout(tmp_path, 71)
+    assert saved["program"] == "Ноги и пресс" and saved["sets"][0][2:4] == [11, 22.5]
+
+
+@pytest.mark.parametrize("source", ["garmin", "journal"])
+def test_browser_refuses_to_overwrite_a_stale_workout(browser, tmp_path, recorded_session, source):
+    _, path, repository = recorded_session
+    fields = editor_form(browser, path)
+    if source == "garmin":
+        repository.state["sets"]["exerciseSets"][0]["repetitionCount"] = 9
+    else:
+        log = files.read_workout(tmp_path, 71)
+        files.save_workout(tmp_path, 71, log | {"revision": "revised"})
+
+    result = browser.post(path, data=fields | {"reps-1": "11"})
+
+    assert result.status_code == 409
+    assert "Тренировка изменилась" in result.text
+    assert not repository.writes
+    assert not list((tmp_path / "backups").glob("*.json"))
+
+
+def test_browser_keeps_invalid_draft_and_reports_partial_garmin_write(browser, tmp_path, recorded_session):
+    _, path, repository = recorded_session
+    fields = editor_form(browser, path)
+    patch = {"exercise-1": "SQUAT/GOBLET_SQUAT", "weight-1": "22,5"}
+    invalid = browser.post(path, data=fields | patch | {"reps-1": "-2"})
+    assert invalid.status_code == 400
+    assert 'value="-2"' in invalid.text
+    assert not repository.writes
+
+    repository.reject_note = True
+    partial = browser.post(path, data=fields | patch)
+    assert partial.status_code == 502
+    assert "подходы:" in partial.text
+    assert "запись подтверждена" in partial.text and "без изменений" in partial.text
+    assert "Команда отката:" in partial.text
+    assert files.read_workout(tmp_path, 71)["sets"][0][2:4] == [8, 20]
+
+
+@pytest.fixture
+def saved_templates(tmp_path, monkeypatch):
+    root = tmp_path / "programs"
+    root.mkdir()
+    monkeypatch.setattr(files, "PROGRAMS_DIR", root)
+    return root
+
+
+def test_program_preview_applies_toml_measurements_and_saves_the_whole_program(
+    browser, tmp_path, recorded_session, saved_templates,
+):
+    _, path, repository = recorded_session
+    (saved_templates / "legs.toml").write_text("""
+name = "Обновлённые ноги"
+
+[[exercises]]
+name = "Присед с гирей"
+garmin = "SQUAT/GOBLET_SQUAT"
+sets = 1
+reps = [9]
+weight_kg = [22.5]
+
+[[exercises]]
+name = "Моё упражнение"
+garmin = "-"
+sets = 1
+""", encoding="utf-8")
+    url = f"{path}?program=legs.toml"
+    page = browser.get(url)
+    assert page.status_code == 200
+    assert "Обновлённые ноги · предпросмотр" in page.text
+    assert 'name="reps-1" inputmode="numeric" value="9"' in page.text
+    assert 'name="weight-1" inputmode="decimal" value="22.5"' in page.text
+    assert not repository.writes
+    assert not list((tmp_path / "backups").glob("*.json"))
+
+    result = browser.post(url, data=editor_form(browser, url) | {"reps-1": "11"})
+
+    assert result.status_code == 303
+    saved = files.read_workout(tmp_path, 71)
+    assert saved["program"] == "Обновлённые ноги"
+    assert [row[1] for row in saved["sets"]] == ["Присед с гирей", "Моё упражнение"]
+    assert saved["sets"][0][2:4] == [11, 22.5]
+    assert saved["note_only"] == [2]
+    first, rest, second = repository.state["sets"]["exerciseSets"]
+    assert first["exercises"][0]["name"] == "GOBLET_SQUAT"
+    assert rest == {"setType": "REST", "messageIndex": 1, "duration": 60}
+    assert "exercises" not in second
+    assert "Моя заметка" in repository.state["description"]
+
+
+def test_mismatched_txt_program_requires_explicit_assignments(browser, recorded_session, saved_templates):
+    _, path, repository = recorded_session
+    (saved_templates / "legs.txt").write_text(
+        "# Ноги\nПрисед с гирей — 4 [garmin=SQUAT/GOBLET_SQUAT]\n", encoding="utf-8",
+    )
+    url = f"{path}?program=legs.txt"
+    preview = browser.get(url)
+    assert "Подходы не совпали однозначно" in preview.text
+    fields = editor_form(browser, url)
+    incomplete = browser.post(url, data=fields | {"exercise-1": "0"})
+    assert incomplete.status_code == 400
+    assert "Подход 2" in incomplete.text
+    assert not repository.writes
+
+    result = browser.post(url, data=fields | {"exercise-1": "1", "exercise-2": "0"})
+
+    assert result.status_code == 303
+    first, _, second = repository.state["sets"]["exerciseSets"]
+    assert first["exercises"][0]["name"] == "GOBLET_SQUAT"
+    assert (first["repetitionCount"], first["weight"]) == (8, 20000)
+    assert "exercises" not in second
+
+
+def test_browser_will_not_apply_a_changed_template_or_load_an_arbitrary_path(browser, recorded_session, saved_templates):
+    _, path, repository = recorded_session
+    template = saved_templates / "legs.txt"
+    template.write_text("# Ноги\nПрисед с гирей — 2 [garmin=SQUAT/GOBLET_SQUAT]\n", encoding="utf-8")
+    url = f"{path}?program=legs.txt"
+    fields = editor_form(browser, url)
+    template.write_text("# Ноги\nГлубокий присед с гирей — 2 [garmin=SQUAT/GOBLET_SQUAT]\n", encoding="utf-8")
+
+    result = browser.post(url, data=fields)
+
+    assert result.status_code == 409
+    assert not repository.writes
+    assert browser.get(path, query_string={"program": "../legs.txt"}).status_code == 400
+
+
+def test_trainer_chat_includes_context_only_when_selected_and_supports_followups(
+    browser, tmp_path, recorded_session, monkeypatch,
+):
+    day, _, repository = recorded_session
+    upcoming = date.today() + timedelta(days=7)
+    monday = plan.week_start(upcoming)
+    plan.save_week(tmp_path, monday, {upcoming: "chest-arm"})
+    files.save_workout(tmp_path, 99, {"date": str(day - timedelta(days=40)), "activity_id": 99,
+                                     "program": "Старый журнал", "sets": []})
+    calls = []
+
+    def respond(_root, messages, *, context):
+        calls.append((messages, context))
+        return "<script>Test response</script>"
+
+    monkeypatch.setattr(chatgpt, "coach_reply", respond)
+    route = "/coach/chat"
+    assert "Чат с тренером" in browser.get("/").text
+    assert browser.get(route).status_code == 200
+    assert browser.post(route, data={"message": "Без CSRF", "context": "1"}).status_code == 403
+    assert not calls
+
+    page = submit(browser, route, {"message": "Что делать дальше?", "context": "1"})
+    assert page.status_code == 200
+    assert "&lt;script&gt;Test response&lt;/script&gt;" in page.text
+    messages, context = calls.pop()
+    assert messages == (("user", "Что делать дальше?"),)
+    data = loads(context)
+    assert data["next_workout"]["program"] == "Грудь и руки"
+    assert any(row["name"] == "Жим лёжа" for row in data["next_workout"]["exercises"])
+    assert [session["program"] for session in data["recent_workouts"]] == ["Ноги и пресс"]
+    assert data["recent_workouts"][0]["sets"][0] == {"exercise": "Старое", "reps": 8, "kg": 20}
+    assert "activity_id" not in context and "Моя заметка" not in context
+
+    assert submit(browser, route, {"message": "Сколько повторов?"}).status_code == 200
+    assert calls.pop() == ((*messages, ("assistant", "<script>Test response</script>"),
+                            ("user", "Сколько повторов?")), "")
+    assert "Что делать дальше?" in browser.get(route).text
+    assert "Что делать дальше?" not in submit(browser, route, {"action": "clear"}).text
+    assert not calls and not repository.writes
+    assert plan.week(tmp_path, monday) == (plan.Slot(upcoming, "chest-arm"),)
+
+
+def test_trainer_chat_keeps_draft_on_failure_and_rejects_invalid_messages(browser, monkeypatch):
+    calls = []
+
+    def fail(_root, messages, *, context):
+        calls.append((messages, context))
+        raise ValueError("Повтори coach-login.")
+
+    monkeypatch.setattr(chatgpt, "coach_reply", fail)
+    route = "/coach/chat"
+    for invalid in (" ", "A" * 2001):
+        assert submit(browser, route, {"message": invalid}).status_code == 400
+    assert not calls
+
+    failure = submit(browser, route, {"message": "Можно ли перенести тренировку?"})
+    assert failure.status_code == 502
+    assert "Повтори coach-login." in failure.text
+    assert re.search(r'<textarea[^>]*>Можно ли перенести тренировку[?]</textarea>', failure.text)
+    assert "Можно ли перенести тренировку?" not in browser.get(route).text

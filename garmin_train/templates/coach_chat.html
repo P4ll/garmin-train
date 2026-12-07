@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{% block title %}Чат с тренером{% endblock %}
+{% block content %}
+<section class="coach-chat" aria-labelledby="chat-title">
+  <header class="page-heading">
+    <div>
+      <p class="eyebrow">Тренировочный журнал</p>
+      <h1 id="chat-title">Чат с тренером</h1>
+    </div>
+    {% if messages %}
+      <form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="action" value="clear">
+        <button class="button secondary" type="submit">Новый чат</button>
+      </form>
+    {% endif %}
+  </header>
+
+  {% if messages %}
+    <ol class="chat-history" aria-label="Переписка">
+      {% for role, message in messages %}
+        <li class="chat-message {{ role }}"{% if loop.last %} id="chat-latest"{% endif %}>
+          <h2 class="eyebrow">{{ 'Ты' if role == 'user' else 'Тренер' }}</h2>
+          <p>{{ message }}</p>
+        </li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <p class="chat-example">Например: «Какие упражнения, веса и повторы взять на следующую тренировку?» или «Как вернуться к нагрузке после пропуска?»</p>
+  {% endif %}
+
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  <form class="chat-compose" method="post" data-loading="Тренер отвечает…">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="chat-question">Вопрос тренеру</label>
+    <textarea id="chat-question" name="message" maxlength="{{ limit }}" rows="3" required>{{ draft | default('') }}</textarea>
+    <label class="chat-context">
+      <input type="checkbox" name="context" value="1" aria-describedby="chat-privacy"{% if attach %} checked{% endif %}>
+      Добавить ближайший план и подходы до шести тренировок за последние 4 недели
+    </label>
+    <p id="chat-privacy">ChatGPT получает вопрос и недавние реплики; данные журнала добавляются только с галочкой.
+      Garmin и календарь не меняются. Чат хранится до перезапуска сервера.</p>
+    <div class="chat-actions">
+      <p>Для входа в ChatGPT: <code>uv run app.py coach-login</code></p>
+      <button class="button primary" type="submit"><span>Отправить</span></button>
+    </div>
+  </form>
+</section>
+{% endblock %}

@@ -16,7 +16,9 @@
         </svg>
         garmin-train
       </a>
-      <span class="local-label">Локальный журнал</span>
+      <nav aria-label="Разделы">
+        <a class="topbar-link" href="{{ url_for('coach_chat') }}"{% if request.endpoint == 'coach_chat' %} aria-current="page"{% endif %}>Чат с тренером</a>
+      </nav>
     </div>
   </header>
   <main class="shell main-content">

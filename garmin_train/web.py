@@ -1,14 +1,18 @@
 from collections import defaultdict
 from datetime import date, timedelta
+from json import dumps
 from math import isfinite
 from secrets import compare_digest, token_urlsafe
 from sqlite3 import Error as SQLiteError
+from threading import Lock
 
 import click
 from flask import Flask, abort, flash, g, redirect, render_template, request, url_for
 from werkzeug.serving import make_server
 
-from garmin_train import coach, plan
+from garmin_train import chatgpt, coach, plan, web_editor
+from garmin_train.activity import apply_program
+from garmin_train.edit import save_recorded_edits
 from garmin_train.i18n import language, tr
 from garmin_train.programs import load_counted_program, program_name
 from garmin_train.repositories import files
@@ -17,10 +21,13 @@ from garmin_train.repositories.garmin import (
     ExpiredSessionError,
     GarminRepository,
 )
+from garmin_train.review import save_update
 from garmin_train.sync import sync
 
 _DAYS = ("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
 _STEPS = "coach-steps.json"
+_CHAT_MESSAGE_LIMIT = 2000
+_CHAT_HISTORY_LIMIT = 12
 
 
 def _day(value):
@@ -54,6 +61,47 @@ def _prescription(root, slot, today):
     return title, coach.recommend(root, exercises, today=today, steps=steps), steps
 
 
+def _chat_context(root, today):
+    upcoming = plan.next_slot(root, today)
+    if upcoming is None:
+        _, confirmed, slots = plan.calendar_view(root, None, today)
+        recorded_today = files.workout_summaries(root, today, today)
+        upcoming = next((slot for slot in slots if slot.day > today or not recorded_today), None)
+    else:
+        confirmed = True
+    next_workout = None
+    if upcoming:
+        next_workout = {"date": str(upcoming.day), "confirmed": confirmed}
+        try:
+            title, recommendations, _ = _prescription(root, upcoming, today)
+        except (OSError, ValueError):
+            next_workout["error"] = "Нет доступного расчёта нагрузки."
+        else:
+            next_workout.update(program=title, exercises=[
+                {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range, "kg": rec.weight_kg, "reason": rec.reason}
+                for rec in recommendations
+            ])
+    recent = []
+    for activity_id, day, title in files.workout_summaries(root, today - timedelta(days=27), today)[-6:]:
+        if workout := files.read_workout(root, activity_id):
+            recent.append({"date": day, "program": title, "sets": [
+                {"exercise": label, "reps": reps, "kg": kg} for _, label, reps, kg, *_ in workout["sets"][-24:]
+            ]})
+    return dumps({"next_workout": next_workout, "recent_workouts": recent}, ensure_ascii=False)
+
+
+def _garmin_repository(root):
+    try:
+        repository = GarminRepository.resume(root)
+    except ExpiredSessionError:
+        repository = None
+    except GARMIN_ERRORS:
+        raise ValueError("Не удалось подключиться к Garmin. Проверь соединение и повтори.") from None
+    if repository is None:
+        raise ValueError("Войди в Garmin через uv run app.py --lang ru activities, затем вернись в браузер.")
+    return repository
+
+
 def create_app(root):
     app = Flask(__name__)
     app.config.update(SECRET_KEY=token_urlsafe(32), TRUSTED_HOSTS=["127.0.0.1"],
@@ -61,6 +109,9 @@ def create_app(root):
     csrf = token_urlsafe(32)
     app.jinja_env.globals.update(csrf=csrf, day_names=_DAYS)
     app.jinja_env.filters["kg"] = lambda value: f"{value:g}".replace(".", ",")
+    # shortcut: one in-memory chat per local GUI process; move to SQLite if chats need to survive restarts.
+    chat_messages = ()
+    chat_lock = Lock()
 
     @app.before_request
     def local_request():
@@ -91,6 +142,37 @@ def create_app(root):
     def storage_error(error):
         return render_template("error.html", message=f"Не удалось открыть локальные данные: {error}"), 503
 
+    @app.route("/coach/chat", methods=["GET", "POST"])
+    def coach_chat():
+        nonlocal chat_messages
+        draft = request.form.get("message", "").strip()
+        attach = request.form.get("context") == "1"
+
+        def render_chat(error=None, status=200):
+            return render_template("coach_chat.html", messages=chat_messages, limit=_CHAT_MESSAGE_LIMIT,
+                                   draft=draft[:_CHAT_MESSAGE_LIMIT], attach=attach, error=error), status
+
+        if request.method == "GET":
+            return render_chat()
+        if not chat_lock.acquire(blocking=False):
+            return render_chat("Тренер ещё отвечает в другой вкладке. Повтори после ответа.", 409)
+        try:
+            if request.form.get("action") == "clear":
+                chat_messages = ()
+            else:
+                if not 0 < len(draft) <= _CHAT_MESSAGE_LIMIT:
+                    return render_chat(f"Введи вопрос до {_CHAT_MESSAGE_LIMIT} символов.", 400)
+                turn = (*chat_messages[-(_CHAT_HISTORY_LIMIT - 2):], ("user", draft))
+                try:
+                    context = _chat_context(root, date.today()) if attach else ""
+                    reply = chatgpt.coach_reply(root, turn, context=context)
+                except ValueError as exc:
+                    return render_chat(str(exc), 502)
+                chat_messages = (*turn, ("assistant", reply))
+        finally:
+            chat_lock.release()
+        return redirect(url_for("coach_chat", _anchor="chat-latest" if chat_messages else None), 303)
+
     @app.get("/")
     def index():
         today = date.today()
@@ -99,8 +181,8 @@ def create_app(root):
         days = _week_days(monday)
         recorded = defaultdict(list)
         if monday <= today:
-            for day, name in files.workout_titles(root, monday, min(days[-1], today)):
-                recorded[date.fromisoformat(day)].append(name)
+            for activity_id, day, name in files.workout_summaries(root, monday, min(days[-1], today)):
+                recorded[date.fromisoformat(day)].append((activity_id, name))
         if not confirmed:
             slots = tuple(slot for slot in slots if slot.day >= today and slot.day not in recorded)
         programs = _programs(root, slots)
@@ -164,27 +246,89 @@ def create_app(root):
         flash("Тренировка отмечена выполненной.", "success")
         return redirect(url_for("index", week=plan.week_start(planned)), 303)
 
+    @app.route("/workouts/<int:activity_id>/edit", methods=["GET", "POST"])
+    def edit_activity(activity_id):
+        if not 0 < activity_id < 2**63:
+            abort(404)
+        prior = files.read_workout(root, activity_id)
+        if prior is None:
+            abort(404)
+        templates = files.program_template_paths()
+        filename = request.args.get("program")
+        if filename and filename not in templates:
+            raise ValueError("Выбери программу из папки programs/.")
+        repository = _garmin_repository(root)
+        try:
+            workout = repository.read_activity(activity_id)
+        except GARMIN_ERRORS:
+            return render_template("error.html", message="Не удалось прочитать подходы из Garmin."), 502
+        title, day, before = workout
+        title = prior.get("program") or title
+        program = web_editor.preview_program(root, templates[filename], before) if filename else None
+        edit_url = url_for("edit_activity", activity_id=activity_id, program=filename)
+        version = web_editor.editor_version(before, prior, program)
+        if request.method == "POST" and not compare_digest(request.form.get("version", "").encode(), version.encode()):
+            message = ("Тренировка или программа изменилась после открытия. Открой её заново." if program else
+                       "Тренировка изменилась после открытия. Открой её заново.")
+            return render_template("error.html", message=message, back_url=edit_url), 409
+        catalog = files.exercise_catalog()
+        rows = before["sets"]["exerciseSets"]
+        fields = web_editor.working_fields(rows, catalog, program)
+        calendar_url = url_for("index", week=plan.week_start(day))
+
+        def render_editor(message=None):
+            return render_template("edit_workout.html", title=title, day=day, fields=fields, version=version,
+                                   catalog=catalog, exercise_option=web_editor.exercise_option, form=request.form,
+                                   calendar_url=calendar_url, message=message, edit_url=edit_url,
+                                   templates=templates, program=program), 400 if message else 200
+
+        if request.method == "GET":
+            return render_editor()
+        try:
+            edited = web_editor.edited_sets(root, rows, fields, request.form, program=program)
+            if program:
+                assignments = web_editor.submitted_assignments(program, request.form)
+                after, names = apply_program(before, edited, assignments, program.exercises)
+        except ValueError as exc:
+            return render_editor(str(exc))
+
+        reports = []
+
+        def report(message, *, error=False):
+            reports.append((message, "error" if error else "success"))
+
+        try:
+            if program:
+                save_update(repository, root, activity_id, before, after, day=day, program=program.name,
+                            names=names, prior=prior, report=report)
+                changed = True
+            else:
+                changed = save_recorded_edits(repository, root, activity_id, workout, edited, prior, report=report)
+        except (ValueError, OSError, SQLiteError, *GARMIN_ERRORS) as exc:
+            message = "Не удалось сохранить правки в Garmin." if isinstance(exc, GARMIN_ERRORS) else str(exc)
+            return render_template("error.html", message=message, details=reports, back_url=edit_url), 502
+        if not changed:
+            flash("Изменений нет.", "success")
+        for message, category in reports:
+            flash(message, category)
+        return redirect(calendar_url, 303)
+
     @app.post("/sync")
     def sync_garmin():
         monday = plan.week_start(_day(request.form.get("week", "")))
         try:
-            repository = GarminRepository.resume(root)
-        except ExpiredSessionError:
-            repository = None
-        except GARMIN_ERRORS:
-            flash("Не удалось подключиться к Garmin. Проверь соединение и повтори.", "error")
+            repository = _garmin_repository(root)
+        except ValueError as exc:
+            flash(str(exc), "error")
             return redirect(url_for("index", week=monday), 303)
-        if repository is None:
-            flash("Войди в Garmin через uv run app.py --lang ru activities, затем повтори синхронизацию здесь.", "error")
+        today = date.today()
+        end = min(today, monday + timedelta(days=6))
+        report = sync(root, repository, end - timedelta(days=13), end)
+        if report.failures or report.search_error:
+            flash(f"Синхронизация неполная: в журнале обновлено {report.with_sets + report.no_sets}, "
+                  f"ошибок загрузки — {len(report.failures) + bool(report.search_error)}. Повтори позже.", "error")
         else:
-            today = date.today()
-            end = min(today, monday + timedelta(days=6))
-            report = sync(root, repository, end - timedelta(days=13), end)
-            if report.failures or report.search_error:
-                flash(f"Синхронизация неполная: в журнале обновлено {report.with_sets + report.no_sets}, "
-                      f"ошибок загрузки — {len(report.failures) + bool(report.search_error)}. Повтори позже.", "error")
-            else:
-                flash(f"Тренировок сверено с Garmin: {report.total}.", "success")
+            flash(f"Тренировок сверено с Garmin: {report.total}.", "success")
         return redirect(url_for("index", week=monday), 303)
 
     @app.post("/steps")

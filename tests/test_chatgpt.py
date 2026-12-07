@@ -385,3 +385,18 @@ def test_api_auth_rejection_requires_sign_in(tmp_path, openai):
     openai.inference(b"", model_status=401)
     with pytest.raises(ValueError, match="coach-login again"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
+
+
+def test_coach_chat_sends_ordered_roles_without_storing_conversation(tmp_path, openai):
+    openai.authorization()
+    chatgpt.login(tmp_path)
+    openai.inference(DELTA + COMPLETED)
+    history = (("user", "Что делать дальше?"), ("assistant", "Начните со спины."), ("user", "Какие веса?"))
+    assert chatgpt.coach_reply(tmp_path, history, context='{"recent_workouts":[]}') == (
+        "The prior performance supports this increase."
+    )
+    body = openai.calls[-1][2]["json"]
+    assert body["store"] is False
+    assert "Do not invent history" in body["instructions"]
+    assert body["input"][0]["content"].endswith('{"recent_workouts":[]}')
+    assert body["input"][1:] == [{"role": role, "content": message} for role, message in history]

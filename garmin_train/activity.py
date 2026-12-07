@@ -61,6 +61,22 @@ def propose(before, exercises, numbered=None):
     return dict(zip(active, ordered, strict=True))
 
 
+def planned_measurements(exercises, assignments):
+    configured = {number: [] for number, exercise in enumerate(exercises, 1) if exercise.measurements is not None}
+    changes, skipped = {}, []
+    if configured:
+        for index, choice in assignments.items():
+            if choice in configured:
+                configured[choice].append(index)
+        for number, indices in configured.items():
+            measurements = exercises[number - 1].measurements
+            if len(indices) == len(measurements):
+                changes.update(zip(indices, measurements, strict=True))
+            else:
+                skipped.append((number, len(indices), len(measurements)))
+    return changes, skipped
+
+
 def parse_integer(value, error):
     try:
         return int(value)

@@ -22,8 +22,13 @@ CATALOG_PATH = PROJECT_DIR / "exercises.tsv"
 PROGRAMS_DIR = PROJECT_DIR / "programs"
 
 
+def program_template_paths():
+    return {path.name: path for path in sorted(PROGRAMS_DIR.glob("*"))
+            if path.suffix.lower() in (".txt", ".toml") and path.is_file()}
+
+
 def _program_files():
-    return {path.stem: path for path in sorted(PROGRAMS_DIR.glob("*.txt")) if path.is_file()}
+    return {path.stem: path for path in program_template_paths().values() if path.suffix == ".txt"}
 
 
 def list_programs():
@@ -225,13 +230,13 @@ def workout_logs(root):
     yield from logs.values()
 
 
-def workout_titles(root, start, end):
+def workout_summaries(root, start, end):
     with training_database(root) as db:
         rows = db.execute(
-            "SELECT date, details FROM workouts WHERE date BETWEEN ? AND ? ORDER BY date, activity_id",
+            "SELECT activity_id, date, details FROM workouts WHERE date BETWEEN ? AND ? ORDER BY date, activity_id",
             (start.isoformat(), end.isoformat()),
         )
-        return [(day, json.loads(details)["program"]) for day, details in rows]
+        return [(ident, day, json.loads(details)["program"]) for ident, day, details in rows]
 
 
 @contextmanager
