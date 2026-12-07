@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date
 
 import click
 
@@ -6,6 +6,16 @@ from garmin_train import coach, plan
 from garmin_train.cli_locale import LocalizedCommand, LocalizedGroup
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.programs import load_counted_program
+
+
+@click.command("gui", cls=LocalizedCommand, help="Open the local browser interface for your training week.")
+@click.option("--port", type=click.IntRange(min=1, max=65535), default=8765, show_default=True)
+@click.pass_obj
+def open_gui(root, port):
+    from garmin_train.web import serve
+
+    serve(root, port)
+
 
 _WEEK_HELP = "Any date in the week to display or change."
 
@@ -17,26 +27,12 @@ def workout_plan(ctx, week):
     if ctx.invoked_subcommand is not None:
         return
     today = date.today()
-    monday, confirmed, slots = _calendar_view(ctx.obj, week, today)
+    monday, confirmed, slots = plan.calendar_view(ctx.obj, week, today)
     if not confirmed:
         _print_week(slots, today, proposed=True)
         click.echo(tr("Proposal only. Run plan set to confirm it."))
     else:
         _print_week(slots, today, suggested=plan.completion_suggestions(ctx.obj, monday))
-
-
-def _calendar_view(root, reference, today):
-    monday = plan.week_start(reference or today)
-    if slots := plan.week(root, monday):
-        return monday, True, slots
-    proposal = plan.propose_week(root, monday)
-    if reference is not None:
-        return monday, False, proposal
-    if remaining := tuple(slot for slot in proposal if slot.day >= today):
-        return monday, False, remaining
-    monday += timedelta(days=7)
-    slots = plan.week(root, monday)
-    return monday, bool(slots), slots or plan.propose_week(root, monday)
 
 
 def _print_week(slots, today, *, proposed=False, suggested=None):
@@ -76,7 +72,7 @@ def save_week(ctx, assignments, week):
     if schedule:
         monday = plan.week_start(week or min(schedule))
     else:
-        monday, confirmed, slots = _calendar_view(root, week, today)
+        monday, confirmed, slots = plan.calendar_view(root, week, today)
         if confirmed:
             raise ValueError(tr("This week is already confirmed. Use explicit date=program assignments to change it."))
         schedule = {slot.day: slot.program for slot in slots}

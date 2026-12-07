@@ -19,6 +19,7 @@ from garmin_train.repositories.garmin import GARMIN_ERRORS
         handlers.review_activity, handlers.restore_activity, handlers.export_workouts, handlers.show_progress,
         handlers.convert_workout_program, handlers.sync_workouts,
         training_cli.workout_plan, training_cli.coach_workout, training_cli.coach_login,
+        training_cli.open_gui,
     ],
     context_settings={"help_option_names": ["-h", "--help"]},
 )

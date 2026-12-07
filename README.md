@@ -15,6 +15,8 @@ uv sync --locked
 uv run app.py --help
 ```
 
+Run `uv run app.py gui` and open [127.0.0.1:8765](http://127.0.0.1:8765/) for the local training calendar. It uses the same SQLite journal as the CLI.
+
 `uv` selects Python 3.12 or newer and installs dependencies from `uv.lock`.
 The first time you connect to Garmin, enter your email, password, and verification code if prompted. The tool does not store your password. If Garmin issues a token, the tool saves it locally in `creds/tokens/garmin_tokens.json`. Sign in again when the session expires.
 
@@ -26,6 +28,7 @@ Put the command after `uv run app.py`.
 
 | Command | What it does |
 | --- | --- |
+| `gui [--port PORT]` | Opens the local browser calendar; edit the week, view training targets, and link imported activities. |
 | `activities` | Lists up to 20 recent Garmin strength workouts with their IDs, start times, and names. |
 | `edit [ACTIVITY]` | [Edits recorded sets](#edit-recorded-sets) from a numbered list, by ID, or with `latest`. |
 | `review ACTIVITY [--program PROGRAM] [--preview]` | [Edits a strength workout](#edit-a-workout). Choose `latest` or an activity ID, then paste a program or select a saved one. |
@@ -171,6 +174,10 @@ On first import, `sync` also reads exercise labels from the garmin-train note bl
 If a broad code matches several recorded names, use the exact name rather than combining their totals. For older entries with a custom label and an uncertain code, use the saved name or review the workout again to confirm the mapping.
 
 ## Weekly calendar and coach
+
+In the browser, choose a program for each day or leave it free, then confirm the week. The workout panel shows targets and lets you save the weight increments available for that program. **Sync with Garmin** reads the two weeks ending at the selected week's Sunday or today, whichever comes first. To mark a session complete, choose its actual Garmin activity by date and name. No Garmin activity is edited.
+
+The browser reuses a saved Garmin session. If sign-in is needed, run `uv run app.py activities` once, then return to the browser. Editing Garmin sets, CSV export, and ChatGPT explanations remain in the CLI.
 
 By default the calendar proposes Monday, Wednesday, and Friday using `back`, `legs2`, `chest-arm`, and `legs`. To change the usual weekdays or active templates, put a `plan.toml` file in the local data directory (`creds/` by default):
 

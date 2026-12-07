@@ -225,6 +225,15 @@ def workout_logs(root):
     yield from logs.values()
 
 
+def workout_titles(root, start, end):
+    with training_database(root) as db:
+        rows = db.execute(
+            "SELECT date, details FROM workouts WHERE date BETWEEN ? AND ? ORDER BY date, activity_id",
+            (start.isoformat(), end.isoformat()),
+        )
+        return [(day, json.loads(details)["program"]) for day, details in rows]
+
+
 @contextmanager
 def _new_file(path, encoding):
     temporary = None

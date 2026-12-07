@@ -1,0 +1,170 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<header class="page-heading">
+  <div>
+    <p class="eyebrow">Тренировочный календарь</p>
+    <h1>Моя неделя</h1>
+  </div>
+  <form method="post" action="{{ url_for('sync_garmin') }}" class="sync-form" data-loading="Синхронизация…">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="week" value="{{ monday }}">
+    <button class="button secondary" type="submit">
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18">
+        <path d="M16.2 7.2a6.7 6.7 0 0 0-11.7-1.9L3 7.1m0-3.5v3.5h3.5m-2.7 5.7a6.7 6.7 0 0 0 11.7 1.9l1.5-1.8m0 3.5v-3.5h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Синхронизировать с Garmin</span>
+    </button>
+  </form>
+</header>
+
+<div class="workspace">
+  <section aria-labelledby="week-title" class="calendar">
+    <header class="calendar-heading">
+      <div>
+        <h2 id="week-title">{{ monday.strftime('%d.%m') }}–{{ days[-1].strftime('%d.%m.%Y') }}</h2>
+        <p class="calendar-state">
+          {{ 'Расписание и факт' if confirmed else 'Предложение на неделю' if by_day else 'Журнал тренировок' }}
+        </p>
+      </div>
+      <nav class="week-nav" aria-label="Навигация по неделям">
+        <a href="{{ url_for('index', week=previous) }}" aria-label="Предыдущая неделя">←</a>
+        <a href="{{ url_for('index', week=today) }}" class="today-link">Сегодня</a>
+        <a href="{{ url_for('index', week=following) }}" aria-label="Следующая неделя">→</a>
+      </nav>
+    </header>
+    <form id="week-form" method="post" action="{{ url_for('save_week') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="week" value="{{ monday }}">
+    </form>
+    <ol class="week-list">
+      {% for day in days %}
+        {% set slot = by_day.get(day) %}
+        {% set actual = recorded.get(day, ()) %}
+        {% set completed = slot and slot.activity_id is not none %}
+        {% set can_link = confirmed and slot and not completed and day <= today and workouts %}
+        <li class="day{{ ' is-today' if day == today }}{{ ' is-rest' if not slot and not actual }}">
+          <div class="day-main">
+            <div class="day-date">
+              <time datetime="{{ day }}">{{ day.strftime('%d.%m') }}</time>
+              <span>{{ day_names[day.weekday()] }}</span>
+            </div>
+            <div class="day-program">
+              {% if completed %}
+                <strong><span class="entry-source">План</span> {{ programs[slot.program] }}</strong>
+              {% elif confirmed or day >= today and not actual %}
+                <label class="sr-only" for="program-{{ day }}">Программа на {{ day.strftime('%d.%m') }}</label>
+                <select form="week-form" id="program-{{ day }}" name="{{ day }}">
+                  <option value="">{{ 'Без плана' if day <= today else 'Свободный день' }}</option>
+                  {% for reference, label in programs.items() %}
+                    <option value="{{ reference }}"{% if slot and slot.program == reference %} selected{% endif %}>{{ label }}</option>
+                  {% endfor %}
+                </select>
+              {% elif not actual %}
+                <p class="no-record">Нет записи</p>
+              {% endif %}
+              {% for name in actual %}
+                <p class="recorded-workout"><span class="entry-source">Факт</span> {{ name }}</p>
+              {% endfor %}
+            </div>
+            <div class="day-status">
+              {% if completed %}
+                <span class="badge success">Выполнено</span>
+              {% elif day in suggested %}
+                <span class="badge match">Есть совпадение</span>
+              {% elif slot and actual %}
+                <span class="badge neutral">Не привязано</span>
+              {% elif confirmed and slot and day < today %}
+                <span class="badge neutral">Пропущено</span>
+              {% elif actual %}
+                <span class="badge success">Записано</span>
+              {% elif slot %}
+                <a href="{{ url_for('index', week=monday, day=day, _anchor='workout') }}"
+                   aria-label="Нагрузка на {{ day.strftime('%d.%m') }}">Нагрузка <span aria-hidden="true">↗</span></a>
+              {% endif %}
+            </div>
+          </div>
+          {% if can_link %}
+            <details class="activity-link">
+              <summary>Отметить выполненной</summary>
+              <form method="post" action="{{ url_for('link_workout') }}" class="link-form">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="day" value="{{ day }}">
+                <div>
+                  <label for="activity-{{ day }}">Тренировка из Garmin</label>
+                  <select id="activity-{{ day }}" name="activity" required>
+                    <option value="">Выбери тренировку</option>
+                    {% for activity, occurred, name in workouts %}
+                      <option value="{{ activity }}"{% if suggested.get(day) == activity %} selected{% endif %}>
+                        {{ occurred.strftime('%d.%m') }} · {{ name }}
+                      </option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <button class="button secondary compact" type="submit">Подтвердить</button>
+              </form>
+            </details>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ol>
+    {% if editable %}
+    <div class="calendar-actions">
+      <p>Пропуски не сдвигают остальные занятия.</p>
+      <button form="week-form" class="button primary" type="submit">{{ 'Сохранить неделю' if confirmed else 'Подтвердить неделю' }}</button>
+    </div>
+    {% endif %}
+  </section>
+
+  <section id="workout" class="workout" aria-labelledby="workout-title">
+    <header class="workout-heading">
+      <div class="workout-meta">
+        <p class="eyebrow">{{ 'Выбранная тренировка' if requested else 'Следующая тренировка' }}</p>
+        {% if focus %}<time datetime="{{ focus.day }}">{{ focus.day.strftime('%d.%m') }}</time>{% endif %}
+      </div>
+      <h2 id="workout-title">{{ title or ('План нагрузки' if focus else 'Нет предстоящих занятий') }}</h2>
+      {% if focus_proposed %}<p>Предварительный расчёт · неделя ещё не подтверждена</p>{% endif %}
+    </header>
+    {% if coach_error %}
+      <p class="empty" role="alert">{{ coach_error }}</p>
+    {% elif not focus %}
+      <p class="empty">Записанные тренировки этой недели показаны в календаре. Для расчёта нагрузки выбери предстоящее занятие.</p>
+    {% else %}
+      <table class="prescription">
+        <caption class="sr-only">Рекомендации по упражнениям</caption>
+        <thead><tr><th scope="col">Упражнение</th><th scope="col">Подх.</th><th scope="col">Повт.</th><th scope="col">Кг</th></tr></thead>
+        <tbody>
+          {% for exercise in recommendations %}
+            <tr>
+              <th scope="row"><span>{{ exercise.name }}</span><small>{{ exercise.reason }}</small></th>
+              <td>{{ exercise.sets }}</td>
+              <td>{% if exercise.rep_range %}{{ exercise.rep_range[0] }}–{{ exercise.rep_range[1] }}{% else %}—{% endif %}</td>
+              <td class="weight">{{ exercise.weight_kg|kg if exercise.weight_kg is not none else '—' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if focus.activity_id is none and focus.day >= today %}
+        <details class="step-settings">
+          <summary>Настроить шаги веса</summary>
+          <form method="post" action="{{ url_for('save_steps') }}" class="steps-form">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="day" value="{{ focus.day }}">
+            <input type="hidden" name="program" value="{{ focus.program }}">
+            <p>Доступная прибавка в кг. Пустое поле — не повышать вес автоматически.</p>
+            {% for exercise in recommendations %}
+              {% if exercise.rep_range %}
+                <div class="step-field">
+                  <label for="step-{{ loop.index }}">{{ exercise.name }}</label>
+                  <input id="step-{{ loop.index }}" name="{{ loop.index }}" inputmode="decimal" value="{{ steps[loop.index]|kg if loop.index in steps else '' }}">
+                </div>
+              {% endif %}
+            {% endfor %}
+            <button class="button secondary compact" type="submit">Сохранить шаги</button>
+          </form>
+        </details>
+      {% endif %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

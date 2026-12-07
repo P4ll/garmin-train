@@ -58,7 +58,7 @@ def _reference(reference, root, *, from_config=False):
     return reference
 
 
-def _defaults(root):
+def calendar_defaults(root):
     path = root / "plan.toml"
     config = files.read_toml(path) if path.exists() else {}
     if unknown := config.keys() - {"weekdays", "programs"}:
@@ -85,7 +85,7 @@ def week(root: Path, monday: date) -> tuple[Slot, ...]:
 
 def propose_week(root: Path, monday: date) -> tuple[Slot, ...]:
     start, _ = _week_bounds(monday)
-    days, templates = _defaults(root)
+    days, templates = calendar_defaults(root)
     with _calendar(root) as db:
         last_done = dict(db.execute(
             "SELECT program, max(activity_day) FROM calendar_slots WHERE activity_day < ? GROUP BY program", (start,),
@@ -94,9 +94,23 @@ def propose_week(root: Path, monday: date) -> tuple[Slot, ...]:
     return tuple(Slot(monday + timedelta(days=offset), programs[i % len(programs)]) for i, offset in enumerate(days))
 
 
+def calendar_view(root, reference, today):
+    monday = week_start(reference or today)
+    if slots := week(root, monday):
+        return monday, True, slots
+    proposal = propose_week(root, monday)
+    if reference is not None:
+        return monday, False, proposal
+    if remaining := tuple(slot for slot in proposal if slot.day >= today):
+        return monday, False, remaining
+    monday += timedelta(days=7)
+    slots = week(root, monday)
+    return monday, bool(slots), slots or propose_week(root, monday)
+
+
 def save_week(root: Path, monday: date, assignments: dict[date, str]) -> None:
     bounds = _week_bounds(monday)
-    _, titles = _defaults(root)
+    _, titles = calendar_defaults(root)
     rows = []
     for day, program in assignments.items():
         if type(day) is not date or not bounds[0] <= day.isoformat() <= bounds[1]:
@@ -169,9 +183,7 @@ def completion_suggestions(root: Path, monday: date) -> dict[date, int]:
                 pending[day] = program
         if not pending:
             return {}
-        linked = {activity_id for (activity_id,) in db.execute(
-            "SELECT activity_id FROM calendar_slots WHERE activity_id IS NOT NULL",
-        )}
+        linked = _linked_activity_ids(db)
 
     candidates = defaultdict(list)
     for log in files.workout_logs(root):
@@ -182,3 +194,19 @@ def completion_suggestions(root: Path, monday: date) -> dict[date, int]:
         if name and names.get(name) == {pending[day]}:
             candidates[day].append(activity_id)
     return {date.fromisoformat(day): ids[0] for day, ids in candidates.items() if len(ids) == 1}
+
+
+def _linked_activity_ids(db):
+    return {row[0] for row in db.execute("SELECT activity_id FROM calendar_slots WHERE activity_id IS NOT NULL")}
+
+
+def unlinked_workouts(root, start, end):
+    with _calendar(root) as db:
+        linked = _linked_activity_ids(db)
+    first, last = start.isoformat(), end.isoformat()
+    return sorted(
+        (log for log in files.workout_logs(root)
+         if first <= log["date"] <= last and log["activity_id"] not in linked),
+        key=lambda log: (log["date"], log["activity_id"]),
+        reverse=True,
+    )

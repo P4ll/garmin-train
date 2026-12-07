@@ -250,5 +250,7 @@
   "The ChatGPT request failed (HTTP {status}).": "Запрос к ChatGPT не удался (HTTP {status}).",
   "The local ChatGPT credential file is invalid.": "Локальный файл учётных данных ChatGPT некорректен.",
   "This platform does not support the ChatGPT credential store.": "На этой платформе хранилище учётных данных ChatGPT недоступно.",
-  "Another command is using the ChatGPT session. Try again when it finishes.": "Другая команда использует сессию ChatGPT. Повтори после её завершения."
+  "Another command is using the ChatGPT session. Try again when it finishes.": "Другая команда использует сессию ChatGPT. Повтори после её завершения.",
+  "Open the local browser interface for your training week.": "Открыть локальный браузерный календарь тренировок.",
+  "Open {url} in your browser. Press Ctrl+C to stop.": "Открой {url} в браузере. Ctrl+C останавливает приложение."
 }

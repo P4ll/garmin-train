@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Моя неделя{% endblock %} · garmin-train</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='training.css') }}">
+  <script defer src="{{ url_for('static', filename='training.js') }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="wordmark" href="{{ url_for('index') }}">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22">
+          <path d="M2 12h20M6 6v12m12-12v12M9 8v8m6-8v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        garmin-train
+      </a>
+      <span class="local-label">Локальный журнал</span>
+    </div>
+  </header>
+  <main class="shell main-content">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+        <p class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+      {% endfor %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
