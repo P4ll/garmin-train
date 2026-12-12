@@ -78,7 +78,7 @@ BENCH_PRESS/ALTERNATING_DUMBBELL_CHEST_PRESS_ON_SWISS_BALL	Попеременн�
 BENCH_PRESS/BARBELL_BENCH_PRESS	Жим штанги лёжа	Жим штанги лежа	Barbell Bench Press	CHEST	SHOULDERS|TRICEPS	
 BENCH_PRESS/BARBELL_BOARD_BENCH_PRESS	Жим штанги лёжа с доской на груди	Жим штанги	Barbell Board Bench Press	CHEST	SHOULDERS|TRICEPS	
 BENCH_PRESS/BARBELL_FLOOR_PRESS	Жим штанги лёжа на полу	Жим штанги в положении лежа на полу	Barbell Floor Press	CHEST	SHOULDERS|TRICEPS	
-BENCH_PRESS	Жим лёжа	Жим лежа на скамье	Bench Press	CHEST	SHOULDERS|TRICEPS	Жим лёжа на наклонной скамье|Жим от груди в тренажёре «Хаммер»|Incline Bench Press|Hammer Strength Chest Press
+BENCH_PRESS	Жим лёжа	Жим лежа на скамье	Bench Press	CHEST	SHOULDERS|TRICEPS	Жим лёжа на наклонной скамье|Жим от груди в тренажёре «Хаммер»|Incline Bench Press|Hammer Strength Chest Press|Жим от груди сидя на Хаммере
 BENCH_PRESS/CLOSE_GRIP_BARBELL_BENCH_PRESS	Жим штанги лёжа узким хватом	Жим штанги на скамье узким хватом	Close-grip Barbell Bench Press	TRICEPS	CHEST|SHOULDERS	Жим штанги на скамье узким хватом
 BENCH_PRESS/DECLINE_BARBELL_BENCH_PRESS	Жим штанги лёжа на скамье с наклоном вниз	Жим штанги лежа на наклонной скамье вниз	Decline Barbell Bench Press	CHEST	SHOULDERS|TRICEPS	
 BENCH_PRESS/DECLINE_DUMBBELL_BENCH_PRESS	Жим гантелей на скамье с наклоном вниз	Жим гантелей на наклонной скамье	Decline Dumbbell Bench Press	CHEST	SHOULDERS|TRICEPS	
@@ -1155,7 +1155,7 @@ SHOULDER_PRESS/OVERHEAD_DUMBBELL_PRESS	Жим гантелей над голов
 SHOULDER_PRESS/RUCK_PRESS	Жим рюкзака	Жим рюкзака	Ruck Press	TRICEPS|CHEST|TRAPS		
 SHOULDER_PRESS/SEATED_BARBELL_SHOULDER_PRESS	Жим штанги сидя	Жим штанги сидя	Seated Barbell Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
 SHOULDER_PRESS/SEATED_DUMBBELL_SHOULDER_PRESS	Жим гантелей сидя	Жим гантелей сидя	Seated Dumbbell Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
-SHOULDER_PRESS	Жим на плечи	Жим	Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	Жим над головой сидя в тренажёре «Хаммер»|Seated Hammer Strength Shoulder Press
+SHOULDER_PRESS	Жим на плечи	Жим	Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	Жим над головой сидя в тренажёре «Хаммер»|Seated Hammer Strength Shoulder Press|Жим над головой сидя на Хаммере
 SHOULDER_PRESS/SINGLE_ARM_DUMBBELL_SHOULDER_PRESS	Жим гантели одной рукой	Жим гантели одной рукой	Single-arm Dumbbell Shoulder Press	SHOULDERS	CHEST|TRICEPS|TRAPS	
 SHOULDER_PRESS/SINGLE_ARM_STEP_UP_AND_PRESS	Жим гантели одной рукой с подъёмом на возвышение	Жим гантели одной рукой с подъемом на возвышение	Single-arm Step-up and Press	QUADS|GLUTES|SHOULDERS	HAMSTRINGS|CHEST|TRICEPS|TRAPS|HIPS	
 SHOULDER_PRESS/SMITH_MACHINE_OVERHEAD_PRESS	Жим на тренажёре Смита	Жим на тренажере Смита	Smith Machine Overhead Press	SHOULDERS	CHEST|TRICEPS|TRAPS	

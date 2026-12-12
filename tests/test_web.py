@@ -1,7 +1,7 @@
 import re
 from copy import deepcopy
 from datetime import date, timedelta
-from json import loads
+from json import dumps, loads
 
 import pytest
 
@@ -138,6 +138,25 @@ def test_browser_rejects_other_hosts_and_unverified_form_posts(browser, tmp_path
     assert response.status_code == 403
     assert plan.week(tmp_path, monday) == ()
     assert "frame-ancestors 'none'" in browser.get("/").headers["Content-Security-Policy"]
+
+
+@pytest.mark.parametrize(("query", "codes", "aliases"), [
+    ("жим сидя на хаммере", ("BENCH_PRESS", "SHOULDER_PRESS"), ("от груди", "над головой")),
+    ("несуществующее упражнение", (), ()),
+    ("хамере жим сидя", ("BENCH_PRESS", "SHOULDER_PRESS"), ("от груди", "над головой")),
+    ("жим ле", ("BENCH_PRESS",), ()),
+    ("BENCH_PRESS/BARBELL_BENCH_PRESS", ("BENCH_PRESS/BARBELL_BENCH_PRESS",), ()),
+    (" /_ ", (), ()),
+])
+def test_editor_search_ranks_names_and_garmin_codes(browser, query, codes, aliases):
+    matches = browser.get("/exercises/search", query_string={"q": query}).json["matches"]
+    if not codes:
+        assert matches == []
+        return
+    top = matches[:len(codes)]
+    assert {match["code"] for match in top} == set(codes)
+    for alias in aliases:
+        assert any(alias in match["aliases"] for match in top)
 
 
 @pytest.fixture
@@ -334,45 +353,69 @@ def test_browser_will_not_apply_a_changed_template_or_load_an_arbitrary_path(bro
     assert browser.get(path, query_string={"program": "../legs.txt"}).status_code == 400
 
 
-def test_trainer_chat_includes_context_only_when_selected_and_supports_followups(
+def test_trainer_chat_can_read_journal_by_date_only_with_permission(
     browser, tmp_path, recorded_session, monkeypatch,
 ):
     day, _, repository = recorded_session
     upcoming = date.today() + timedelta(days=7)
     monday = plan.week_start(upcoming)
     plan.save_week(tmp_path, monday, {upcoming: "chest-arm"})
-    files.save_workout(tmp_path, 99, {"date": str(day - timedelta(days=40)), "activity_id": 99,
-                                     "program": "Старый журнал", "sets": []})
+    older = day - timedelta(days=40)
+    for ident in (99, 100):
+        files.save_workout(tmp_path, ident, {"date": str(older), "activity_id": ident, "program": f"Архив {ident}",
+                                            "notes": "Личная заметка", "sets": [[1, "Жим", ident - 90, 60, None]]})
     calls = []
 
-    def respond(_root, messages, *, context):
-        calls.append((messages, context))
+    def respond(_root, messages, *, context="", journal_read=None):
+        calls.append((messages, context, journal_read))
         return "<script>Test response</script>"
 
     monkeypatch.setattr(chatgpt, "coach_reply", respond)
     route = "/coach/chat"
     assert "Чат с тренером" in browser.get("/").text
-    assert browser.get(route).status_code == 200
+    checkbox = r'<input type="checkbox" name="context"[^>]*>'
+    assert "checked" not in re.search(checkbox, browser.get(route).text).group()
     assert browser.post(route, data={"message": "Без CSRF", "context": "1"}).status_code == 403
     assert not calls
 
     page = submit(browser, route, {"message": "Что делать дальше?", "context": "1"})
     assert page.status_code == 200
     assert "&lt;script&gt;Test response&lt;/script&gt;" in page.text
-    messages, context = calls.pop()
+    assert "checked" in re.search(checkbox, page.text).group()
+    messages, context, journal_read = calls.pop()
     assert messages == (("user", "Что делать дальше?"),)
     data = loads(context)
     assert data["next_workout"]["program"] == "Грудь и руки"
     assert any(row["name"] == "Жим лёжа" for row in data["next_workout"]["exercises"])
-    assert [session["program"] for session in data["recent_workouts"]] == ["Ноги и пресс"]
-    assert data["recent_workouts"][0]["sets"][0] == {"exercise": "Старое", "reps": 8, "kg": 20}
-    assert "activity_id" not in context and "Моя заметка" not in context
+    assert "workouts" not in data
+    latest = {"date_from": None, "date_to": None, "limit": 1, "offset": 0}
+    result = journal_read(dumps(latest))
+    assert result["workouts"][0]["sets"][0] == {"exercise": "Старое", "reps": 8, "kg": 20}
+    archive = latest | {"date_from": str(older), "date_to": str(older)}
+    assert journal_read(dumps(archive)) == {
+        "workouts": [{"date": str(older), "program": "Архив 100",
+                      "sets": [{"exercise": "Жим", "reps": 10, "kg": 60}]}],
+        "next_offset": 1,
+    }
+    second_page = journal_read(dumps(archive | {"offset": 1}))
+    assert second_page["workouts"][0]["program"] == "Архив 99"
+    assert second_page["next_offset"] is None
+    assert journal_read(dumps(archive | {"offset": 2})) == {"workouts": [], "next_offset": None}
+    for invalid in ("{", "null", dumps(latest | {"limit": 7}), dumps(latest | {"offset": True}),
+                    dumps(latest | {"date_from": "tomorrow", "date_to": "tomorrow"}),
+                    dumps(archive | {"date_to": "2000-01-01"})):
+        assert "error" in journal_read(invalid)
 
     assert submit(browser, route, {"message": "Сколько повторов?"}).status_code == 200
     assert calls.pop() == ((*messages, ("assistant", "<script>Test response</script>"),
-                            ("user", "Сколько повторов?")), "")
+                            ("user", "Сколько повторов?")), "", None)
     assert "Что делать дальше?" in browser.get(route).text
-    assert "Что делать дальше?" not in submit(browser, route, {"action": "clear"}).text
+    assert "checked" not in re.search(checkbox, browser.get(route).text).group()
+    submit(browser, route, {"message": "Открой журнал", "context": "1"})
+    assert calls.pop()[2] is not None
+    cleared = submit(browser, route, {"action": "clear"})
+    assert "Что делать дальше?" not in cleared.text
+    assert "checked" not in re.search(checkbox, cleared.text).group()
     assert not calls and not repository.writes
     assert plan.week(tmp_path, monday) == (plan.Slot(upcoming, "chest-arm"),)
 
@@ -380,7 +423,7 @@ def test_trainer_chat_includes_context_only_when_selected_and_supports_followups
 def test_trainer_chat_keeps_draft_on_failure_and_rejects_invalid_messages(browser, monkeypatch):
     calls = []
 
-    def fail(_root, messages, *, context):
+    def fail(_root, messages, *, context="", journal_read=None):
         calls.append((messages, context))
         raise ValueError("Повтори coach-login.")
 

@@ -392,11 +392,82 @@ def test_coach_chat_sends_ordered_roles_without_storing_conversation(tmp_path, o
     chatgpt.login(tmp_path)
     openai.inference(DELTA + COMPLETED)
     history = (("user", "Что делать дальше?"), ("assistant", "Начните со спины."), ("user", "Какие веса?"))
-    assert chatgpt.coach_reply(tmp_path, history, context='{"recent_workouts":[]}') == (
+    assert chatgpt.coach_reply(tmp_path, history, context='{"next_workout":null}') == (
         "The prior performance supports this increase."
     )
     body = openai.calls[-1][2]["json"]
     assert body["store"] is False
     assert "Do not invent history" in body["instructions"]
-    assert body["input"][0]["content"].endswith('{"recent_workouts":[]}')
+    assert body["input"][0]["content"].endswith('{"next_workout":null}')
     assert body["input"][1:] == [{"role": role, "content": message} for role, message in history]
+
+
+def journal_call(call_id, arguments='{"date_from":null,"date_to":null,"limit":1,"offset":0}', name="read_workout_journal"):
+    return {"type": "function_call", "name": name, "arguments": arguments, "call_id": call_id}
+
+
+def test_coach_returns_only_the_requested_local_journal_page_to_chatgpt(tmp_path, openai):
+    openai.authorization()
+    chatgpt.login(tmp_path)
+    reasoning = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "encrypted"}
+    call = journal_call("call_1")
+    openai.inference(frame("response.completed", response={"output": [reasoning, call]}))
+    openai.exchange.append(("POST", RESPONSES, 200, DELTA + COMPLETED))
+
+    page = {"workouts": [{"date": "2026-09-01", "sets": [{"exercise": "Присед", "reps": 8, "kg": 60}]}]}
+
+    def journal_read(arguments):
+        assert json.loads(arguments) == {"date_from": None, "date_to": None, "limit": 1, "offset": 0}
+        return page
+
+    messages = (("user", "Что было на последней тренировке?"),)
+    assert chatgpt.coach_reply(tmp_path, messages, journal_read=journal_read) == (
+        "The prior performance supports this increase."
+    )
+    first, second = (request[2]["json"] for request in openai.calls[-2:])
+    assert first["input"] == [{"role": "user", "content": messages[0][1]}]
+    assert [tool["name"] for tool in first["tools"]] == ["read_workout_journal"]
+    assert first["include"] == ["reasoning.encrypted_content"]
+    assert second["store"] is False and "previous_response_id" not in second
+    assert second["input"][:-1] == [*first["input"], reasoning, call]
+    result = second["input"][-1]
+    assert result["type"] == "function_call_output" and result["call_id"] == "call_1"
+    assert json.loads(result["output"]) == page
+
+
+@pytest.mark.parametrize("permission", [False, True])
+def test_coach_rejects_unavailable_tools_without_reading_journal(tmp_path, openai, permission):
+    openai.authorization()
+    chatgpt.login(tmp_path)
+    call = journal_call("call_1", name="run_sql" if permission else "read_workout_journal")
+    openai.inference(frame("response.completed", response={"output": [call]}))
+
+    def journal_read(_):
+        pytest.fail("Unexpected journal access")
+
+    with pytest.raises(ValueError, match="before providing a complete explanation"):
+        chatgpt.coach_reply(tmp_path, (("user", "Открой журнал"),), journal_read=journal_read if permission else None)
+    assert ("tools" in openai.calls[-1][2]["json"]) is permission
+
+
+def test_coach_bounds_journal_reads_and_still_allows_a_final_reply(tmp_path, openai):
+    openai.authorization()
+    chatgpt.login(tmp_path)
+
+    def tool_response(offset):
+        call = journal_call(f"call_{offset}", f'{{"offset":{offset}}}')
+        return frame("response.completed", response={"output": [call]})
+
+    openai.inference(tool_response(0))
+    for offset in (1, 2):
+        openai.exchange.append(("POST", RESPONSES, 200, tool_response(offset)))
+    openai.exchange.append(("POST", RESPONSES, 200, DELTA + COMPLETED))
+    reads = []
+
+    def journal_read(arguments):
+        reads.append(json.loads(arguments)["offset"])
+        return {"workouts": [], "next_offset": len(reads)}
+
+    assert chatgpt.coach_reply(tmp_path, (("user", "Что было в журнале?"),), journal_read=journal_read)
+    assert reads == [0, 1, 2]
+    assert openai.calls[-1][2]["json"]["tool_choice"] == "none"

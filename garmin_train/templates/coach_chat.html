@@ -26,7 +26,7 @@
       {% endfor %}
     </ol>
   {% else %}
-    <p class="chat-example">Например: «Какие упражнения, веса и повторы взять на следующую тренировку?» или «Как вернуться к нагрузке после пропуска?»</p>
+    <p class="chat-example">Например: «Что я делал на последней тренировке?» или «Какие веса взять на следующую?»</p>
   {% endif %}
 
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
@@ -36,10 +36,10 @@
     <textarea id="chat-question" name="message" maxlength="{{ limit }}" rows="3" required>{{ draft | default('') }}</textarea>
     <label class="chat-context">
       <input type="checkbox" name="context" value="1" aria-describedby="chat-privacy"{% if attach %} checked{% endif %}>
-      Добавить ближайший план и подходы до шести тренировок за последние 4 недели
+      Разрешить тренеру читать журнал
     </label>
-    <p id="chat-privacy">ChatGPT получает вопрос и недавние реплики; данные журнала добавляются только с галочкой.
-      Garmin и календарь не меняются. Чат хранится до перезапуска сервера.</p>
+    <p id="chat-privacy">ChatGPT получает вопрос и недавние реплики. С галочкой он также получает ближайший план и может запросить подходы из локального журнала за нужные даты.
+      Доступ только на чтение; галочку можно снять, новый чат её сбрасывает.</p>
     <div class="chat-actions">
       <p>Для входа в ChatGPT: <code>uv run app.py coach-login</code></p>
       <button class="button primary" type="submit"><span>Отправить</span></button>

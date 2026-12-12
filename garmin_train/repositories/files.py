@@ -239,6 +239,17 @@ def workout_summaries(root, start, end):
         return [(ident, day, json.loads(details)["program"]) for ident, day, details in rows]
 
 
+def workout_page(root, start, end, *, limit, offset):
+    """Read a bounded page of workouts, newest first, from one snapshot."""
+    with training_database(root) as db:
+        ids = db.execute(
+            """SELECT activity_id FROM workouts WHERE date BETWEEN ? AND ?
+               ORDER BY date DESC, activity_id DESC LIMIT ? OFFSET ?""",
+            (start.isoformat(), end.isoformat(), limit + 1, offset),
+        ).fetchall()
+        return [_read_workouts(db, ident)[ident] for (ident,) in ids[:limit]], len(ids) > limit
+
+
 @contextmanager
 def _new_file(path, encoding):
     temporary = None

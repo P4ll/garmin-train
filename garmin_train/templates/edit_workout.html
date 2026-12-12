@@ -46,7 +46,7 @@
     <div class="bulk-editor" data-bulk-editor hidden>
       <div>
         <label for="bulk-exercise">Упражнение для выбранных подходов</label>
-        <input id="bulk-exercise" list="exercise-catalog" autocomplete="off" placeholder="Название или код Garmin">
+        <input id="bulk-exercise" data-exercise-search autocomplete="off" placeholder="Например: жим сидя на хаммере">
       </div>
       <button type="button" data-apply-exercise class="button secondary compact">Применить</button>
       <p role="status" data-bulk-message></p>
@@ -82,8 +82,8 @@
               </select>
               {% if row.exercise %}<small class="current-exercise">Сейчас: {{ row.exercise }}</small>{% endif %}
             {% else %}
-              <input id="{{ exercise }}" name="{{ exercise }}" list="exercise-catalog" autocomplete="off"
-                     value="{{ form.get(exercise, row.exercise) }}" placeholder="Не распознано" data-set-exercise>
+              <input id="{{ exercise }}" name="{{ exercise }}" autocomplete="off" data-exercise-search
+                     value="{{ form.get(exercise, row.exercise) }}" placeholder="Название, синоним или код Garmin">
             {% endif %}
           </div>
           <div>
@@ -98,9 +98,10 @@
       {% endfor %}
     </ol>
     {% if not program %}
-    <datalist id="exercise-catalog">
-      {% for code in catalog %}<option value="{{ exercise_option(code, catalog) }}"></option>{% endfor %}
-    </datalist>
+    <div class="exercise-results" data-exercise-results="{{ url_for('search_exercises') }}" hidden>
+      <div role="status" data-search-status></div>
+      <div data-search-options></div>
+    </div>
     {% endif %}
     <div class="calendar-actions edit-actions">
       <p>Перед записью создаётся резервная копия. Паузы и время подходов не меняются.</p>

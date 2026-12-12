@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import date, timedelta
-from json import dumps
+from functools import partial
+from json import dumps, loads
 from math import isfinite
 from secrets import compare_digest, token_urlsafe
 from sqlite3 import Error as SQLiteError
@@ -12,6 +13,7 @@ from werkzeug.serving import make_server
 
 from garmin_train import chatgpt, coach, plan, web_editor
 from garmin_train.activity import apply_program
+from garmin_train.catalog import catalog_rows, normalize
 from garmin_train.edit import save_recorded_edits
 from garmin_train.i18n import language, tr
 from garmin_train.programs import load_counted_program, program_name
@@ -61,7 +63,7 @@ def _prescription(root, slot, today):
     return title, coach.recommend(root, exercises, today=today, steps=steps), steps
 
 
-def _chat_context(root, today):
+def _chat_plan(root, today):
     upcoming = plan.next_slot(root, today)
     if upcoming is None:
         _, confirmed, slots = plan.calendar_view(root, None, today)
@@ -81,13 +83,34 @@ def _chat_context(root, today):
                 {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range, "kg": rec.weight_kg, "reason": rec.reason}
                 for rec in recommendations
             ])
-    recent = []
-    for activity_id, day, title in files.workout_summaries(root, today - timedelta(days=27), today)[-6:]:
-        if workout := files.read_workout(root, activity_id):
-            recent.append({"date": day, "program": title, "sets": [
-                {"exercise": label, "reps": reps, "kg": kg} for _, label, reps, kg, *_ in workout["sets"][-24:]
-            ]})
-    return dumps({"next_workout": next_workout, "recent_workouts": recent}, ensure_ascii=False)
+    return dumps({"today": str(today), "next_workout": next_workout}, ensure_ascii=False)
+
+
+def _read_chat_journal(root, today, arguments):
+    error = {"error": "Use date_from and date_to (YYYY-MM-DD or null), limit (1–6), and offset (0 or next_offset)."}
+    try:
+        args = loads(arguments)
+        if not isinstance(args, dict) or args.keys() != {"date_from", "date_to", "limit", "offset"}:
+            return error
+        start = date.min if args["date_from"] is None else date.fromisoformat(args["date_from"])
+        end = today if args["date_to"] is None else date.fromisoformat(args["date_to"])
+    except (TypeError, ValueError):
+        return error
+    limit, offset = args["limit"], args["offset"]
+    if (start > end
+            or type(limit) is not int or not 1 <= limit <= 6
+            or type(offset) is not int or not 0 <= offset < 2**63):
+        return error
+    workouts, has_more = files.workout_page(root, start, end, limit=limit, offset=offset)
+    return {
+        "workouts": [
+            {"date": workout["date"], "program": workout["program"], "sets": [
+                {"exercise": label, "reps": reps, "kg": kg} for _, label, reps, kg, *_ in workout["sets"]
+            ]}
+            for workout in workouts
+        ],
+        "next_offset": offset + limit if has_more else None,
+    }
 
 
 def _garmin_repository(root):
@@ -111,6 +134,7 @@ def create_app(root):
     app.jinja_env.filters["kg"] = lambda value: f"{value:g}".replace(".", ",")
     # shortcut: one in-memory chat per local GUI process; move to SQLite if chats need to survive restarts.
     chat_messages = ()
+    chat_attach = False
     chat_lock = Lock()
 
     @app.before_request
@@ -144,9 +168,9 @@ def create_app(root):
 
     @app.route("/coach/chat", methods=["GET", "POST"])
     def coach_chat():
-        nonlocal chat_messages
+        nonlocal chat_messages, chat_attach
         draft = request.form.get("message", "").strip()
-        attach = request.form.get("context") == "1"
+        attach = chat_attach if request.method == "GET" else request.form.get("context") == "1"
 
         def render_chat(error=None, status=200):
             return render_template("coach_chat.html", messages=chat_messages, limit=_CHAT_MESSAGE_LIMIT,
@@ -159,13 +183,21 @@ def create_app(root):
         try:
             if request.form.get("action") == "clear":
                 chat_messages = ()
+                chat_attach = False
             else:
                 if not 0 < len(draft) <= _CHAT_MESSAGE_LIMIT:
                     return render_chat(f"Введи вопрос до {_CHAT_MESSAGE_LIMIT} символов.", 400)
+                chat_attach = attach
                 turn = (*chat_messages[-(_CHAT_HISTORY_LIMIT - 2):], ("user", draft))
                 try:
-                    context = _chat_context(root, date.today()) if attach else ""
-                    reply = chatgpt.coach_reply(root, turn, context=context)
+                    if attach:
+                        today = date.today()
+                        reply = chatgpt.coach_reply(
+                            root, turn, context=_chat_plan(root, today),
+                            journal_read=partial(_read_chat_journal, root, today),
+                        )
+                    else:
+                        reply = chatgpt.coach_reply(root, turn)
                 except ValueError as exc:
                     return render_chat(str(exc), 502)
                 chat_messages = (*turn, ("assistant", reply))
@@ -246,6 +278,19 @@ def create_app(root):
         flash("Тренировка отмечена выполненной.", "success")
         return redirect(url_for("index", week=plan.week_start(planned)), 303)
 
+    @app.get("/exercises/search")
+    def search_exercises():
+        query = request.args.get("q", "").strip()
+        if len(query) > 200 or not normalize(query):
+            return {"matches": [], "more": False}
+        catalog = files.exercise_catalog()
+        rows = catalog_rows(query, None, "relevance", files.read_aliases(root))
+        limit = 12
+        return {"matches": [
+            {"name": name, "code": code, "aliases": aliases, "value": web_editor.exercise_option(code, catalog)}
+            for code, name, *_, aliases in rows[:limit]
+        ], "more": len(rows) > limit}
+
     @app.route("/workouts/<int:activity_id>/edit", methods=["GET", "POST"])
     def edit_activity(activity_id):
         if not 0 < activity_id < 2**63:
@@ -278,8 +323,7 @@ def create_app(root):
 
         def render_editor(message=None):
             return render_template("edit_workout.html", title=title, day=day, fields=fields, version=version,
-                                   catalog=catalog, exercise_option=web_editor.exercise_option, form=request.form,
-                                   calendar_url=calendar_url, message=message, edit_url=edit_url,
+                                   form=request.form, calendar_url=calendar_url, message=message, edit_url=edit_url,
                                    templates=templates, program=program), 400 if message else 200
 
         if request.method == "GET":

@@ -179,11 +179,13 @@ In the browser, choose a program for each day or leave it free, then confirm the
 
 To correct a recorded workout, click **Исправить** next to it in the calendar. Change exercises, reps or weight, then select **Сохранить в Garmin**. A backup is created before any write. If another edit changed the activity in the meantime, reopen it before saving.
 
+Search the exercise field by a partial name, alias or Garmin code. For example, `жим сидя на хаммере` shows chest and shoulder press options for a Hammer machine. To edit several sets at once, check them, choose an exercise in the top field and click **Применить**.
+
 To fill the whole draft, select a TXT or TOML file from `programs/` and click **Применить к черновику**. Check the matched sets and any preset measurements before saving. If set counts do not match, assign unresolved sets by hand or keep the Garmin label.
 
 The browser reuses a saved Garmin session. If sign-in is needed, run `uv run app.py activities` once, then return to the browser. Restoring from a backup and CSV export remain in the CLI.
 
-Open **Чат с тренером** to discuss the next workout, working loads, or returning after a break. Sign in with `uv run app.py coach-login` using an eligible ChatGPT plan. The question and up to five previous exchanges go to ChatGPT when you send. Optionally attach the nearest plan and sets from up to six local workouts in the past four weeks; the attachment does not include Garmin IDs, credentials, or notes. The chat cannot edit Garmin or the calendar, and is cleared on server restart.
+Open **Чат с тренером** to discuss past or upcoming workouts. Sign in with `uv run app.py coach-login` using an eligible ChatGPT plan. ChatGPT receives your question and up to five previous exchanges. Enable **Разрешить тренеру читать журнал** to share the nearest plan and let the coach request workout dates, exercises, reps, and weights from the local journal. This excludes Garmin IDs, credentials, and notes. Access is read-only; uncheck it to stop further lookups. A new chat or server restart clears both the chat and its permission.
 
 By default the calendar proposes Monday, Wednesday, and Friday using `back`, `legs2`, `chest-arm`, and `legs`. To change the usual weekdays or active templates, put a `plan.toml` file in the local data directory (`creds/` by default):
 
