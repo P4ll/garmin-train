@@ -45,7 +45,7 @@ def preview_program(root, path, before):
 def submitted_assignments(program, form):
     assignments = {}
     for number, (index, default) in enumerate(program.assignments.items(), 1):
-        raw = form.get(f"exercise-{number}", "" if default is None else str(default))
+        raw = form.get(f"exercise-{number}", _display(default))
         try:
             choice = int(raw) if raw else None
             if choice is not None and not 0 <= choice <= len(program.exercises):

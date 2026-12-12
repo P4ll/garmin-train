@@ -137,9 +137,11 @@ def show_progress(root, exercise, days):
     click.echo(tr("Date | Best set | Recorded volume (kg × reps)"))
     for item in progress.exercise_progress(sessions):
         best = f"{item.best[0]:g} kg × {item.best[1]}" if item.best else "—"
-        volume = f"{item.volume_kg:g}" if item.volume_kg is not None else "—"
-        if item.partial_volume and item.volume_kg is not None:
-            volume += tr(" (partial)")
+        volume = "—"
+        if item.volume_kg is not None:
+            volume = f"{item.volume_kg:g}"
+            if item.partial_volume:
+                volume += tr(" (partial)")
         click.echo(f"{item.day} | {best} | {volume}")
     click.echo(tr("Exercise labels from Garmin may be incorrect until reviewed."))
 
@@ -153,16 +155,15 @@ def show_progress(root, exercise, days):
 @click.pass_obj
 def search_catalog(root, query, muscle, sort, tsv):
     rows = catalog_rows(query, muscle, sort, files.read_aliases(root) if query else {})
-    if not rows and not tsv:
-        click.echo(tr("No exercises found."))
-        return
     if tsv:
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow((tr("Garmin code"), tr("Name"), "Garmin (RU)", "Garmin (EN)",
                          tr("Primary muscles"), tr("Secondary muscles")))
         writer.writerows(row[:-1] for row in rows)
-    else:
+    elif rows:
         _print_catalog_table(rows, sort == "muscle")
+    else:
+        click.echo(tr("No exercises found."))
 
 
 def _print_catalog_table(rows, grouped):

@@ -44,8 +44,7 @@ def test_same_display_name_is_not_enough_to_merge_different_exercises():
         exercise_sessions(workouts, "bench press", start=DAY, end=DAY)
 
 
-def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, monkeypatch, tmp_path):
-    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp_path):
     rec = workout(1, date.today().isoformat(), [
         ("Жим лёжа", 8, 60, CODE),
         ("Жим лёжа", 7, None, CODE),

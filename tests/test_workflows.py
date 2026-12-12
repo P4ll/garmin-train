@@ -31,7 +31,7 @@ def recorded_rows(count):
             "wktStepIndex": i // 2,
             "exercises": [{"category": "UNKNOWN", "name": None, "probability": 10}] if active else [],
             "repetitionCount": 9 if active else None,
-            "weight": 27500 if active and i == 0 else -1,
+            "weight": 27500 if i == 0 else -1,
         })
     return rows
 
@@ -97,7 +97,6 @@ class TestWorkflow:
         )
         monkeypatch.setattr(files, "PROGRAMS_DIR", programs)
         self.transport = GarminTransport(tmp_path)
-        monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
         monkeypatch.setattr(handlers, "_connect", lambda _: garmin.GarminRepository(self.transport.api))
         self.cli = run_cli
 
@@ -651,7 +650,7 @@ class TestWorkflow:
         assert self.transport.rows == original
 
     def test_review_latest_with_pasted_program_changes_measurements_only_on_explicit_edit(self):
-        original = deepcopy(self.transport.rows)
+        expected = deepcopy(self.transport.rows)
         text = ("# Upper A\n"
                 "1. Barbell Bench Press — 3×8 at 60 kg\n\n"
                 "- Goblet Squat — 2 sets of 15 at 50 kg\n"
@@ -662,7 +661,6 @@ class TestWorkflow:
         assert self.transport.activity_queries == [
             {"start": "0", "limit": "1", "activityType": "fitness_equipment", "activitySubType": "strength_training"},
         ]
-        actual, expected = self.transport.rows, deepcopy(original)
         for row, label in zip(expected[::2], [
             ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
             ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
@@ -672,7 +670,7 @@ class TestWorkflow:
         ], strict=True):
             row["exercises"] = [{"category": label[0], "name": label[1], "probability": 100.0}]
         expected[2]["repetitionCount"], expected[2]["weight"] = 12, 22500
-        assert actual == expected
+        assert self.transport.rows == expected
         assert self.transport.writes == [SETS]
 
         exported = self.root / "latest.csv"

@@ -65,8 +65,10 @@ def exercise_sessions(workouts, name, *, start, end, code=None):
             label_name = normalize(label)
             if note_only and number in note_only:
                 recorded_code = None
+            elif key:
+                recorded_code = format_code(key[2:])
             else:
-                recorded_code = format_code(key[2:]) if key else label if label in catalog else None
+                recorded_code = label if label in catalog else None
             code_matches = target is not None and recorded_code == target
             if code_matches and note_only is None and label != target:
                 # An older journal may have a corrected label but only the original Garmin code.
@@ -92,7 +94,8 @@ def exercise_sessions(workouts, name, *, start, end, code=None):
                             names=", ".join(sorted(category_names.values()))))
     if len(codes) > 1:
         raise ValueError(tr("Exercise name is ambiguous. Use a Garmin code: {codes}.", codes=", ".join(sorted(codes))))
-    return [ExerciseSession(day, measurements) for day, _, measurements in sorted(sessions)]
+    sessions.sort()
+    return [ExerciseSession(day, measurements) for day, _, measurements in sessions]
 
 
 def exercise_progress(sessions):
@@ -102,7 +105,7 @@ def exercise_progress(sessions):
     result = []
     for day, measurements in sorted(by_day.items()):
         known = [(weight, reps) for reps, weight in measurements if weight is not None and reps is not None]
-        result.append(DayProgress(day, max(known, default=None),
-                                  sum(weight * reps for weight, reps in known) if known else None,
-                                  len(known) != len(measurements)))
+        best = max(known, default=None)
+        volume = sum(weight * reps for weight, reps in known) if known else None
+        result.append(DayProgress(day, best, volume, partial_volume=len(known) != len(measurements)))
     return result

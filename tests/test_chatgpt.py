@@ -228,8 +228,9 @@ def test_grant_comes_from_token_exchange_and_can_be_enabled(tmp_path, openai):
     openai.authorization(scope="openid profile email")
     with pytest.raises(ValueError, match="plan usage was not granted"):
         chatgpt.login(tmp_path)
-    assert state(tmp_path)["subject"] == "user"
-    assert state(tmp_path)["refresh_token"] is None
+    registration = state(tmp_path)
+    assert registration["subject"] == "user"
+    assert registration["refresh_token"] is None
     with pytest.raises(ValueError, match="plan usage was not granted"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
     openai.authorization()
@@ -252,8 +253,9 @@ def test_reset_allows_switch_from_ineligible_account(tmp_path, openai):
     openai.authorization(claims={"sub": "eligible"})
     chatgpt.login(tmp_path)
     assert openai.auth[-1]["client_id"] == "dynamic_agent_client"
-    assert state(tmp_path)["subject"] == "eligible"
-    assert state(tmp_path)["ext_agent_host_id"] != original["ext_agent_host_id"]
+    registration = state(tmp_path)
+    assert registration["subject"] == "eligible"
+    assert registration["ext_agent_host_id"] != original["ext_agent_host_id"]
 
 
 def test_refresh_rotates_before_usage_and_sends_only_summary(tmp_path, openai):
@@ -270,9 +272,10 @@ def test_refresh_rotates_before_usage_and_sends_only_summary(tmp_path, openai):
     openai.exchange.append(("POST", TOKEN, 200, refreshed))
     openai.inference(b": keep-alive\n\nevent: response.output_text.delta\n" + DELTA + COMPLETED)
     assert chatgpt.explain_plan(tmp_path, SUMMARY) == "The prior performance supports this increase."
-    assert state(tmp_path)["access_token"] == "new-access"
-    assert state(tmp_path)["refresh_token"] == "new-refresh"
-    assert state(tmp_path)["expires_at"] > time.time()
+    rotated = state(tmp_path)
+    assert rotated["access_token"] == "new-access"
+    assert rotated["refresh_token"] == "new-refresh"
+    assert rotated["expires_at"] > time.time()
     assert (tmp_path / "private-history").read_text() == "PRIVATE DO NOT SEND"
     refresh, models, response = [call[2] for call in openai.calls[-3:]]
     assert refresh["data"] == {"grant_type": "refresh_token", "client_id": CLIENT, "resource": RESOURCE,
@@ -323,8 +326,9 @@ def test_refresh_with_narrowed_grant_does_not_infer(tmp_path, openai):
     openai.exchange.append(("POST", TOKEN, 200, tokens("new-access", "new-refresh") | {"scope": subset}))
     with pytest.raises(ValueError, match="plan usage was not granted"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
-    assert state(tmp_path)["refresh_token"] == "new-refresh"
-    assert state(tmp_path)["scopes"] == subset.split()
+    rotated = state(tmp_path)
+    assert rotated["refresh_token"] == "new-refresh"
+    assert rotated["scopes"] == subset.split()
 
 
 @pytest.mark.parametrize("status", [400, 503])
@@ -339,9 +343,10 @@ def test_revoked_refresh_clears_secrets_but_temporary_failure_does_not(tmp_path,
         chatgpt.explain_plan(tmp_path, SUMMARY)
     assert "first-refresh" not in str(error.value)
     if status == 400:
-        assert state(tmp_path)["client_id"] == CLIENT
-        assert state(tmp_path)["subject"] == "user"
-        assert not {"access_token", "refresh_token", "id_token"} & state(tmp_path).keys()
+        registration = state(tmp_path)
+        assert registration["client_id"] == CLIENT
+        assert registration["subject"] == "user"
+        assert not {"access_token", "refresh_token", "id_token"} & registration.keys()
         with pytest.raises(ValueError, match="coach-login again"):
             chatgpt.explain_plan(tmp_path, SUMMARY)
     else:

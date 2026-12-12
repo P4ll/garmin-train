@@ -15,7 +15,7 @@ def exercise_code(exercise):
 
 
 def _recorded_code(row):
-    exercises = row.get("exercises") or []
+    exercises = row.get("exercises")
     if not exercises:
         return None, None
     return exercise_code(max(exercises, key=lambda e: e.get("probability") or 0))

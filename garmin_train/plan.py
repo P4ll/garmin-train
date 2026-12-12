@@ -113,23 +113,25 @@ def save_week(root: Path, monday: date, assignments: dict[date, str]) -> None:
     _, titles = calendar_defaults(root)
     rows = []
     for day, program in assignments.items():
-        if type(day) is not date or not bounds[0] <= day.isoformat() <= bounds[1]:
+        if type(day) is not date or not bounds[0] <= (day_key := day.isoformat()) <= bounds[1]:
             raise ValueError(tr("Every assignment must be dated within the selected week."))
         reference = _reference(program, root)
         if reference not in titles:
             titles[reference] = load_counted_program(root, reference)[0]
-        rows.append((day.isoformat(), reference, titles[reference]))
+        rows.append((day_key, reference, titles[reference]))
 
     with _calendar(root) as db:
         db.execute("DELETE FROM calendar_slots WHERE day BETWEEN ? AND ? AND activity_id IS NULL", bounds)
-        for day, reference, title in rows:
+        for row in rows:
             inserted = db.execute(
                 "INSERT INTO calendar_slots (day, program, title) VALUES (?, ?, ?) ON CONFLICT(day) DO NOTHING",
-                (day, reference, title),
+                row,
             ).rowcount
-            if not inserted and db.execute(
-                "SELECT program FROM calendar_slots WHERE day = ?", (day,),
-            ).fetchone()[0] != reference:
+            if inserted:
+                continue
+            day, reference, _ = row
+            existing = db.execute("SELECT program FROM calendar_slots WHERE day = ?", (day,)).fetchone()
+            if existing[0] != reference:
                 raise ValueError(tr("Cannot change a completed workout on {day}.", day=day))
 
 

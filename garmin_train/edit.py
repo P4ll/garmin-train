@@ -42,7 +42,8 @@ def _pick_exercise(target, query, aliases):
                 start = end
         elif command == "p":
             start = max(0, start - PAGE_SIZE)
-        elif command.isdecimal() and len(command) <= len(str(end)) and start < (number := int(command)) <= end:
+        elif (command.isdecimal() and len(command) <= len(str(end))
+              and start < (number := int(command)) <= end):
             return parse_code(matches[number - 1][0], tr("Exercise {number}", number=number))
         else:
             print(tr("Choose an exercise number on this page."), file=sys.stderr)

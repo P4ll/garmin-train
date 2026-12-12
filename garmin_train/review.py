@@ -170,7 +170,6 @@ def review(repository, root, activity_id, program, preview):
     else:
         program, exercises = program
     assignments = propose(before, exercises, numbered)
-    indices = list(assignments)
     original = before["sets"]["exerciseSets"]
     rows = original
     manual = {}
@@ -196,7 +195,10 @@ def review(repository, root, activity_id, program, preview):
                 if rows is original:
                     rows = original.copy()
                 rows[i] = row | changes
-            name = "?" if choice is None else exercises[choice - 1].name if choice else tr("keep Garmin label")
+            if choice is None:
+                name = "?"
+            else:
+                name = exercises[choice - 1].name if choice else tr("keep Garmin label")
             print(tr("  Set {number}: {recorded} → {name}; reps {reps}, kg {weight}",
                      number=number, recorded=terminal_text(recorded_name(row) or tr("Unknown")), name=terminal_text(name),
                      reps=terminal_text(_shown_measurement(row.get("repetitionCount"), rows[i].get("repetitionCount"))),
@@ -207,6 +209,7 @@ def review(repository, root, activity_id, program, preview):
     show()
     if preview:
         return
+    indices = list(assignments)
     print(tr("Edit: SET EXERCISE [REPS [KG]]; 0 keeps the Garmin label, "
              ". keeps a value, and - clears it."))
     print(tr("Use a range or list (e.g. 2-5 1 or 2, 4-6 1) to assign an exercise to several sets."))
@@ -228,8 +231,9 @@ def review(repository, root, activity_id, program, preview):
                 if len(command) != 3 or not 1 <= (choice := parse_integer(command[1], error)) <= len(exercises):
                     raise ValueError(tr(error))
                 code = parse_code(command[2], tr("Exercise {number}", number=choice))
-                alias_updates[normalize(exercises[choice - 1].name)] = format_code(code)
-                exercises[choice - 1] = replace(exercises[choice - 1], code=code)
+                exercise = exercises[choice - 1]
+                alias_updates[normalize(exercise.name)] = format_code(code)
+                exercises[choice - 1] = replace(exercise, code=code)
                 show()
                 continue
             error = "Enter a set number and an exercise number; see show."
@@ -334,15 +338,16 @@ def _exercise_values(row):
 def _restore_state(current, before, after, conflict):
     sets = current["sets"]
     rows = []
+    fields = (
+        ("repetitionCount", lambda item: item.get("repetitionCount")),
+        ("weight", lambda item: kg(item.get("weight"))),
+        ("exercises", _exercise_values),
+    )
     for row, original, changed in zip(
         sets["exerciseSets"], before["sets"]["exerciseSets"], after["sets"]["exerciseSets"], strict=True,
     ):
         restored = row
-        for field, comparable in (
-            ("repetitionCount", lambda item: item.get("repetitionCount")),
-            ("weight", lambda item: kg(item.get("weight"))),
-            ("exercises", _exercise_values),
-        ):
+        for field, comparable in fields:
             old, new = comparable(original), comparable(changed)
             if old == new:
                 continue

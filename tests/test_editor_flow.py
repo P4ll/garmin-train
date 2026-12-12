@@ -80,8 +80,8 @@ def test_edit_selects_workout(target, answers, queries, reads, tmp_path, monkeyp
         assert "1. 2026-12-02 · Most recent (42)" in out
         assert r"2. 2026-12-01 · Legs\x1b[31m (13)" in out
         assert "\x1b" not in out
-    if target == "choose" and answers[0] == "13":
-        assert "Choose a workout number from the list." in err
+        if answers[0] == "13":
+            assert "Choose a workout number from the list." in err
 
 
 @pytest.mark.parametrize("target", [None, "choose"])
@@ -133,18 +133,18 @@ def test_failed_preflight_creates_no_backup(tmp_path, monkeypatch, capsys):
     assert "Restore with:" not in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("failure", "writes", "reads", "status", "error"), [
-    ("sets", ["sets"], 3, "unchanged/unchanged", "Sets write failed"),
-    ("sets applied", ["sets"], 3, "confirmed/unchanged", "Sets write failed"),
-    ("note", ["sets", "note"], 3, "confirmed/unchanged", "Note write failed"),
-    ("note applied", ["sets", "note"], 3, "confirmed/confirmed", "Note write failed"),
-    ("note and readback", ["sets", "note"], 3, "unknown/unknown", "Note write failed"),
-    ("readback", ["sets", "note"], 3, "unknown/unknown", "Read failed"),
-    ("mismatch", ["sets", "note"], 3, "unknown/confirmed", "did not confirm the changes"),
-    ("journal", ["sets", "note"], 3, "confirmed/confirmed", "Local save failed"),
-    ("aliases", ["sets", "note"], 3, "confirmed/confirmed", "Local save failed"),
+@pytest.mark.parametrize(("failure", "writes", "status", "error"), [
+    ("sets", ["sets"], "unchanged/unchanged", "Sets write failed"),
+    ("sets applied", ["sets"], "confirmed/unchanged", "Sets write failed"),
+    ("note", ["sets", "note"], "confirmed/unchanged", "Note write failed"),
+    ("note applied", ["sets", "note"], "confirmed/confirmed", "Note write failed"),
+    ("note and readback", ["sets", "note"], "unknown/unknown", "Note write failed"),
+    ("readback", ["sets", "note"], "unknown/unknown", "Read failed"),
+    ("mismatch", ["sets", "note"], "unknown/confirmed", "did not confirm the changes"),
+    ("journal", ["sets", "note"], "confirmed/confirmed", "Local save failed"),
+    ("aliases", ["sets", "note"], "confirmed/confirmed", "Local save failed"),
 ])
-def test_save_failure_reports_only_readback_state(failure, writes, reads, status, error, tmp_path, monkeypatch, capsys):
+def test_save_failure_reports_only_readback_state(failure, writes, status, error, tmp_path, monkeypatch, capsys):
     repository = Repository(failure)
     exercises = [Exercise("Goblet squat", 1, ("SQUAT", "GOBLET_SQUAT")), Exercise("Custom", 5, None)]
     if failure in ("journal", "aliases"):
@@ -156,7 +156,7 @@ def test_save_failure_reports_only_readback_state(failure, writes, reads, status
     with pytest.raises((OSError, OperationalError, ValueError), match=error):
         review(repository, tmp_path, 42, ("Legs", exercises), preview=False)
     out, err = capsys.readouterr()
-    assert repository.reads == [42] * reads
+    assert repository.reads == [42, 42, 42]
     assert repository.writes == writes
     backup, = (tmp_path / "backups").glob("*.json")
     assert f"Backup: {backup}" in out

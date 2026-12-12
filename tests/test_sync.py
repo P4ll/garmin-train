@@ -99,7 +99,7 @@ def test_sync_preserves_names_only_for_same_set_and_code_and_keeps_unchanged_rev
     assert api.sync(tmp_path).with_sets == 1
     assert files.read_workout(tmp_path, 11) == prior
 
-    rows[0] = rows[0] | {"repetitionCount": 9}
+    rows[0]["repetitionCount"] = 9
     rows[1] = active_set(1, "LEG_PRESS")
     rows[2] = active_set(3)
     assert api.sync(tmp_path).with_sets == 1
@@ -136,10 +136,9 @@ def test_sync_uses_stable_set_identity_when_note_positions_are_outdated(tmp_path
     rows.reverse()
     assert api.sync(tmp_path).with_sets == 1
     assert api.sync(tmp_path).with_sets == 1
-    assert files.read_workout(tmp_path, 11)["note_only"] == [2]
-    assert [row[1] for row in files.read_workout(tmp_path, 11)["sets"]] == [
-        "SQUAT/GOBLET_SQUAT", "Machine squat",
-    ]
+    latest = files.read_workout(tmp_path, 11)
+    assert latest["note_only"] == [2]
+    assert [row[1] for row in latest["sets"]] == ["SQUAT/GOBLET_SQUAT", "Machine squat"]
 
 
 @pytest.mark.parametrize("detail", [

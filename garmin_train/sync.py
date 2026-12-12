@@ -141,7 +141,8 @@ def _record(root, repository, activity_id, metadata, report):
                 report.failures[activity_id] = tr("The garmin-train note block was edited manually. "
                                                   "Fix it in Garmin before saving.")
                 return False
-            if log != {key: value for key, value in prior.items() if key != "revision"}:
+            prior.pop("revision", None)
+            if log != prior:
                 files.save_workout(root, activity_id, log)
     except GARMIN_ERRORS as exc:
         report.failures[activity_id] = _failure(exc, "Could not fetch Garmin exercise sets or notes.")
@@ -173,11 +174,11 @@ def sync(root, repository, start: date, end: date) -> SyncReport:
             return report
         if not ids:
             return report
-        unique = set(ids)
-        if len(unique) != len(ids) or seen & unique:
+        offset += len(ids)
+        seen.update(ids)
+        if len(seen) != offset:
             report.search_error = tr("Garmin returned duplicate activities while paging.")
             return report
-        seen.update(unique)
         for item, activity_id in zip(page, ids, strict=True):
             try:
                 metadata = _metadata(item, activity_id, start, end)
@@ -187,4 +188,3 @@ def sync(root, repository, start: date, end: date) -> SyncReport:
                 continue
             if metadata is not None and _record(root, repository, activity_id, metadata, report):
                 return report
-        offset += len(ids)

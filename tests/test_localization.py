@@ -24,8 +24,7 @@ def test_russian_catalog_preserves_codes_and_accepts_english_search_terms(run_cl
                for line in out.splitlines())
 
 
-def test_russian_argument_and_application_errors(run_cli, tmp_path, monkeypatch):
-    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+def test_russian_argument_and_application_errors(run_cli, tmp_path):
     code, _, err = run_cli("--lang", "ru", "catalog", "--sort", "invalid")
     assert code == 2
     assert "Ошибка: Недопустимое значение для" in err

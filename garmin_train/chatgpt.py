@@ -298,11 +298,13 @@ def _credentials(payload: dict) -> dict:
             or not isinstance(kind, str) or kind.lower() != "bearer" or type(duration) is not int or duration <= 0):
         raise ValueError(tr(_BAD_TOKENS))
     scopes = scope.split()
-    if "offline_access" in scopes and (not isinstance(refresh, str) or not refresh):
+    if "offline_access" not in scopes:
+        refresh = None
+    elif not isinstance(refresh, str) or not refresh:
         raise ValueError(tr(_BAD_TOKENS))
     earliest = payload.get("earliest_refresh_at")
     return {
-        "access_token": access, "refresh_token": refresh if "offline_access" in scopes else None,
+        "access_token": access, "refresh_token": refresh,
         "scopes": scopes, "expires_at": time.time() + duration,
         "earliest_refresh_at": earliest if type(earliest) is int else 0,
     }
@@ -422,7 +424,7 @@ def _stream_result(lines):
                 break
             try:
                 event = json.loads(frame)
-            except (ValueError, UnicodeError):
+            except ValueError:
                 raise ValueError(tr(_BAD_STREAM)) from None
             if not isinstance(event, dict):
                 raise ValueError(tr(_BAD_STREAM))
@@ -466,9 +468,15 @@ def _respond(root, instructions, inputs, *, journal_read=None):
             if response.status_code != 200:
                 _api_error(response.status_code, catalog.get("error"))
         models = catalog.get("models")
-        model = next((item["slug"] for item in models if isinstance(item, dict) and item.get("visibility") == "list"
-                      and isinstance(item.get("slug"), str) and item["slug"]), None) if isinstance(models, list) else None
-        if not model:
+        if not isinstance(models, list):
+            models = ()
+        for item in models:
+            if not isinstance(item, dict) or item.get("visibility") != "list":
+                continue
+            model = item.get("slug")
+            if isinstance(model, str) and model:
+                break
+        else:
             raise ValueError(tr("No models are available for this ChatGPT account."))
         body = {"model": model, "instructions": instructions, "input": inputs, "store": False, "stream": True}
         if journal_read is not None:

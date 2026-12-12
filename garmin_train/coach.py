@@ -74,17 +74,17 @@ def _prescribe(sessions, count, today, rep_range, step):
     if (today - latest.day).days > _RECENT_DAYS:
         return None, tr("After a long break from this exercise, start lighter and aim for the bottom of the rep range.")
     # Same-day activities are not separate evidence, and their set order is unknown.
-    if len(sessions) > 1 and sessions[-2].day == latest.day:
+    prior = sessions[-2] if len(sessions) > 1 else None
+    if prior is not None and prior.day == latest.day:
         return None, tr(_START)
     current = _working_load(latest, count)
     if current is None:
         return None, tr(_START)
     weight, lowest = current
     previous = None
-    if len(sessions) > 1:
-        prior = sessions[-2]
-        if (today - prior.day).days <= _RECENT_DAYS and (len(sessions) < 3 or sessions[-3].day != prior.day):
-            previous = _working_load(prior, count)
+    if (prior is not None and (today - prior.day).days <= _RECENT_DAYS
+            and (len(sessions) < 3 or sessions[-3].day != prior.day)):
+        previous = _working_load(prior, count)
     if previous is not None:
         previous_weight, previous_lowest = previous
         if previous_weight != weight:

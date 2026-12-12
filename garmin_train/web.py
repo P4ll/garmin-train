@@ -220,10 +220,15 @@ def create_app(root):
         programs = _programs(root, slots)
         by_day = {slot.day: slot for slot in slots}
         suggested = plan.completion_suggestions(root, monday) if confirmed else {}
-        workouts = []
         if confirmed and any(slot.activity_id is None and slot.day <= today for slot in slots):
-            workouts = plan.unlinked_workouts(root, monday - timedelta(days=7), min(today, monday + timedelta(days=13)))
-        workouts = [(log["activity_id"], date.fromisoformat(log["date"]), log["program"]) for log in workouts]
+            start = monday - timedelta(days=7)
+            end = min(today, monday + timedelta(days=13))
+            workouts = [
+                (log["activity_id"], date.fromisoformat(log["date"]), log["program"])
+                for log in plan.unlinked_workouts(root, start, end)
+            ]
+        else:
+            workouts = []
 
         selected = request.args.get("day")
         requested = by_day.get(_day(selected)) if selected else None
@@ -345,14 +350,11 @@ def create_app(root):
             if program:
                 save_update(repository, root, activity_id, before, after, day=day, program=program.name,
                             names=names, prior=prior, report=report)
-                changed = True
-            else:
-                changed = save_recorded_edits(repository, root, activity_id, workout, edited, prior, report=report)
+            elif not save_recorded_edits(repository, root, activity_id, workout, edited, prior, report=report):
+                report("Изменений нет.")
         except (ValueError, OSError, SQLiteError, *GARMIN_ERRORS) as exc:
             message = "Не удалось сохранить правки в Garmin." if isinstance(exc, GARMIN_ERRORS) else str(exc)
             return render_template("error.html", message=message, details=reports, back_url=edit_url), 502
-        if not changed:
-            flash("Изменений нет.", "success")
         for message, category in reports:
             flash(message, category)
         return redirect(calendar_url, 303)

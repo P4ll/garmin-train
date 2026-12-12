@@ -22,8 +22,7 @@ class GarminHistory:
         return ""
 
 
-def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path, monkeypatch):
-    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
+def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path):
     with patch("garmin_train.handlers.GarminRepository.resume", return_value=GarminHistory()):
         code, out, err = run_cli("--lang", "ru", "sync", "2026-12-01", "2026-12-01")
 

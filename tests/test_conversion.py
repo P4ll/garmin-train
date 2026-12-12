@@ -5,11 +5,6 @@ import pytest
 from garmin_train.repositories import files
 
 
-@pytest.fixture(autouse=True)
-def isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
-
-
 def test_convert_toml_round_trip_preserves_explicit_codes_and_note_only(run_cli, tmp_path):
     source = tmp_path / "original.toml"
     source.write_text(

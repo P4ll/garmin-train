@@ -42,7 +42,7 @@ def _matching_codes(keys, aliases):
 
 
 def parse_text_program(text, title, aliases):
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line for line in map(str.strip, text.splitlines()) if line]
     if lines and re.match(r"^#+\s", lines[0]):
         title = lines.pop(0).lstrip("#").strip()
     if not lines:
@@ -50,22 +50,23 @@ def parse_text_program(text, title, aliases):
 
     parsed = []
     refs = []
-    has_group = False
+    uses_set_numbers = False
     for number, line in enumerate(lines, 1):
+        ref = None
         if tagged := TAGGED_SET.fullmatch(line):
             name, count, raw = tagged.groups()
             count, key = int(count), None
             code = None if raw == "-" else parse_code(raw, tr("Exercise {number}", number=number))
-            refs.append(None)
         else:
             line = re.sub(r"^[-*•]\s+", "", line)
             index = SET_INDEX.match(line)
-            refs.append((index["group"] or index["single"]) if index else None)
             if index:
-                has_group |= index["group"] is not None
+                ref = index["group"] or index["single"]
                 line = line[index.end():]
             match = SET_COUNT.search(line)
             count = int(match["bare"] or match["count"]) if match else None
+            if index and (index["group"] or count is None):
+                uses_set_numbers = True
             if not index and not match and re.match(r"^\d+\s", line):
                 raise ValueError(tr("Line {number}: write a single set number as '1.' or add a set count.",
                                     number=number))
@@ -75,10 +76,11 @@ def parse_text_program(text, title, aliases):
             raise ValueError(tr("Line {number}: an exercise name is required.", number=number))
         if count == 0:
             raise ValueError(tr("Line {number}: the set count must be greater than zero.", number=number))
+        refs.append(ref)
         parsed.append((name, key, count, code))
 
     numbered = None
-    if has_group or any(ref and count is None for ref, (_, _, count, _) in zip(refs, parsed, strict=True)):
+    if uses_set_numbers:
         if any(count is not None for _, _, count, _ in parsed):
             raise ValueError(tr("Do not mix recorded set numbers with set counts in a TXT program."))
         if not all(refs):
@@ -113,7 +115,8 @@ def _planned_measurements(entry, count, exercise):
             raise ValueError(tr("{exercise}: {field} must contain one value per set.", exercise=exercise, field=field))
     changes = []
     for index in range(count):
-        rep, weight = reps[index] if reps is not None else ".", weights[index] if weights is not None else "."
+        rep = reps[index] if reps is not None else "."
+        weight = weights[index] if weights is not None else "."
         try:
             if type(rep) is not int and rep not in (".", "-"):
                 raise ValueError(tr("Reps must be an integer."))
@@ -135,8 +138,7 @@ def load_program(path, root):
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             raise ValueError(tr("Exercise {number}: an [[exercises]] block is required.", number=number))
-        unknown = entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg"}
-        if unknown:
+        if unknown := entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg"}:
             raise ValueError(tr("Exercise {number}: unknown TOML fields: {fields}.",
                                 number=number, fields=", ".join(sorted(unknown))))
         label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")

@@ -77,7 +77,6 @@ def test_preexisting_json_backup_restores_prior_after_migration(tmp_path, monkey
     backup_bytes = backup.read_bytes()
     repository = Mock(spec=garmin.GarminRepository)
     repository.read_activity.side_effect = [(prior["date"], "Workout", state) for state in (after, after, before)]
-    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(tmp_path))
     monkeypatch.setattr(handlers, "_connect", lambda _: repository)
 
     code, _, err = run_cli("restore", backup, answers="restore\n")
