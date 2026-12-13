@@ -5,6 +5,7 @@ run:
 
 lint:
 	uv run --locked ruff check .
+	uv run --locked mypy
 
 test:
 	uv run --locked pytest

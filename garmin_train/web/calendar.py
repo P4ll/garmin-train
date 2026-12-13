@@ -1,15 +1,18 @@
-from calendar import Calendar, monthrange
+from calendar import Calendar as MonthCalendar
+from calendar import monthrange
 from collections import defaultdict
 from datetime import date, timedelta
 
-from flask import flash, redirect, render_template, request, url_for
+from flask import Flask, flash, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
 
 from garmin_train.application import plan
 from garmin_train.domain.plan import CalendarConflict
+from garmin_train.repositories.calendar import Calendar
 from garmin_train.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
 
 
-def _date(value):
+def _date(value: str) -> date:
     try:
         day = date.fromisoformat(value)
         if value == day.isoformat() and 2000 <= day.year <= 9998:
@@ -19,24 +22,24 @@ def _date(value):
     raise ValueError("Выбери дату с 2000 по 9998 год.")
 
 
-def _week_url(day):
+def _week_url(day: date) -> str:
     return url_for("index", week=day, day=day, _anchor=f"day-{day}")
 
 
-def register(app, calendar):
+def register(app: Flask, calendar: Calendar) -> None:
     @app.get("/month")
-    def month():
+    def month() -> str:
         today = date.today()
         selected = request.args.get("month")
         first = _date(f"{selected}-01") if selected is not None else today.replace(day=1)
         last = first.replace(day=monthrange(first.year, first.month)[1])
         scheduled = calendar.scheduled_workouts(first, last)
-        recorded = defaultdict(list)
+        recorded: defaultdict[date, list[tuple[int, str]]] = defaultdict(list)
         for activity_id, day, name in calendar.workout_summaries(first, last):
             recorded[date.fromisoformat(day)].append((activity_id, name))
         weeks = [
             tuple(first.replace(day=day) if day else None for day in week)
-            for week in Calendar().monthdayscalendar(first.year, first.month)
+            for week in MonthCalendar().monthdayscalendar(first.year, first.month)
         ]
         return render_template(
             "month.html",
@@ -52,7 +55,7 @@ def register(app, calendar):
         )
 
     @app.post("/week/move")
-    def move_workout():
+    def move_workout() -> ResponseReturnValue:
         source = _date(request.form.get("day", ""))
         target = _date(request.form.get("target", ""))
         try:
@@ -63,7 +66,7 @@ def register(app, calendar):
         return redirect(_week_url(target), 303)
 
     @app.post("/week/unlink")
-    def unlink_workout():
+    def unlink_workout() -> ResponseReturnValue:
         day = _date(request.form.get("day", ""))
         try:
             activity_id = int(request.form.get("activity", ""))

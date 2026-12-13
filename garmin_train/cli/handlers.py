@@ -1,11 +1,13 @@
 import csv
 import sys
+from collections.abc import Iterable, Iterator
 from datetime import date
 from getpass import getpass
 from itertools import groupby, zip_longest
 from pathlib import Path
 from shutil import get_terminal_size
 from textwrap import wrap
+from typing import Literal
 
 import click
 
@@ -14,7 +16,7 @@ from garmin_train.application.sync import sync
 from garmin_train.cli import edit, review
 from garmin_train.cli.locale import LocalizedCommand
 from garmin_train.domain import progress
-from garmin_train.domain.catalog import catalog_rows
+from garmin_train.domain.catalog import CatalogRow, catalog_rows
 from garmin_train.i18n import terminal_text, tr
 from garmin_train.repositories import files
 from garmin_train.repositories.garmin import ExpiredSessionError, GarminRepository
@@ -22,7 +24,7 @@ from garmin_train.repositories.journal import Journal
 from garmin_train.repositories.programs import convert_program, read_program_source
 
 
-def _connect(root):
+def _connect(root: Path) -> GarminRepository:
     try:
         repository = GarminRepository.resume(root)
         if repository is not None:
@@ -44,18 +46,17 @@ def _connect(root):
 
 @click.command("activities", cls=LocalizedCommand, help="List recent strength workouts and their IDs.")
 @click.pass_obj
-def list_activities(root):
+def list_activities(root: Path) -> None:
     items = _connect(root).strength_activities(20)
     if not items:
         click.echo(tr("No strength workouts found."))
     for activity in items:
-        click.echo(
-            "\t".join(terminal_text(activity[key]) for key in ("activityId", "startTimeLocal", "activityName"))
-        )
+        fields = activity["activityId"], activity["startTimeLocal"], activity["activityName"]
+        click.echo("\t".join(map(terminal_text, fields)))
 
 
 @click.command("programs", cls=LocalizedCommand, help="List saved text programs.")
-def list_programs():
+def list_programs() -> None:
     for name in files.list_programs():
         click.echo(terminal_text(name))
 
@@ -68,23 +69,26 @@ def list_programs():
 @click.argument("source", type=click.Path(dir_okay=False, path_type=Path))
 @click.argument("destination", type=click.Path(dir_okay=False, path_type=Path))
 @click.pass_obj
-def convert_workout_program(root, source, destination):
+def convert_workout_program(root: Path, source: Path, destination: Path) -> None:
     convert_program(root, source, destination)
     click.echo(tr("Program: {path}", path=terminal_text(destination)))
 
 
-def _activity_id(ctx, param, value):
+def _activity_id(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> int | Literal["choose"] | None:
     if value is None:
         return "choose"
     if value == "latest":
         return None
-    return click.IntRange(min=1).convert(value, param, ctx)
+    # Click accepts strings at runtime; IntRange annotates the input as int.
+    return click.IntRange(min=1).convert(value, param, ctx)  # type: ignore[arg-type]
 
 
 @click.command("edit", cls=LocalizedCommand, help="Edit recorded sets with an interactive exercise catalog.")
 @click.argument("activity", required=False, callback=_activity_id)
 @click.pass_obj
-def edit_activity(root, activity):
+def edit_activity(root: Path, activity: int | Literal["choose"] | None) -> None:
     edit.edit_workout(_connect(root), root, activity)
 
 
@@ -96,7 +100,7 @@ def edit_activity(root, activity):
 )
 @click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
 @click.pass_obj
-def review_activity(root, activity, program, preview):
+def review_activity(root: Path, activity: int | None, program: str | None, preview: bool) -> None:
     source = read_program_source(root, program) if program is not None else None
     review.review(_connect(root), root, activity, source, preview)
 
@@ -104,7 +108,7 @@ def review_activity(root, activity, program, preview):
 @click.command("restore", cls=LocalizedCommand, help="Restore a workout from a backup.")
 @click.argument("backup", type=click.Path(path_type=Path))
 @click.pass_obj
-def restore_activity(root, backup):
+def restore_activity(root: Path, backup: Path) -> None:
     review.restore(_connect(root), root, backup)
 
 
@@ -115,7 +119,7 @@ def restore_activity(root, backup):
 @click.argument("end", type=date.fromisoformat)
 @click.argument("csv_path", metavar="CSV", type=click.Path(path_type=Path))
 @click.pass_obj
-def export_workouts(root, start, end, csv_path):
+def export_workouts(root: Path, start: date, end: date, csv_path: Path) -> None:
     count = export(files.workout_logs(root), start, end, csv_path, files.write_csv)
     click.echo(tr("CSV: {path} (workouts: {count})", path=terminal_text(csv_path), count=count))
 
@@ -126,7 +130,7 @@ def export_workouts(root, start, end, csv_path):
 @click.argument("start", type=date.fromisoformat)
 @click.argument("end", type=date.fromisoformat)
 @click.pass_obj
-def sync_workouts(root, start, end):
+def sync_workouts(root: Path, start: date, end: date) -> int:
     if end < start:
         raise ValueError(tr("The end date is before the start date."))
     report = sync(Journal(root), _connect(root), start, end)
@@ -156,7 +160,7 @@ def sync_workouts(root, start, end):
     help="Number of local calendar days to include, through today.",
 )
 @click.pass_obj
-def show_progress(root, exercise, days):
+def show_progress(root: Path, exercise: str, days: int) -> None:
     today = date.today()
     start = date.fromordinal(max(1, today.toordinal() - days + 1))
     journal = Journal(root)
@@ -192,7 +196,7 @@ def show_progress(root, exercise, days):
 )
 @click.option("--tsv", is_flag=True, help="Print TSV rows instead of a table.")
 @click.pass_obj
-def search_catalog(root, query, muscle, sort, tsv):
+def search_catalog(root: Path, query: str, muscle: str | None, sort: str, tsv: bool) -> None:
     rows = catalog_rows(
         query, muscle, sort, files.read_aliases(root) if query else {}, files.exercise_catalog()
     )
@@ -215,14 +219,14 @@ def search_catalog(root, query, muscle, sort, tsv):
         click.echo(tr("No exercises found."))
 
 
-def _print_catalog_table(rows, grouped):
+def _print_catalog_table(rows: list[CatalogRow], grouped: bool) -> None:
     width = min(132, get_terminal_size(fallback=(100, 24)).columns)
     left = width * 2 // 5
     right = width - left - 3
     wide = width >= 72
     separator = "─" * left + "─┼─" + "─" * right if wide else "─" * width
 
-    def lines(fields, size):
+    def lines(fields: Iterable[str], size: int) -> Iterator[str]:
         for field in fields:
             yield from wrap(terminal_text(field), width=size, break_on_hyphens=False)
 
@@ -236,7 +240,7 @@ def _print_catalog_table(rows, grouped):
             print(f"{tr('Exercise'):<{left}} │ Garmin")
         print(separator)
         for code, title, garmin_ru, garmin_en, primary, secondary, aliases in items:
-            exercise = (
+            exercise: tuple[str, ...] = (
                 title,
                 tr("Primary: {muscles}", muscles=primary),
                 tr("Secondary: {muscles}", muscles=secondary),

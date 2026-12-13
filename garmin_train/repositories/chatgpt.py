@@ -8,9 +8,12 @@ import stat
 import time
 import uuid
 import webbrowser
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from socket import socket
+from typing import TYPE_CHECKING, Never, NotRequired, TypedDict, Unpack, cast
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt
@@ -20,16 +23,19 @@ from garmin_train.i18n import terminal_text, tr
 from garmin_train.repositories.constants import chatgpt as config
 from garmin_train.repositories.files import file_lock, write_json
 
+if TYPE_CHECKING:
+    from requests._types import JsonType
+
 
 def _private(path: Path, *, directory: bool = False) -> None:
     entry = path.lstat()
     expected_type = stat.S_ISDIR if directory else stat.S_ISREG
-    if not expected_type(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
+    if not expected_type(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:  # type: ignore[attr-defined]
         raise ValueError(tr("ChatGPT credentials must be in an owner-only file and directory."))
 
 
 @contextmanager
-def _state_file(root: Path, *, create: bool = False):
+def _state_file(root: Path, *, create: bool = False) -> Iterator[Path]:
     if not hasattr(os, "getuid"):
         raise ValueError(tr("This platform does not support the ChatGPT credential store."))
     directory = root / "chatgpt"
@@ -43,14 +49,33 @@ def _state_file(root: Path, *, create: bool = False):
         yield directory / "state.json"
 
 
-def _client_id(value) -> bool:
+def _client_id(value: object) -> bool:
     return isinstance(value, str) and value != config.DYNAMIC_CLIENT and re.fullmatch(r"[\w.~-]{1,256}", value, re.ASCII) is not None
 
 
-def _read_state(path: Path) -> dict:
+class _Credentials(TypedDict, total=False):
+    access_token: str
+    refresh_token: str | None
+    scopes: list[str]
+    expires_at: float
+    earliest_refresh_at: int
+
+
+class _State(_Credentials, total=False):
+    ext_agent_host_id: str
+    client_id: str
+    issuer: object
+    subject: object
+    email: object
+    id_token: object
+    pending_id_token: object
+    nonce: str
+
+
+def _read_state(path: Path) -> _State:
     try:
         _private(path)
-        state = json.loads(path.read_bytes())
+        state: object = json.loads(path.read_bytes())
     except FileNotFoundError:
         return {}
     except (json.JSONDecodeError, UnicodeError):
@@ -60,7 +85,8 @@ def _read_state(path: Path) -> dict:
             or ("scopes" in state and (not isinstance(state["scopes"], list)
                                        or not all(isinstance(scope, str) for scope in state["scopes"])))):
         raise ValueError(tr("The local ChatGPT credential file is invalid."))
-    return state
+    # Keep the existing on-disk validation; other fields are consumed only when needed.
+    return cast("_State", state)
 
 
 def connected(root: Path) -> bool:
@@ -77,8 +103,29 @@ def _session() -> requests.Session:
     return session
 
 
+class _ResponseBody(TypedDict):
+    model: str
+    instructions: str
+    input: list[dict[str, object]]
+    store: bool
+    stream: bool
+    tools: NotRequired[list[object]]
+    parallel_tool_calls: NotRequired[bool]
+    include: NotRequired[list[str]]
+    tool_choice: NotRequired[str]
+
+
+class _RequestOptions(TypedDict, total=False):
+    data: dict[str, str | None]
+    headers: dict[str, str]
+    json: "JsonType"
+    stream: bool
+
+
 @contextmanager
-def _request(session, method, url, **kwargs):
+def _request(
+    session: requests.Session, method: str, url: str, **kwargs: Unpack[_RequestOptions],
+) -> Iterator[requests.Response]:
     try:
         with session.request(method, url, allow_redirects=False, timeout=(10, 90), **kwargs) as response:
             yield response
@@ -86,15 +133,15 @@ def _request(session, method, url, **kwargs):
         raise ValueError(tr("Could not complete the connection to ChatGPT. Try again later.")) from None
 
 
-def _object(response) -> dict:
+def _object(response: requests.Response) -> dict[str, object]:
     try:
-        value = response.json()
+        value: object = response.json()
     except ValueError:
         return {}
-    return value if isinstance(value, dict) else {}
+    return cast("dict[str, object]", value) if isinstance(value, dict) else {}
 
 
-def _same_secret(expected: str, actual) -> bool:
+def _same_secret(expected: str, actual: object) -> bool:
     return isinstance(actual, str) and secrets.compare_digest(expected.encode(), actual.encode())
 
 
@@ -106,7 +153,8 @@ def _callback(query: str, state: str, client: str) -> tuple[str, str]:
     for name in ("state", "error", "code", "client_id"):
         if len(fields.get(name, [])) > 1:
             raise ValueError(tr(config.BAD_CALLBACK))
-    if not _same_secret(state, fields.get("state", [None])[0]):
+    states = fields.get("state")
+    if not _same_secret(state, states[0] if states else None):
         raise ValueError(tr(config.BAD_CALLBACK))
     if "error" in fields:
         if fields["error"] == ["access_denied"]:
@@ -119,26 +167,26 @@ def _callback(query: str, state: str, client: str) -> tuple[str, str]:
     return code, issued
 
 
-def _browser_grant(record: dict, client: str) -> tuple[str, str, str, str, str]:
+def _browser_grant(record: _State, client: str) -> tuple[str, str, str, str, str]:
     state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    result = None
+    result: tuple[str, str] | ValueError | None = None
 
     class CallbackServer(HTTPServer):
-        def handle_error(self, _request, _address):
+        def handle_error(self, _request: socket | tuple[bytes, socket], _address: tuple[str, int]) -> None:
             # Avoid printing browser request diagnostics.
             pass
 
     class Callback(BaseHTTPRequestHandler):
-        def setup(self):
+        def setup(self) -> None:
             self.request.settimeout(2)
             super().setup()
 
-        def log_message(self, *_args):
+        def log_message(self, format: str, /, *_args: object) -> None:
             # The callback URL contains the temporary authorization code.
             pass
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             nonlocal result
             target = urlsplit(self.path)
             if (self.headers.get_all("Host") != [f"127.0.0.1:{server.server_port}"]
@@ -158,7 +206,7 @@ def _browser_grant(record: dict, client: str) -> tuple[str, str, str, str, str]:
 
     with CallbackServer(("127.0.0.1", 0), Callback) as server:
         redirect = f"http://127.0.0.1:{server.server_port}{config.CALLBACK}"
-        params = {
+        params: dict[str, object] = {
             "client_id": client, "ext_agent_host_id": record["ext_agent_host_id"],
             "response_type": "code", "redirect_uri": redirect, "scope": config.SCOPES, "resource": config.RESOURCE,
             "state": state, "nonce": nonce, "code_challenge_method": "S256", "code_challenge": challenge,
@@ -188,16 +236,18 @@ def _browser_grant(record: dict, client: str) -> tuple[str, str, str, str, str]:
     return code, issued, redirect, verifier, nonce
 
 
-def _token_request(session, client: str, **form) -> tuple[int, dict]:
+def _token_request(session: requests.Session, client: str, **form: str | None) -> tuple[int, dict[str, object]]:
     with _request(session, "POST", config.TOKEN, data={"client_id": client, "resource": config.RESOURCE, **form}) as response:
         return response.status_code, _object(response)
 
 
-def _verify_id(session, raw_token, client: str, nonce: str, *, refresh: bool = False) -> dict:
+def _verify_id(
+    session: requests.Session, raw_token: object, client: str, nonce: str, *, refresh: bool = False,
+) -> dict[str, object]:
     if not isinstance(raw_token, str) or not raw_token:
         raise ValueError(tr(config.BAD_ID))
     try:
-        header = jwt.get_unverified_header(raw_token)
+        header: dict[str, object] = jwt.get_unverified_header(raw_token)
         kid = header.get("kid")
         if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
             raise ValueError
@@ -207,11 +257,13 @@ def _verify_id(session, raw_token, client: str, nonce: str, *, refresh: bool = F
             keys = _object(response).get("keys")
         if not isinstance(keys, list):
             raise ValueError
-        [key] = [key for key in keys if isinstance(key, dict) and key.get("kid") == kid]
+        [key] = [value for value in cast("list[object]", keys) if isinstance(value, dict) and value.get("kid") == kid]
         if key.get("kty") != "RSA" or key.get("use", "sig") != "sig" or key.get("alg", "RS256") != "RS256":
             raise ValueError
-        claims = jwt.decode(raw_token, jwt.PyJWK.from_dict(key, algorithm="RS256"), algorithms=["RS256"],
-                            audience=client, issuer=config.ISSUER, options={"require": ["iss", "aud", "exp", "sub"]})
+        claims: dict[str, object] = jwt.decode(
+            raw_token, jwt.PyJWK.from_dict(key, algorithm="RS256"), algorithms=["RS256"],
+            audience=client, issuer=config.ISSUER, options={"require": ["iss", "aud", "exp", "sub"]},
+        )
         aud = claims["aud"]
         if (not claims["sub"] or ("azp" in claims or isinstance(aud, list) and len(aud) > 1)
                 and claims.get("azp") != client):
@@ -223,7 +275,7 @@ def _verify_id(session, raw_token, client: str, nonce: str, *, refresh: bool = F
     return claims
 
 
-def _credentials(payload: dict) -> dict:
+def _credentials(payload: dict[str, object]) -> _Credentials:
     scope, access, kind, duration = (payload.get(key) for key in ("scope", "access_token", "token_type", "expires_in"))
     refresh = payload.get("refresh_token")
     if (not isinstance(scope, str) or not isinstance(access, str)
@@ -243,7 +295,7 @@ def _credentials(payload: dict) -> dict:
     }
 
 
-def _token_error(status, code):
+def _token_error(status: int, code: object) -> Never:
     if status == 429:
         raise ValueError(tr(config.USAGE_LIMIT))
     if status >= 500:
@@ -276,7 +328,7 @@ def login(root: Path) -> None:
                 "commands, remove only {path}, then run coach-login.",
                 path=terminal_text(path.absolute()),
             ))
-        record = {
+        record: _State = {
             "ext_agent_host_id": previous["ext_agent_host_id"], "client_id": client,
             "issuer": claims["iss"], "subject": claims["sub"], "email": claims.get("email"),
             "id_token": payload["id_token"], "nonce": nonce, **_credentials(payload),
@@ -286,7 +338,7 @@ def login(root: Path) -> None:
             raise ValueError(tr(config.NO_GRANT))
 
 
-def _confirm_refresh(session, path, record):
+def _confirm_refresh(session: requests.Session, path: Path, record: _State) -> None:
     token = record["pending_id_token"]
     claims = _verify_id(session, token, record["client_id"], record["nonce"], refresh=True)
     if claims["sub"] != record["subject"]:
@@ -295,7 +347,7 @@ def _confirm_refresh(session, path, record):
     write_json(path, record)
 
 
-def _access_token(session, path: Path, record: dict) -> str:
+def _access_token(session: requests.Session, path: Path, record: _State) -> str:
     if not record.get("client_id"):
         raise ValueError(tr(config.NO_AUTH))
     if not record.get("access_token"):
@@ -316,7 +368,7 @@ def _access_token(session, path: Path, record: dict) -> str:
             write_json(path, {key: record[key] for key in ("ext_agent_host_id", "client_id", "issuer", "subject", "email")})
             raise ValueError(tr(config.REAUTH))
         _token_error(status, code)
-    record |= _credentials(payload)
+    record.update(_credentials(payload))
     if "id_token" in payload:
         # The server already rotated the refresh token. Save it before fetching signing keys.
         record["pending_id_token"] = payload["id_token"]
@@ -328,8 +380,8 @@ def _access_token(session, path: Path, record: dict) -> str:
     return record["access_token"]
 
 
-def _api_error(status=None, error=None) -> None:
-    code = error.get("code") if isinstance(error, dict) else None
+def _api_error(status: int | None = None, error: object = None) -> Never:
+    code: object = error.get("code") if isinstance(error, dict) else None
     if isinstance(code, str) and code in config.INFERENCE_ERRORS:
         raise ValueError(tr(config.INFERENCE_ERRORS[code]))
     if status == 401:
@@ -345,7 +397,7 @@ def _api_error(status=None, error=None) -> None:
     raise ValueError(tr("ChatGPT could not generate an explanation."))
 
 
-def _stream_result(lines):
+def _stream_result(lines: Iterable[bytes]) -> tuple[str, list[dict[str, object]]]:
     data, text = [], []
     for line in lines:
         if line.startswith(b"data:"):
@@ -356,26 +408,27 @@ def _stream_result(lines):
             if frame == b"[DONE]":
                 break
             try:
-                event = json.loads(frame)
+                event: object = json.loads(frame)
             except ValueError:
                 raise ValueError(tr(config.BAD_STREAM)) from None
             if not isinstance(event, dict):
                 raise ValueError(tr(config.BAD_STREAM))
-            kind = event.get("type")
+            fields = cast("dict[str, object]", event)
+            kind = fields.get("type")
             if kind == "response.output_text.delta":
-                delta = event.get("delta")
+                delta = fields.get("delta")
                 if not isinstance(delta, str):
                     raise ValueError(tr(config.BAD_STREAM))
                 text.append(delta)
             elif kind == "response.completed":
-                response = event.get("response", {})
-                output = response.get("output", []) if isinstance(response, dict) else None
+                response = fields.get("response", {})
+                output: object = response.get("output", []) if isinstance(response, dict) else None
                 if not isinstance(output, list) or not all(isinstance(item, dict) for item in output):
                     raise ValueError(tr(config.BAD_STREAM))
-                return "".join(text).strip(), output
+                return "".join(text).strip(), cast("list[dict[str, object]]", output)
             elif kind in ("response.failed", "error"):
-                response = event.get("response")
-                _api_error(error=response.get("error") if isinstance(response, dict) else event.get("error", event))
+                response = fields.get("response")
+                _api_error(error=response.get("error") if isinstance(response, dict) else fields.get("error", event))
             elif kind == "response.incomplete":
                 raise ValueError(tr("ChatGPT returned an incomplete explanation."))
     raise ValueError(tr(config.BAD_STREAM))
@@ -386,13 +439,21 @@ def explain_plan(root: Path, summary: str) -> str:
     return _respond(root, config.INSTRUCTIONS, [{"role": "user", "content": summary}])
 
 
-def coach_reply(root: Path, messages: tuple, *, context: str = "", journal_read=None) -> str:
-    inputs = [{"role": "user", "content": f"Локальный план (справка, не вопрос):\n{context}"}] if context else []
+def coach_reply(
+    root: Path, messages: tuple[tuple[str, str], ...], *, context: str = "",
+    journal_read: Callable[[str], dict[str, object]] | None = None,
+) -> str:
+    inputs: list[dict[str, object]] = (
+        [{"role": "user", "content": f"Локальный план (справка, не вопрос):\n{context}"}] if context else []
+    )
     inputs.extend({"role": role, "content": text} for role, text in messages)
     return _respond(root, config.CHAT_INSTRUCTIONS, inputs, journal_read=journal_read)
 
 
-def _respond(root, instructions, inputs, *, journal_read=None):
+def _respond(
+    root: Path, instructions: str, inputs: list[dict[str, object]], *,
+    journal_read: Callable[[str], dict[str, object]] | None = None,
+) -> str:
     with _state_file(root) as path, _session() as session:
         access = _access_token(session, path, _read_state(path))
         headers = {"Authorization": f"Bearer {access}"}
@@ -401,29 +462,32 @@ def _respond(root, instructions, inputs, *, journal_read=None):
             if response.status_code != 200:
                 _api_error(response.status_code, catalog.get("error"))
         models = catalog.get("models")
-        if not isinstance(models, list):
-            models = ()
-        for item in models:
+        for item in cast("list[object]", models) if isinstance(models, list) else ():
             if not isinstance(item, dict) or item.get("visibility") != "list":
                 continue
-            model = item.get("slug")
+            model: object = item.get("slug")
             if isinstance(model, str) and model:
                 break
         else:
             raise ValueError(tr("No models are available for this ChatGPT account."))
-        body = {"model": model, "instructions": instructions, "input": inputs, "store": False, "stream": True}
+        body: _ResponseBody = {
+            "model": model, "instructions": instructions, "input": inputs, "store": False, "stream": True,
+        }
         if journal_read is not None:
-            body.update(tools=[config.JOURNAL_TOOL], parallel_tool_calls=False, include=["reasoning.encrypted_content"])
+            body.update({
+                "tools": [config.JOURNAL_TOOL], "parallel_tool_calls": False, "include": ["reasoning.encrypted_content"],
+            })
         stream_headers = headers | {"Accept": "text/event-stream"}
-        for reads in range(config.JOURNAL_READS + 1):
-            at_limit = reads == config.JOURNAL_READS
+        reads_left = config.JOURNAL_READS
+        while True:
+            at_limit = reads_left == 0
             if at_limit:
                 body["tool_choice"] = "none"
-            with _request(session, "POST", f"{config.RESOURCE}/responses", json=body, stream=True,
-                          headers=stream_headers) as response:
+            with _request(session, "POST", f"{config.RESOURCE}/responses",
+                          json=cast("JsonType", body), stream=True, headers=stream_headers) as response:
                 if response.status_code != 200:
                     _api_error(response.status_code, _object(response).get("error"))
-                text, output = _stream_result(response.iter_lines())
+                text, output = _stream_result(cast("Iterator[bytes]", response.iter_lines()))
             calls = [item for item in output if item.get("type") == "function_call"]
             if not calls:
                 if text:
@@ -436,6 +500,9 @@ def _respond(root, instructions, inputs, *, journal_read=None):
             if (call.get("name") != config.JOURNAL_TOOL["name"] or not isinstance(arguments, str)
                     or not isinstance(call_id, str) or not call_id):
                 raise ValueError(tr(config.BAD_STREAM))
-            result = {"type": "function_call_output", "call_id": call_id,
-                      "output": json.dumps(journal_read(arguments), ensure_ascii=False)}
-            body = body | {"input": [*body["input"], *output, result]}
+            result: dict[str, object] = {
+                "type": "function_call_output", "call_id": call_id,
+                "output": json.dumps(journal_read(arguments), ensure_ascii=False),
+            }
+            body = {**body, "input": [*body["input"], *output, result]}
+            reads_left -= 1

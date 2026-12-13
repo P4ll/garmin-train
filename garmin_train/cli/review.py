@@ -1,10 +1,15 @@
 import sys
 from dataclasses import replace
+from datetime import date
+from pathlib import Path
+from typing import cast
 
 from garmin_train.application.edits import save_update
 from garmin_train.application.restore import restore as restore_backup
 from garmin_train.cli.editor_input import latest_activity_id, report_save, set_selection
 from garmin_train.domain.activity import (
+    ExerciseSet,
+    Measurements,
     apply_program,
     kg,
     parse_integer,
@@ -14,19 +19,26 @@ from garmin_train.domain.activity import (
     recorded_name,
 )
 from garmin_train.domain.catalog import format_code, normalize, parse_code
-from garmin_train.domain.programs import parse_text_program
+from garmin_train.domain.programs import Exercise, parse_text_program
 from garmin_train.i18n import terminal_text, tr
 from garmin_train.repositories.files import read_aliases
+from garmin_train.repositories.garmin import GarminRepository
 from garmin_train.repositories.journal import Journal
 
 
-def _shown_measurement(before, after):
+def _shown_measurement(before: float | None, after: float | None) -> str | int | float:
     old = "—" if before is None else before
     new = "—" if after is None else after
     return new if old == new else f"{old} → {new}"
 
 
-def review(repository, root, activity_id, program, preview):
+def review(
+    repository: GarminRepository,
+    root: Path,
+    activity_id: int | None,
+    program: str | tuple[str, list[Exercise]] | None,
+    preview: bool,
+) -> None:
     if activity_id is None:
         activity_id = latest_activity_id(repository)
         if activity_id is None:
@@ -62,9 +74,9 @@ def review(repository, root, activity_id, program, preview):
     assignments = propose(before, exercises, numbered)
     original = before["sets"]["exerciseSets"]
     rows = original
-    manual = {}
+    manual: dict[int, Measurements] = {}
 
-    def show():
+    def show() -> None:
         nonlocal rows
         rows = original
         print(f"{day} · {terminal_text(title)} ({activity_id}) → {terminal_text(program)}")
@@ -90,7 +102,7 @@ def review(repository, root, activity_id, program, preview):
             if changes:
                 if rows is original:
                     rows = original.copy()
-                rows[i] = row | changes
+                rows[i] = cast(ExerciseSet, row | changes)
             if choice is None:
                 name = "?"
             else:
@@ -173,8 +185,8 @@ def review(repository, root, activity_id, program, preview):
     )
 
 
-def restore(repository, root, backup_path):
-    def confirm(title, day, activity_id):
+def restore(repository: GarminRepository, root: Path, backup_path: Path) -> None:
+    def confirm(title: str, day: date, activity_id: int) -> bool:
         prompt = tr(
             "{day} · {title} ({activity_id}). Type restore to continue: ",
             day=day,

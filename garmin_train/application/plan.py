@@ -3,10 +3,11 @@ from datetime import date, timedelta
 from garmin_train.application.ports import Schedule
 from garmin_train.domain import plan
 from garmin_train.domain.activity import valid_activity_id
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 
 
-def calendar_defaults(calendar: Schedule):
+def calendar_defaults(calendar: Schedule) -> tuple[list[int], dict[str, str]]:
     days, programs = plan.schedule_defaults(calendar.read_schedule())
     refs = dict.fromkeys(calendar.reference(program, from_config=True) for program in programs)
     return days, {ref: calendar.load_program(ref)[0] for ref in refs}
@@ -18,7 +19,9 @@ def propose_week(calendar: Schedule, monday: date) -> tuple[plan.Slot, ...]:
     return plan.proposed_slots(monday, days, templates, calendar.last_completed_before(start))
 
 
-def calendar_view(calendar: Schedule, reference, today):
+def calendar_view(
+    calendar: Schedule, reference: date | None, today: date
+) -> tuple[date, bool, tuple[plan.Slot, ...]]:
     monday = plan.week_start(reference or today)
     confirmed, slots = calendar.confirmed_week(monday)
     if confirmed:
@@ -79,6 +82,6 @@ def completion_suggestions(calendar: Schedule, monday: date) -> dict[date, int]:
     return plan.match_completions(schedule, linked, calendar.workout_summaries(start, end))
 
 
-def unlinked_workouts(calendar: Schedule, start, end):
+def unlinked_workouts(calendar: Schedule, start: date, end: date) -> list[WorkoutLog]:
     linked = calendar.linked_activity_ids()
     return [log for log in calendar.workouts(start, end) if log["activity_id"] not in linked]

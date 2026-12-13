@@ -1,9 +1,18 @@
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
+from typing import cast
 
-from garmin_train.domain.catalog import format_code, normalize, parse_code
+from garmin_train.domain.catalog import (
+    Catalog,
+    ExerciseCode,
+    format_code,
+    normalize,
+    parse_code,
+)
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 
 
@@ -21,19 +30,21 @@ class DayProgress:
     partial_volume: bool
 
 
-def _catalog_names(row):
+def _catalog_names(row: Mapping[str, str]) -> tuple[str, ...]:
     return row["name_ru"], row["garmin_en"], row["garmin_ru"], *row["aliases"].split("|")
 
 
-def resolve_exercise(name, catalog, read_aliases):
+def resolve_exercise(
+    name: str, catalog: Catalog, read_aliases: Callable[[], Mapping[str, str]]
+) -> ExerciseCode | None:
     """Resolve only exact catalog names, codes, and aliases; never group fuzzy results."""
     query = normalize(name)
     if not query:
         raise ValueError(tr("Enter an exercise name or Garmin code."))
     if (code := name.strip().upper()) in catalog:
         return parse_code(code, name, catalog)
-    if (code := read_aliases().get(query)) is not None:
-        return parse_code(code, name, catalog)
+    if (alias_code := read_aliases().get(query)) is not None:
+        return parse_code(alias_code, name, catalog)
     matches = [
         code for code, row in catalog.items() if any(query == normalize(label) for label in _catalog_names(row))
     ]
@@ -44,16 +55,26 @@ def resolve_exercise(name, catalog, read_aliases):
     return parse_code(matches[0], name, catalog) if matches else None
 
 
-def exercise_sessions(workouts, name, *, catalog, start, end, code=None):
+def exercise_sessions(
+    workouts: Iterable[WorkoutLog],
+    name: str,
+    *,
+    catalog: Catalog,
+    start: date,
+    end: date,
+    code: ExerciseCode | None = None,
+) -> list[ExerciseSession]:
     """Collect comparable sessions from workout records; labels are reported by Garmin or the user."""
     query = normalize(name)
     target = format_code(code) if code else None
     specific = code is not None and code[1] is not None
     by_code = target is not None and name.strip().upper() == target
     known_names = (
-        {normalize(value) for value in _catalog_names(catalog[target])} if target in catalog else set()
+        {normalize(value) for value in _catalog_names(catalog[target])}
+        if target is not None and target in catalog
+        else set()
     )
-    category_names = {}
+    category_names: dict[str, str] = {}
     sessions = []
     codes = set()
     for log in workouts:
@@ -63,13 +84,14 @@ def exercise_sessions(workouts, name, *, catalog, start, end, code=None):
         measurements = []
         keys = log.get("label_keys")
         note_only = log.get("note_only")
-        for index, (number, label, reps, weight, _) in enumerate(log["sets"]):
+        for index, (number, raw_label, reps, weight, _) in enumerate(log["sets"]):
             key = keys[index] if keys else None
+            label = cast(str, raw_label)
             label_name = normalize(label)
             if note_only and number in note_only:
                 recorded_code = None
             elif key:
-                recorded_code = format_code(key[2:])
+                recorded_code = format_code(cast("Sequence[str | None]", key[2:]))
             else:
                 recorded_code = label if label in catalog else None
             code_matches = target is not None and recorded_code == target
@@ -88,7 +110,11 @@ def exercise_sessions(workouts, name, *, catalog, start, end, code=None):
             if recorded_code:
                 codes.add(recorded_code)
             reps = reps if type(reps) is int and reps > 0 else None
-            weight = weight if type(weight) in (int, float) and isfinite(weight) and weight >= 0 else None
+            weight = (
+                weight
+                if (type(weight) is int or type(weight) is float) and isfinite(weight) and weight >= 0
+                else None
+            )
             measurements.append((reps, weight))
         if measurements:
             sessions.append((day, log["activity_id"], tuple(measurements)))
@@ -107,8 +133,8 @@ def exercise_sessions(workouts, name, *, catalog, start, end, code=None):
     return [ExerciseSession(day, measurements) for day, _, measurements in sessions]
 
 
-def exercise_progress(sessions):
-    by_day = defaultdict(list)
+def exercise_progress(sessions: Iterable[ExerciseSession]) -> list[DayProgress]:
+    by_day: defaultdict[date, list[tuple[int | None, float | None]]] = defaultdict(list)
     for session in sessions:
         by_day[session.day].extend(session.measurements)
     result = []

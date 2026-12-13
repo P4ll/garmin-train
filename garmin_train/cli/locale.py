@@ -1,20 +1,24 @@
+from collections.abc import Iterable
+
 import click
 
 from garmin_train.i18n import language, tr
 
 
 class _HelpFormatter(click.HelpFormatter):
-    def write_usage(self, prog, args="", prefix=None):
+    def write_usage(self, prog: str, args: str = "", prefix: str | None = None) -> None:
         args = args.replace("[OPTIONS]", tr("[OPTIONS]")).replace("COMMAND [ARGS]...", tr("COMMAND [ARGS]..."))
         super().write_usage(prog, args, prefix or tr("Usage: "))
 
-    def write_heading(self, heading):
+    def write_heading(self, heading: str) -> None:
         super().write_heading(tr(heading))
 
-    def write_text(self, text):
+    def write_text(self, text: str) -> None:
         super().write_text(tr(text))
 
-    def write_dl(self, rows, col_max=30, col_spacing=2):
+    def write_dl(
+        self, rows: Iterable[tuple[str, str]], col_max: int = 30, col_spacing: int = 2
+    ) -> None:
         super().write_dl([(term, tr(description)) for term, description in rows], col_max, col_spacing)
 
 
@@ -25,7 +29,7 @@ class _Context(click.Context):
 class LocalizedCommand(click.Command):
     context_class = _Context
 
-    def get_short_help_str(self, limit=45):
+    def get_short_help_str(self, limit: int = 45) -> str:
         return tr(self.short_help or self.help or "")
 
 
@@ -33,12 +37,12 @@ class LocalizedGroup(click.Group):
     context_class = _Context
 
 
-def select_language(ctx, _param, value):
+def select_language(ctx: click.Context, _param: click.Parameter, value: str) -> None:
     if not ctx.resilient_parsing:
         language.set(value)
 
 
-def show_click_error(exc):
+def show_click_error(exc: click.ClickException) -> None:
     if language.get() == "en":
         exc.show()
         return

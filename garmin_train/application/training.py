@@ -1,12 +1,23 @@
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import TypedDict
 
 from garmin_train.application import plan
 from garmin_train.application.ports import Schedule, TrainingHistory
 from garmin_train.domain import coach
+from garmin_train.domain.catalog import Catalog
 from garmin_train.domain.plan import Slot
 from garmin_train.domain.programs import Exercise
-from garmin_train.domain.progress import exercise_sessions
+from garmin_train.domain.progress import ExerciseSession, exercise_sessions
+from garmin_train.domain.workout import WorkoutLog
+
+
+class GymBlock(TypedDict):
+    exercise: Exercise
+    rec: coach.Recommendation
+    targets: list[tuple[int | None, float | None]]
+    last: ExerciseSession | None
 
 
 @dataclass(frozen=True)
@@ -16,12 +27,17 @@ class Prescription:
     recommendations: list[coach.Recommendation]
     steps: dict[int, float]
 
-    def pairs(self):
+    def pairs(self) -> Iterator[tuple[Exercise, coach.Recommendation]]:
         return zip(self.exercises, self.recommendations, strict=True)
 
 
 def prescription(
-    calendar: Schedule, journal: TrainingHistory, slot: Slot, today: date, *, logs=None
+    calendar: Schedule,
+    journal: TrainingHistory,
+    slot: Slot,
+    today: date,
+    *,
+    logs: Sequence[WorkoutLog] | None = None,
 ) -> Prescription:
     title, exercises = calendar.load_program(slot.program)
     weights = journal.weight_steps(slot.program)
@@ -47,7 +63,9 @@ def upcoming_workout(calendar: Schedule, today: date) -> tuple[Slot | None, bool
     return upcoming, confirmed
 
 
-def gym_workout(calendar: Schedule, journal: TrainingHistory, day: date, today: date):
+def gym_workout(
+    calendar: Schedule, journal: TrainingHistory, day: date, today: date
+) -> tuple[str, list[GymBlock], bool]:
     _, confirmed, slots = plan.calendar_view(calendar, day, today)
     slot = next((slot for slot in slots if slot.day == day and slot.activity_id is None), None)
     if not slot or day < today:
@@ -57,7 +75,9 @@ def gym_workout(calendar: Schedule, journal: TrainingHistory, day: date, today: 
     return workout.title, list(_gym_blocks(workout, logs, journal.catalog(), today)), confirmed
 
 
-def _gym_blocks(workout, logs, catalog, today):
+def _gym_blocks(
+    workout: Prescription, logs: Sequence[WorkoutLog], catalog: Catalog, today: date
+) -> Iterator[GymBlock]:
     for exercise, rec in workout.pairs():
         try:
             history = exercise_sessions(

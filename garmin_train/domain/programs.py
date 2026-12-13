@@ -1,11 +1,19 @@
 import json
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import PurePath
+from typing import cast
 
-from garmin_train.domain.activity import parse_measurements
-from garmin_train.domain.catalog import format_code, normalize, parse_code
+from garmin_train.domain.activity import Measurements, SetRanges, parse_measurements
+from garmin_train.domain.catalog import (
+    Catalog,
+    ExerciseCode,
+    format_code,
+    normalize,
+    parse_code,
+)
 from garmin_train.domain.constants.activity import NOTE_END, NOTE_START
 from garmin_train.domain.constants.programs import SET_COUNT, SET_INDEX, TAGGED_SET
 from garmin_train.i18n import tr
@@ -15,17 +23,17 @@ from garmin_train.i18n import tr
 class Exercise:
     name: str
     count: int | None
-    code: tuple[str, str | None] | None
-    measurements: tuple[dict[str, int | None], ...] | None = None
+    code: ExerciseCode | None
+    measurements: tuple[Measurements, ...] | None = None
     rest_seconds: int | None = None
 
 
-def _matching_codes(keys, aliases, catalog):
+def _matching_codes(keys: set[str], aliases: Mapping[str, str], catalog: Catalog) -> dict[str, ExerciseCode]:
     codes = {key: parse_code(aliases[key], key, catalog) for key in keys & aliases.keys()}
     wanted = keys - codes.keys()
     if not wanted:
         return codes
-    matches = {}
+    matches: dict[str, set[str]] = {}
     for code, row in catalog.items():
         for label in (row["name_ru"], row["garmin_en"], *row["aliases"].split("|")):
             key = normalize(label)
@@ -39,7 +47,9 @@ def _matching_codes(keys, aliases, catalog):
     return codes
 
 
-def parse_text_program(text, title, aliases, catalog):
+def parse_text_program(
+    text: str, title: str, aliases: Mapping[str, str], catalog: Catalog
+) -> tuple[str, list[Exercise], list[list[tuple[int, int]]] | None]:
     lines = [line for line in map(str.strip, text.splitlines()) if line]
     if lines and re.match(r"^#+\s", lines[0]):
         title = lines.pop(0).lstrip("#").strip()
@@ -51,9 +61,10 @@ def parse_text_program(text, title, aliases, catalog):
     uses_set_numbers = False
     for number, line in enumerate(lines, 1):
         ref = None
+        count: int | None
         if tagged := TAGGED_SET.fullmatch(line):
-            name, count, raw = tagged.groups()
-            count, key = int(count), None
+            name, raw_count, raw = tagged.groups()
+            count, key = int(raw_count), None
             code = None if raw == "-" else parse_code(raw, tr("Exercise {number}", number=number), catalog)
         else:
             line = re.sub(r"^[-*•]\s+", "", line)
@@ -86,6 +97,7 @@ def parse_text_program(text, title, aliases, catalog):
             raise ValueError(tr("Specify set numbers on every line of a numbered program."))
         numbered = []
         for ref in refs:
+            assert ref is not None
             ranges = []
             for token in ref.split(","):
                 bounds = re.split(r"[-–—]", token)
@@ -96,16 +108,21 @@ def parse_text_program(text, title, aliases, catalog):
             numbered.append(ranges)
 
     codes = _matching_codes({key for _, key, _, _ in parsed if key is not None}, aliases, catalog)
-    exercises = [Exercise(name, count, code or codes.get(key)) for name, key, count, code in parsed]
+    exercises = [
+        Exercise(name, count, code or (codes.get(key) if key is not None else None))
+        for name, key, count, code in parsed
+    ]
     return title, exercises, numbered
 
 
-def require_set_counts(exercises):
+def require_set_counts(exercises: Iterable[Exercise]) -> None:
     if any(exercise.count is None or exercise.count < 1 for exercise in exercises):
         raise ValueError(tr("The coach needs a program with fixed set counts."))
 
 
-def _planned_measurements(entry, count, exercise):
+def _planned_measurements(
+    entry: Mapping[str, object], count: int, exercise: str
+) -> tuple[Measurements, ...] | None:
     reps, weights = entry.get("reps"), entry.get("weight_kg")
     if reps is None and weights is None:
         return None
@@ -114,10 +131,12 @@ def _planned_measurements(entry, count, exercise):
             raise ValueError(
                 tr("{exercise}: {field} must contain one value per set.", exercise=exercise, field=field)
             )
+    rep_values = cast(list[object] | None, reps)
+    weight_values = cast(list[object] | None, weights)
     changes = []
     for index in range(count):
-        rep = reps[index] if reps is not None else "."
-        weight = weights[index] if weights is not None else "."
+        rep = rep_values[index] if rep_values is not None else "."
+        weight = weight_values[index] if weight_values is not None else "."
         try:
             if type(rep) is not int and rep not in (".", "-"):
                 raise ValueError(tr("Reps must be an integer."))
@@ -131,14 +150,16 @@ def _planned_measurements(entry, count, exercise):
     return tuple(changes) if any(changes) else None
 
 
-def parse_toml_program(data, catalog):
+def parse_toml_program(data: Mapping[str, object], catalog: Catalog) -> tuple[str, list[Exercise], dict[int, str]]:
     name, entries = data.get("name"), data.get("exercises")
     if not isinstance(name, str) or not name.strip() or not isinstance(entries, list) or not entries:
         raise ValueError(tr("The program requires a name and at least one [[exercises]] block."))
-    exercises, keys = [], {}
-    for number, entry in enumerate(entries, 1):
-        if not isinstance(entry, dict):
+    exercises: list[Exercise] = []
+    keys: dict[int, str] = {}
+    for number, item in enumerate(cast(list[object], entries), 1):
+        if not isinstance(item, dict):
             raise ValueError(tr("Exercise {number}: an [[exercises]] block is required.", number=number))
+        entry = cast(dict[str, object], item)
         if unknown := entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg", "rest_seconds"}:
             raise ValueError(
                 tr(
@@ -175,20 +196,24 @@ def parse_toml_program(data, catalog):
     return name.strip(), exercises, keys
 
 
-def resolve_codes(exercises, keys, aliases, catalog):
+def resolve_codes(
+    exercises: Iterable[Exercise], keys: Mapping[int, str], aliases: Mapping[str, str], catalog: Catalog
+) -> list[Exercise]:
     codes = _matching_codes(set(keys.values()), aliases, catalog)
     return [
-        replace(exercise, code=codes[key]) if (key := keys.get(index)) in codes else exercise
+        replace(exercise, code=codes[key])
+        if (key := keys.get(index)) is not None and key in codes
+        else exercise
         for index, exercise in enumerate(exercises)
     ]
 
 
-def program_name(reference):
+def program_name(reference: str) -> str:
     path = PurePath(reference)
     return path.stem if path.suffix.lower() in (".txt", ".toml") else reference
 
 
-def ordered_exercises(exercises, numbered):
+def ordered_exercises(exercises: list[Exercise], numbered: SetRanges | None) -> list[Exercise]:
     if numbered is None:
         for exercise in exercises:
             if exercise.count is None:
@@ -208,19 +233,21 @@ def ordered_exercises(exercises, numbered):
             )
         count = last - first + 1
         if index == previous:
-            ordered[-1] = replace(ordered[-1], count=ordered[-1].count + count)
+            previous_count = ordered[-1].count
+            assert previous_count is not None
+            ordered[-1] = replace(ordered[-1], count=previous_count + count)
         else:
             ordered.append(replace(exercises[index], count=count))
         next_set, previous = last + 1, index
     return ordered
 
 
-def _toml_string(value):
+def _toml_string(value: str) -> str:
     # TOML also requires escaping DEL.
     return json.dumps(value, ensure_ascii=False).replace("\x7f", r"\u007f")
 
 
-def format_toml(name, exercises):
+def format_toml(name: str, exercises: Iterable[Exercise]) -> str:
     lines = [f"name = {_toml_string(name)}"]
     for exercise in exercises:
         lines.extend(("", "[[exercises]]", f"name = {_toml_string(exercise.name)}", f"sets = {exercise.count}"))
@@ -236,14 +263,14 @@ def format_toml(name, exercises):
                     if key not in row
                     else '"-"'
                     if row[key] == cleared
-                    else str(row[key] / 1000 if key == "weight" else row[key])
+                    else str(cast(int, row[key]) / 1000 if key == "weight" else row[key])
                     for row in measurements
                 )
                 lines.append(f"{field} = [{', '.join(values)}]")
     return "\n".join(lines) + "\n"
 
 
-def format_text(name, exercises):
+def format_text(name: str, exercises: Sequence[Exercise]) -> str:
     if len(name.splitlines()) != 1:
         raise ValueError(tr("The program name must be a single line for TXT output."))
     if any(exercise.measurements is not None for exercise in exercises):

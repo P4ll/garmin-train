@@ -80,4 +80,4 @@ The SQLite journal, calendar, tokens, and backups live in `creds/` by default. S
 
 If upgrading from a version that stored the journal in `programs/workouts/`, copy those files to `creds/workouts/` before opening the database. Don't overwrite existing files.
 
-Development: `make test` runs pytest; `make lint` checks the code with Ruff.
+Development: `make test` runs pytest; `make lint` runs Ruff and checks application types with mypy.

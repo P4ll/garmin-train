@@ -1,20 +1,33 @@
 import time
 from datetime import date
+from pathlib import Path
 from secrets import token_urlsafe
 from threading import Lock
 
-from flask import flash, redirect, render_template, request, send_file, session, url_for
+from flask import (
+    Flask,
+    Response,
+    flash,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
+from flask.typing import ResponseReturnValue
 
 from garmin_train.application import plan
 from garmin_train.domain.constants.plan import WEEKDAYS
 from garmin_train.repositories import chatgpt, files, preferences
+from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.constants.garmin import GARMIN_ERRORS, TOKEN_FILE
 from garmin_train.repositories.garmin import GarminRepository
 from garmin_train.repositories.programs import user_programs
 from garmin_train.web.constants.sync import DEFAULT_LOOKBACK
 
 
-def _schedule(root, calendar):
+def _schedule(root: Path, calendar: Calendar) -> tuple[list[int], dict[str, str], dict[str, str]]:
     days, selected = plan.calendar_defaults(calendar)
     choices = selected.copy()
     for reference in [*files.list_programs(), *user_programs(root).values()]:
@@ -27,12 +40,12 @@ def _schedule(root, calendar):
     return days, selected, choices
 
 
-def register(app, root, calendar):
-    pending = None
+def register(app: Flask, root: Path, calendar: Calendar) -> None:
+    pending: tuple[str, float, dict[str, object]] | None = None
     login_lock = Lock()
 
     @app.get("/settings")
-    def settings():
+    def settings() -> str:
         days, selected, choices = _schedule(root, calendar)
         today = date.today()
         return render_template(
@@ -50,17 +63,18 @@ def register(app, root, calendar):
         )
 
     @app.post("/settings")
-    def save_settings():
-        theme = request.form.get("theme")
+    def save_settings() -> ResponseReturnValue:
+        theme = request.form.get("theme", "")
         if theme not in ("auto", "light", "dark"):
             raise ValueError("Выбери оформление из списка.")
-        options = {key: key in request.form for key in ("auto", "pounds")}
-        preferences.save_preferences(root, options | {"theme": theme})
+        preferences.save_preferences(
+            root, {"auto": "auto" in request.form, "pounds": "pounds" in request.form, "theme": theme}
+        )
         flash("Настройки сохранены.", "success")
         return redirect(url_for("settings"), 303)
 
     @app.post("/settings/schedule")
-    def save_schedule():
+    def save_schedule() -> ResponseReturnValue:
         _, _, choices = _schedule(root, calendar)
         days = list(dict.fromkeys(request.form.getlist("weekday")))
         programs = list(dict.fromkeys(request.form.getlist("program")))
@@ -71,7 +85,7 @@ def register(app, root, calendar):
         return redirect(url_for("settings"), 303)
 
     @app.post("/settings/garmin")
-    def login_garmin():
+    def login_garmin() -> ResponseReturnValue:
         nonlocal pending
         if not login_lock.acquire(blocking=False):
             raise ValueError("Вход уже выполняется.")
@@ -89,11 +103,11 @@ def register(app, root, calendar):
                 email, password = request.form.get("email", "").strip(), request.form.get("password", "")
                 if not email or not password:
                     raise ValueError("Введи почту и пароль Garmin.")
-                state = GarminRepository.begin_login(root, email, password)
+                mfa_state = GarminRepository.begin_login(root, email, password)
                 pending = None
-                if state is not None:
-                    session["challenge"] = token_urlsafe(24)
-                    pending = session["challenge"], time.monotonic() + 300, state
+                if mfa_state is not None:
+                    challenge = session["challenge"] = token_urlsafe(24)
+                    pending = challenge, time.monotonic() + 300, mfa_state
                     return redirect(url_for("settings", _anchor="garmin"), 303)
             preferences.clear_sync_status(root)
             flash("Вход в Garmin выполнен.", "success")
@@ -104,13 +118,13 @@ def register(app, root, calendar):
             login_lock.release()
 
     @app.post("/settings/chatgpt")
-    def login_chatgpt():
+    def login_chatgpt() -> ResponseReturnValue:
         chatgpt.login(root)
         flash("Вход в ChatGPT выполнен.", "success")
         return redirect(url_for("settings"), 303)
 
     @app.post("/settings/backup")
-    def database_backup():
+    def database_backup() -> Response:
         with files.database_backup(root) as path:
             return send_file(
                 path.open("rb"),

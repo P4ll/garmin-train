@@ -1,8 +1,12 @@
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from typing import cast
 
 from garmin_train.application.ports import ActivityHistory, WorkoutStore
 from garmin_train.domain.activity import (
+    ExerciseSet,
+    SetLabelKey,
     kg,
     note_set_names,
     number_or_none,
@@ -11,6 +15,7 @@ from garmin_train.domain.activity import (
 )
 from garmin_train.domain.catalog import format_code
 from garmin_train.domain.constants.activity import ACTIVE_SET, REST_SET, STRENGTH
+from garmin_train.domain.workout import StoredLabelKey, WorkoutLog, WorkoutSet
 from garmin_train.i18n import tr
 
 
@@ -23,16 +28,17 @@ class SyncReport:
     search_error: str | None = None
 
 
-def _activity_id(item):
-    value = item.get("activityId") if isinstance(item, dict) else None
+def _activity_id(item: object) -> int:
+    value = cast("Mapping[str, object]", item).get("activityId") if isinstance(item, dict) else None
     if type(value) is not int or value < 1:
         raise ValueError(tr("Invalid Garmin activity ID."))
     return value
 
 
-def _metadata(item, activity_id, start, end):
-    kind = item.get("activityType")
-    if not isinstance(kind, dict) or not isinstance(kind.get("typeKey"), str):
+def _metadata(item: Mapping[str, object], activity_id: int, start: date, end: date) -> tuple[date, str] | None:
+    raw_kind = item.get("activityType")
+    kind = cast("Mapping[str, object]", raw_kind)
+    if not isinstance(raw_kind, dict) or not isinstance(kind.get("typeKey"), str):
         raise ValueError(tr("Invalid Garmin activity type."))
     if kind["typeKey"] != STRENGTH:
         return None
@@ -48,17 +54,19 @@ def _metadata(item, activity_id, start, end):
     return day, title or str(activity_id)
 
 
-def _invalid_sets():
+def _invalid_sets() -> ValueError:
     return ValueError(tr("Invalid Garmin exercise sets."))
 
 
-def _active_sets(payload, activity_id):
-    rows = payload.get("exerciseSets") if isinstance(payload, dict) else None
-    if not isinstance(rows, list) or ("activityId" in payload and _activity_id(payload) != activity_id):
+def _active_sets(payload: object, activity_id: int) -> Iterator[tuple[ExerciseSet, SetLabelKey | None]]:
+    fields = cast("Mapping[str, object]", payload)
+    rows = fields.get("exerciseSets") if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or ("activityId" in fields and _activity_id(payload) != activity_id):
         raise _invalid_sets()
     seen = set()
-    for row in rows:
-        if not isinstance(row, dict) or row.get("setType") not in (ACTIVE_SET, REST_SET):
+    for item in cast("list[object]", rows):
+        row = cast("Mapping[str, object]", item)
+        if not isinstance(item, dict) or row.get("setType") not in (ACTIVE_SET, REST_SET):
             raise _invalid_sets()
         if (
             not all(number_or_none(row.get(key)) for key in ("repetitionCount", "weight", "duration"))
@@ -73,34 +81,45 @@ def _active_sets(payload, activity_id):
                 not isinstance(ex, dict)
                 or any(ex.get(key) is not None and not isinstance(ex[key], str) for key in ("category", "name"))
                 or not number_or_none(ex.get("probability"))
-                for ex in exercises
+                for ex in cast("list[Mapping[str, object]]", exercises)
             )
         ):
             raise _invalid_sets()
-        key = set_label_key(row)
+        recorded = cast("ExerciseSet", row)
+        key = set_label_key(recorded)
         if row["setType"] == REST_SET:
             continue
         if key is not None:
             if key in seen:
                 raise _invalid_sets()
             seen.add(key)
-        yield row, key
+        yield recorded, key
 
 
-def _failure(exc, message):
+def _failure(exc: Exception, message: str) -> str:
     # Garmin exceptions can contain signed URLs, response bodies, or credentials.
     return f"{type(exc).__name__}: {tr(message)}"
 
 
-def _merge_workout_log(repository, activity_id, metadata, payload, prior):
+def _merge_workout_log(
+    repository: ActivityHistory,
+    activity_id: int,
+    metadata: tuple[date, str],
+    payload: object,
+    prior: WorkoutLog | None,
+) -> WorkoutLog | None:
     day, title = metadata
-    old_note_only = prior.get("note_only")
-    previous_sets = {
-        tuple(key): row
-        for key, row in zip(prior.get("label_keys", ()), prior.get("sets", ()))
-        if key is not None
-    }
-    sets, keys, note_only = [], [], set()
+    old_note_only = prior.get("note_only") if prior else None
+    previous_sets: dict[tuple[int | str | None, ...] | None, WorkoutSet] = {}
+    if prior:
+        previous_sets = {
+            tuple(key): row
+            for key, row in zip(prior.get("label_keys", ()), prior.get("sets", ()))
+            if key is not None
+        }
+    sets: list[WorkoutSet] = []
+    keys: list[StoredLabelKey | None] = []
+    note_only: set[int] = set()
     for number, (row, key) in enumerate(_active_sets(payload, activity_id), 1):
         if previous := previous_sets.get(key):
             name = previous[1]
@@ -116,17 +135,17 @@ def _merge_workout_log(repository, activity_id, metadata, payload, prior):
         note_names = note_set_names(repository.read_activity_description(activity_id))
         if note_names is None:
             return None
-        for number, name in note_names.items():
-            index = int(number) - 1
+        for number_text, name in note_names.items():
+            index = int(number_text) - 1
             if index < len(sets) and (not prior or keys[index] is None):
                 sets[index][1] = name
                 note_only.add(index + 1)
 
-    from_garmin = "program" not in prior or prior.get("program_from_garmin", False)
-    log = {
+    from_garmin = prior is None or "program" not in prior or prior.get("program_from_garmin", False)
+    log: WorkoutLog = {
         "date": day.isoformat(),
         "activity_id": activity_id,
-        "program": title if from_garmin else prior["program"],
+        "program": title if from_garmin else cast("WorkoutLog", prior)["program"],
         "sets": sets,
         "label_keys": keys,
     }
@@ -137,19 +156,22 @@ def _merge_workout_log(repository, activity_id, metadata, payload, prior):
     return log
 
 
-def _record(journal, repository, activity_id, metadata, report):
+def _record(
+    journal: WorkoutStore, repository: ActivityHistory, activity_id: int, metadata: tuple[date, str], report: SyncReport
+) -> bool:
     report.total += 1
     try:
         with journal.lock(activity_id):
             payload = repository.read_exercise_sets(activity_id)
-            prior = journal.read(activity_id) or {}
+            prior = journal.read(activity_id)
             log = _merge_workout_log(repository, activity_id, metadata, payload, prior)
             if log is None:
                 report.failures[activity_id] = tr(
                     "The garmin-train note block was edited manually. Fix it in Garmin before saving."
                 )
                 return False
-            prior.pop("revision", None)
+            if prior:
+                prior.pop("revision", None)
             if log != prior:
                 journal.save(activity_id, log)
     except repository.errors as exc:
@@ -177,7 +199,7 @@ def sync(journal: WorkoutStore, repository: ActivityHistory, start: date, end: d
             if not isinstance(page, list):
                 raise ValueError(tr("Invalid Garmin activity page."))
             ids = [_activity_id(item) for item in page]
-        except (*repository.errors, ValueError) as exc:
+        except repository.errors + (ValueError,) as exc:
             report.search_error = _failure(exc, "Could not search Garmin activities.")
             return report
         if not ids:
@@ -189,7 +211,7 @@ def sync(journal: WorkoutStore, repository: ActivityHistory, start: date, end: d
             return report
         for item, activity_id in zip(page, ids, strict=True):
             try:
-                metadata = _metadata(item, activity_id, start, end)
+                metadata = _metadata(cast("Mapping[str, object]", item), activity_id, start, end)
             except ValueError as exc:
                 report.total += 1
                 report.failures[activity_id] = _failure(exc, "Invalid Garmin activity metadata.")

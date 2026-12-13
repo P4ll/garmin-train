@@ -4,67 +4,73 @@ import json
 import os
 import sqlite3
 import stat
+import sys
 import tempfile
 import tomllib
-from contextlib import closing, contextmanager
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import AbstractContextManager, closing, contextmanager
+from datetime import date
 from functools import cache
 from pathlib import Path
+from typing import IO, cast
 
+from garmin_train.domain.activity import ActivityState
+from garmin_train.domain.workout import WorkoutLog, WorkoutSet
 from garmin_train.i18n import tr
 from garmin_train.repositories.constants import storage
 
-if os.name == "nt":
+if sys.platform == "win32":
     import msvcrt
 else:
     import fcntl
 
 
-def program_template_paths():
+def program_template_paths() -> dict[str, Path]:
     return {path.name: path for path in sorted(storage.PROGRAMS_DIR.glob("*"))
             if path.suffix.lower() in (".txt", ".toml") and path.is_file()}
 
 
-def _program_files():
+def _program_files() -> dict[str, Path]:
     return {path.stem: path for path in program_template_paths().values() if path.suffix == ".txt"}
 
 
-def list_programs():
+def list_programs() -> Iterator[str | Path]:
     return (path if Path(name).suffix.lower() in (".txt", ".toml") else name
             for name, path in _program_files().items())
 
 
-def read_saved_program(name):
+def read_saved_program(name: str) -> str:
     path = _program_files().get(name)
     if path is None:
         raise ValueError(tr("Program {name!r} not found. Run programs to list saved programs.", name=name))
     return read_text_program(path)
 
 
-def read_text_program(path):
+def read_text_program(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def read_toml(path):
+def read_toml(path: Path) -> dict[str, object]:
     with path.open("rb") as file:
         return tomllib.load(file)
 
 
-def write_program(path, text):
+def write_program(path: Path, text: str) -> None:
     with _new_file(path, "utf-8") as file:
         file.write(text)
 
 
 @cache
-def exercise_catalog():
+def exercise_catalog() -> dict[str, dict[str, str]]:
     with storage.CATALOG_PATH.open(encoding="utf-8", newline="") as file:
         return {row["code"]: row for row in csv.DictReader(file, delimiter="\t")}
 
 
-def read_json(path):
+def read_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _save_json(directory, value, prefix, target=None):
+def _save_json(directory: Path, value: object, prefix: str, target: Path | None = None) -> Path:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = None
     try:
@@ -85,33 +91,33 @@ def _save_json(directory, value, prefix, target=None):
             temporary.unlink(missing_ok=True)
 
 
-def write_json(path, value):
+def write_json(path: Path, value: object) -> None:
     _save_json(path.parent, value, path.stem + "-", path)
 
 
-def read_aliases(root):
+def read_aliases(root: Path) -> dict[str, str]:
     path = root / "aliases.json"
-    return read_json(path) if path.is_file() else {}
+    return cast(dict[str, str], read_json(path)) if path.is_file() else {}
 
 
-def save_aliases(root, updates):
+def save_aliases(root: Path, updates: dict[str, str]) -> None:
     with file_lock(root / ".aliases.lock"):
         aliases = read_aliases(root) | updates
         write_json(root / "aliases.json", aliases)
 
 
-def lock_workout(root, activity_id):
+def lock_workout(root: Path, activity_id: int) -> AbstractContextManager[None]:
     return file_lock(root / "workouts" / f".{activity_id}.lock",
                  "Another command is saving or restoring this workout. Try again when it finishes.")
 
 
 @contextmanager
-def file_lock(path, busy=None):
+def file_lock(path: Path, busy: str | None = None) -> Iterator[None]:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Keep the lock file so another process always locks the same inode.
     with path.open("a+b") as lock:
         try:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if busy is None else msvcrt.LK_NBLCK, 1)
             else:
@@ -124,7 +130,7 @@ def file_lock(path, busy=None):
 
 
 @contextmanager
-def training_database(root):
+def training_database(root: Path) -> Iterator[sqlite3.Connection]:
     """Open a private training database and commit or roll back one transaction."""
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = root / "training.sqlite3"
@@ -152,7 +158,7 @@ def training_database(root):
 
 
 @contextmanager
-def database_backup(root):
+def database_backup(root: Path) -> Iterator[Path]:
     with training_database(root):
         pass  # Initialize the journal before opening the read-only backup source.
     source = (root / "training.sqlite3").resolve().as_uri() + "?mode=ro"
@@ -161,7 +167,8 @@ def database_backup(root):
             db.backup(target)
         yield Path(temp.name)
 
-def _migrate_workouts(db, root):
+
+def _migrate_workouts(db: sqlite3.Connection, root: Path) -> None:
     db.execute("CREATE TABLE IF NOT EXISTS storage_migrations (name TEXT PRIMARY KEY)")
     migration = "workout-json-v1"
     if db.execute("SELECT 1 FROM storage_migrations WHERE name = ?", (migration,)).fetchone():
@@ -182,11 +189,11 @@ def _migrate_workouts(db, root):
         activity_id = log.get("activity_id") if isinstance(log, dict) else None
         if type(activity_id) is not int or str(activity_id) != path.stem:
             raise ValueError(tr("Invalid activity ID in workout journal: {name}", name=path.name))
-        _write_workout(db, activity_id, log)
+        _write_workout(db, activity_id, cast(WorkoutLog, log))
     db.execute("INSERT INTO storage_migrations (name) VALUES (?)", (migration,))
 
 
-def _write_workout(db, activity_id, log):
+def _write_workout(db: sqlite3.Connection, activity_id: int, log: WorkoutLog) -> None:
     date, sets = log["date"], log["sets"]
     if (type(log["activity_id"]) is not int or log["activity_id"] != activity_id
             or not isinstance(date, str) or not isinstance(sets, list)):
@@ -200,30 +207,32 @@ def _write_workout(db, activity_id, log):
                    ((activity_id, position, json.dumps(row, allow_nan=False)) for position, row in enumerate(sets)))
 
 
-def _read_workouts(db, activity_id=None):
+def _read_workouts(db: sqlite3.Connection, activity_id: int | None = None) -> dict[int, WorkoutLog]:
     where, params = ("", ()) if activity_id is None else (" WHERE activity_id = ?", (activity_id,))
-    logs = {
-        ident: {"activity_id": ident, "date": day, "sets": []} | json.loads(details)
+    logs: dict[int, WorkoutLog] = {
+        ident: cast(WorkoutLog, {"activity_id": ident, "date": day, "sets": []} | json.loads(details))
         for ident, day, details in db.execute("SELECT activity_id, date, details FROM workouts" + where, params)
     }
     for ident, payload in db.execute(
         "SELECT activity_id, payload FROM workout_sets" + where + " ORDER BY activity_id, position", params,
     ):
-        logs[ident]["sets"].append(json.loads(payload))
+        logs[ident]["sets"].append(cast(WorkoutSet, json.loads(payload)))
     return logs
 
 
-def read_workout(root, activity_id):
+def read_workout(root: Path, activity_id: int) -> WorkoutLog | None:
     with training_database(root) as db:
         return _read_workouts(db, activity_id).get(activity_id)
 
 
-def backup_workout(root, activity_id, before, after, prior, revision):
+def backup_workout(
+    root: Path, activity_id: int, before: ActivityState, after: ActivityState, prior: WorkoutLog | None, revision: str
+) -> Path:
     backup = {"activity_id": activity_id, "before": before, "after": after, "prior": prior, "revision": revision}
     return _save_json(root / "backups", backup, f"{activity_id}-")
 
 
-def save_workout(root, activity_id, log):
+def save_workout(root: Path, activity_id: int, log: WorkoutLog | None) -> None:
     with training_database(root) as db:
         if log is None:
             db.execute("DELETE FROM workouts WHERE activity_id = ?", (activity_id,))
@@ -231,27 +240,29 @@ def save_workout(root, activity_id, log):
             _write_workout(db, activity_id, log)
 
 
-def workout_logs(root):
+def workout_logs(root: Path) -> Iterator[WorkoutLog]:
     with training_database(root) as db:
         logs = _read_workouts(db)
     yield from logs.values()
 
 
-def workout_summaries(root, start, end):
+def workout_summaries(root: Path, start: date, end: date) -> list[tuple[int, str, str]]:
     with training_database(root) as db:
         rows = db.execute(
             "SELECT activity_id, date, details FROM workouts WHERE date BETWEEN ? AND ? ORDER BY date, activity_id",
             (start.isoformat(), end.isoformat()),
         )
-        return [(ident, day, json.loads(details)["program"]) for ident, day, details in rows]
+        return [(ident, day, cast(str, json.loads(details)["program"])) for ident, day, details in rows]
 
 
-def journal_workouts(root, start, end, *, search="", limit=-1, offset=0):
+def journal_workouts(
+    root: Path, start: date, end: date, *, search: str = "", limit: int = -1, offset: int = 0,
+) -> list[WorkoutLog]:
     with training_database(root) as db:
         clause = ""
         params = [start.isoformat(), end.isoformat()]
         if search:
-            def fold(text):
+            def fold(text: object) -> str:
                 return str(text or "").casefold().replace("ё", "е")
 
             db.create_function("journal_fold", 1, fold, deterministic=True)
@@ -269,29 +280,29 @@ def journal_workouts(root, start, end, *, search="", limit=-1, offset=0):
                 ORDER BY page.date DESC, page.activity_id DESC, sets.position""",
             (*params, limit, offset),
         )
-        logs = {}
+        logs: dict[int, WorkoutLog] = {}
         for ident, day, details, payload in rows:
             if ident not in logs:
-                logs[ident] = {"activity_id": ident, "date": day, "sets": []} | json.loads(details)
+                logs[ident] = cast(WorkoutLog, {"activity_id": ident, "date": day, "sets": []} | json.loads(details))
             if payload is not None:
-                logs[ident]["sets"].append(json.loads(payload))
+                logs[ident]["sets"].append(cast(WorkoutSet, json.loads(payload)))
         return list(logs.values())
 
 
-def previous_workout(root, log):
+def previous_workout(root: Path, log: WorkoutLog) -> tuple[int, str, int] | None:
     if not (program := log.get("program")):
         return None
     with training_database(root) as db:
-        return db.execute(
+        return cast("tuple[int, str, int] | None", db.execute(
             """SELECT activity_id, date, (SELECT count(*) FROM workout_sets WHERE activity_id = workouts.activity_id)
                FROM workouts WHERE (date, activity_id) < (?, ?) AND json_extract(details, '$.program') = ?
                ORDER BY date DESC, activity_id DESC LIMIT 1""",
             (log["date"], log["activity_id"], program),
-        ).fetchone()
+        ).fetchone())
 
 
 @contextmanager
-def _new_file(path, encoding):
+def _new_file(path: Path, encoding: str) -> Iterator[IO[str]]:
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding=encoding, newline="",
@@ -307,6 +318,6 @@ def _new_file(path, encoding):
             temporary.unlink()
 
 
-def write_csv(path, rows):
+def write_csv(path: Path, rows: Iterable[Sequence[object]]) -> None:
     with _new_file(path, "utf-8-sig") as file:
         csv.writer(file).writerows(rows)

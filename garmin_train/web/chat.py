@@ -1,24 +1,27 @@
 from datetime import date
 from functools import partial
+from pathlib import Path
 from secrets import token_urlsafe
 from threading import Lock
 
-from flask import abort, redirect, render_template, request, session, url_for
+from flask import Flask, abort, redirect, render_template, request, session, url_for
+from flask.typing import ResponseReturnValue
 
 from garmin_train.application.chat import chat_plan, read_chat_journal
+from garmin_train.application.ports import Schedule, TrainingHistory
 from garmin_train.repositories import chatgpt, chats
 from garmin_train.web.constants.chat import CHAT_HISTORY_LIMIT, CHAT_MESSAGE_LIMIT
 
 
-def register(app, root, calendar, journal):
+def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistory) -> None:
     chat_lock = Lock()
 
     @app.get("/coach/history")
-    def chat_history():
+    def chat_history() -> str:
         return render_template("chat_history.html", chats=chats.conversations(root))
 
     @app.route("/coach/chat", methods=["GET", "POST"])
-    def coach_chat():
+    def coach_chat() -> ResponseReturnValue:
         if request.method == "POST" and request.form.get("action") == "clear":
             session.pop("chat", None)
             return redirect(url_for("coach_chat"), 303)
@@ -28,7 +31,7 @@ def register(app, root, calendar, journal):
             abort(404)
         draft = request.form.get("message", "").strip()
 
-        def render_chat(error=None, status=200):
+        def render_chat(error: str | None = None, status: int = 200) -> tuple[str, int]:
             return render_template(
                 "coach_chat.html",
                 messages=chat_messages,

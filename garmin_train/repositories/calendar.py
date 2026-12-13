@@ -1,17 +1,21 @@
 import json
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from sqlite3 import Connection
 from tempfile import NamedTemporaryFile
 
 from garmin_train.domain.plan import CalendarConflict, Slot, week_bounds, week_start
+from garmin_train.domain.programs import Exercise
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 from garmin_train.repositories import files
 from garmin_train.repositories.programs import load_counted_program
 
 
-def _read_week(db, monday):
+def _read_week(db: Connection, monday: date) -> tuple[Slot, ...]:
     start, end = week_bounds(monday)
     return tuple(
         Slot(date.fromisoformat(day), program, activity_id, version)
@@ -22,21 +26,21 @@ def _read_week(db, monday):
     )
 
 
-def _linked_activity_ids(db):
+def _linked_activity_ids(db: Connection) -> set[int]:
     return {
         row[0] for row in db.execute("SELECT activity_id FROM calendar_slots WHERE activity_id IS NOT NULL")
     }
 
 
 class Calendar:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path) -> None:
         self.root = root
 
-    def read_schedule(self):
+    def read_schedule(self) -> dict[str, object]:
         path = self.root / "plan.toml"
         return files.read_toml(path) if path.exists() else {}
 
-    def save_schedule(self, days, programs):
+    def save_schedule(self, days: list[str], programs: list[str]) -> None:
         path = self.root / "plan.toml"
         with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.root, delete_on_close=False) as temp:
             for key, values in [("weekdays", days), ("programs", programs)]:
@@ -46,7 +50,7 @@ class Calendar:
             temp.close()
             os.replace(temp.name, path)
 
-    def reference(self, reference, *, from_config=False):
+    def reference(self, reference: str, *, from_config: bool = False) -> str:
         if not isinstance(reference, str) or not reference.strip():
             raise ValueError(tr("A calendar program must be a saved name or a .txt/.toml path."))
         path = Path(reference)
@@ -57,20 +61,20 @@ class Calendar:
             return str(path.absolute())
         return reference
 
-    def load_program(self, reference):
+    def load_program(self, reference: str) -> tuple[str, list[Exercise]]:
         return load_counted_program(self.root, reference)
 
-    def read_workout(self, activity_id):
+    def read_workout(self, activity_id: int) -> WorkoutLog | None:
         return files.read_workout(self.root, activity_id)
 
-    def workout_summaries(self, start, end):
+    def workout_summaries(self, start: date, end: date) -> list[tuple[int, str, str]]:
         return files.workout_summaries(self.root, start, end)
 
-    def workouts(self, start, end):
+    def workouts(self, start: date, end: date) -> list[WorkoutLog]:
         return files.journal_workouts(self.root, start, end)
 
     @contextmanager
-    def _database(self):
+    def _database(self) -> Iterator[Connection]:
         with files.training_database(self.root) as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS calendar_slots (
@@ -92,7 +96,7 @@ class Calendar:
         with self._database() as db:
             return _read_week(db, monday)
 
-    def confirmed_week(self, monday):
+    def confirmed_week(self, monday: date) -> tuple[bool, tuple[Slot, ...]]:
         with self._database() as db:
             slots = _read_week(db, monday)
             confirmed = (
@@ -127,7 +131,7 @@ class Calendar:
             ).fetchone()
         return Slot(date.fromisoformat(row[0]), row[1]) if row else None
 
-    def last_completed_before(self, start):
+    def last_completed_before(self, start: date) -> dict[str, str]:
         with self._database() as db:
             return dict(
                 db.execute(
@@ -136,13 +140,13 @@ class Calendar:
                 )
             )
 
-    def linked_activity_ids(self):
+    def linked_activity_ids(self) -> set[int]:
         with self._database() as db:
             return _linked_activity_ids(db)
 
-    def completion_data(self, start, end):
+    def completion_data(self, start: date, end: date) -> tuple[list[tuple[str, str, str, int | None]], set[int]] | None:
         with self._database() as db:
-            schedule = db.execute(
+            schedule: list[tuple[str, str, str, int | None]] = db.execute(
                 "SELECT day, program, title, activity_id FROM calendar_slots WHERE day BETWEEN ? AND ?",
                 (start.isoformat(), end.isoformat()),
             ).fetchall()
@@ -150,7 +154,7 @@ class Calendar:
                 return None
             return schedule, _linked_activity_ids(db)
 
-    def replace_week(self, start, end, rows):
+    def replace_week(self, start: date, end: date, rows: list[tuple[date, str, str]]) -> None:
         with self._database() as db:
             db.execute(
                 "DELETE FROM calendar_slots WHERE day BETWEEN ? AND ? AND activity_id IS NULL",
@@ -167,11 +171,12 @@ class Calendar:
                 existing = db.execute(
                     "SELECT program FROM calendar_slots WHERE day = ?", (day.isoformat(),)
                 ).fetchone()
+                assert existing is not None  # The insert conflicted with this day in the same transaction.
                 if existing[0] != reference:
                     raise ValueError(tr("Cannot change a completed workout on {day}.", day=day))
             db.execute("INSERT OR IGNORE INTO calendar_weeks (monday) VALUES (?)", (start.isoformat(),))
 
-    def link(self, day, activity_id, activity_day):
+    def link(self, day: date, activity_id: int, activity_day: date) -> None:
         with self._database() as db:
             updated = db.execute(
                 """
@@ -194,7 +199,7 @@ class Calendar:
                 tr("Garmin activity {activity_id} is already linked to a workout.", activity_id=activity_id)
             )
 
-    def move(self, source, target, version):
+    def move(self, source: date, target: date, version: str) -> None:
         with self._database() as db:
             current = db.execute(
                 "SELECT version, activity_id FROM calendar_slots WHERE day = ?",
@@ -215,7 +220,7 @@ class Calendar:
                 "INSERT OR IGNORE INTO calendar_weeks (monday) VALUES (?)", (week_start(source).isoformat(),)
             )
 
-    def unlink(self, day, activity_id, version):
+    def unlink(self, day: date, activity_id: int, version: str) -> None:
         with self._database() as db:
             if not db.execute(
                 """

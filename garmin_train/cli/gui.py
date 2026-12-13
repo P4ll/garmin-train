@@ -1,13 +1,16 @@
+from pathlib import Path
+from typing import cast
+
 import click
-from werkzeug.serving import make_server
+from werkzeug.serving import ThreadedWSGIServer, make_server
 
 from garmin_train.i18n import tr
 from garmin_train.web import create_app
 
 
-def serve(root, port, *, open_browser=False):
+def serve(root: Path, port: int, *, open_browser: bool = False) -> None:
     app = create_app(root)
-    with make_server("127.0.0.1", port, app, threaded=True) as server:
+    with cast(ThreadedWSGIServer, make_server("127.0.0.1", port, app, threaded=True)) as server:
         server.daemon_threads = False  # Finish in-flight Garmin writes on shutdown.
         url = f"http://127.0.0.1:{port}/"
         click.echo(tr("Open {url} in your browser. Press Ctrl+C to stop.", url=url))
@@ -15,7 +18,7 @@ def serve(root, port, *, open_browser=False):
             import webbrowser
 
             @app.post("/stop")
-            def stop():
+            def stop() -> str:
                 server.shutdown()
                 return "Сервер остановлен. Можно закрыть вкладку."
 

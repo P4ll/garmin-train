@@ -1,12 +1,19 @@
 import json
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from hashlib import sha256
 from itertools import groupby
+from pathlib import Path
 from sqlite3 import Error as SQLiteError
+from typing import cast
 
 from garmin_train.domain.activity import (
+    ActivitySets,
+    ActivityState,
+    ExerciseSet,
+    Measurements,
     assign_exercise,
     kg,
     parse_measurements,
@@ -14,10 +21,11 @@ from garmin_train.domain.activity import (
     propose,
     recorded_name,
 )
-from garmin_train.domain.catalog import format_code, normalize
+from garmin_train.domain.catalog import Catalog, format_code, normalize
 from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.domain.programs import Exercise, parse_text_program
 from garmin_train.domain.progress import resolve_exercise
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.repositories import files
 from garmin_train.repositories.editor import editor_history, save_corrections
 from garmin_train.repositories.journal import Journal
@@ -30,17 +38,17 @@ class ProgramPreview:
     name: str
     exercises: list[Exercise]
     assignments: dict[int, int | None]
-    measurements: dict[int, dict[str, int | None]]
+    measurements: dict[int, Measurements]
     skipped: list[tuple[int, int, int]]
 
 
-def editor_version(before, prior, program=None):
+def editor_version(before: ActivityState, prior: WorkoutLog, program: ProgramPreview | None = None) -> str:
     state = before["sets"]["exerciseSets"], before["description"], prior, program
     return sha256(json.dumps(state, sort_keys=True, default=asdict).encode()).hexdigest()
 
 
-def preview_program(root, path, before):
-    source = read_program_source(root, path)
+def preview_program(root: Path, path: Path, before: ActivitySets) -> ProgramPreview:
+    source = read_program_source(root, str(path))
     if isinstance(source, str):
         name, exercises, numbered = parse_text_program(
             source, path.stem, files.read_aliases(root), files.exercise_catalog()
@@ -53,7 +61,7 @@ def preview_program(root, path, before):
     return ProgramPreview(path.name, name, exercises, assignments, measurements, skipped)
 
 
-def submitted_assignments(program, form):
+def submitted_assignments(program: ProgramPreview, form: Mapping[str, str]) -> dict[int, int | None]:
     assignments = {}
     for number, (index, default) in enumerate(program.assignments.items(), 1):
         raw = form.get(f"exercise-{number}", _display(default))
@@ -67,17 +75,23 @@ def submitted_assignments(program, form):
     return assignments
 
 
-def exercise_option(code, catalog):
+def exercise_option(code: str, catalog: Catalog) -> str:
     label = catalog.get(code, {}).get("name_ru")
     return f"{label} · {code}" if label else code
 
 
-def working_fields(rows, catalog, program=None):
+def working_fields(
+    rows: list[ExerciseSet], catalog: Catalog, program: ProgramPreview | None = None
+) -> list[tuple[int, dict[str, str]]]:
     fields = []
     for index, row in enumerate(rows):
         if row["setType"] != ACTIVE_SET:
             continue
-        projected = row | program.measurements[index] if program and index in program.measurements else row
+        projected = (
+            cast(ExerciseSet, row | program.measurements[index])
+            if program and index in program.measurements
+            else row
+        )
         fields.append(
             (
                 index,
@@ -91,16 +105,23 @@ def working_fields(rows, catalog, program=None):
     return fields
 
 
-def _display(value):
+def _display(value: object) -> str:
     return "" if value is None else str(value)
 
 
-def _measurement(form, field, number, displayed, previous):
+def _measurement(form: Mapping[str, str], field: str, number: int, displayed: str, previous: str) -> str:
     current = form.get(f"{field}-{number}", displayed).strip()
     return "." if current == previous else current or "-"
 
 
-def edited_sets(root, rows, fields, form, *, program=None):
+def edited_sets(
+    root: Path,
+    rows: list[ExerciseSet],
+    fields: list[tuple[int, dict[str, str]]],
+    form: Mapping[str, str],
+    *,
+    program: ProgramPreview | None = None,
+) -> list[ExerciseSet]:
     journal = Journal(root)
     draft = rows.copy()
     for number, (index, displayed) in enumerate(fields, 1):
@@ -118,14 +139,21 @@ def edited_sets(root, rows, fields, form, *, program=None):
             reps = _measurement(form, "reps", number, displayed["reps"], _display(row.get("repetitionCount")))
             weight = _measurement(form, "weight", number, displayed["weight"], _display(kg(row.get("weight"))))
             if changes := parse_measurements((reps, weight)):
-                row = row | changes
+                row = cast(ExerciseSet, row | changes)
         except (ValueError, ArithmeticError) as exc:
             raise ValueError(f"Подход {number}: {exc}") from exc
         draft[index] = row
     return draft
 
 
-def _program_suggestion(root, templates, prior, rows, codes, catalog):
+def _program_suggestion(
+    root: Path,
+    templates: dict[str, Path],
+    prior: WorkoutLog,
+    rows: list[ExerciseSet],
+    codes: dict[int, str],
+    catalog: Catalog,
+) -> dict[str, str] | None:
     if not codes:
         return None
     title = normalize(prior.get("program") or "")
@@ -140,7 +168,7 @@ def _program_suggestion(root, templates, prior, rows, codes, catalog):
         same_title = bool(title and title == normalize(preview.name))
         matched = mismatched = 0
         for index, choice in preview.assignments.items():
-            planned = preview.exercises[choice - 1].code
+            planned = preview.exercises[cast(int, choice) - 1].code
             if codes[index] in catalog and planned:
                 if codes[index] == format_code(planned):
                     matched += 1
@@ -157,12 +185,12 @@ def _program_suggestion(root, templates, prior, rows, codes, catalog):
     return suggestion
 
 
-def remember_corrections(root, before, after):
+def remember_corrections(root: Path, before: ActivitySets, after: ActivitySets) -> None:
     """Record confirmed outcomes for known Garmin codes, never for unlabeled sets."""
     old, new = (state["sets"]["exerciseSets"] for state in (before, after))
 
-    def identity(row):
-        return tuple(row.get(key) for key in ("setType", "messageIndex", "startTime", "wktStepIndex"))
+    def identity(row: ExerciseSet) -> tuple[str | None, int | None, str | None, int | None]:
+        return row.get("setType"), row.get("messageIndex"), row.get("startTime"), row.get("wktStepIndex")
 
     if len(old) != len(new) or any(identity(a) != identity(b) for a, b in zip(old, new)):
         return
@@ -180,24 +208,35 @@ def remember_corrections(root, before, after):
         save_corrections(root, (pair for pair in pairs if pair[0] in changed))
 
 
-def _history(root, prior, title, *, suggestions):
+def _history(
+    root: Path, prior: WorkoutLog, title: str, *, suggestions: bool
+) -> tuple[date | None, dict[tuple[str, str], list[tuple[str, str]]], dict[str, str]]:
     log, remembered = editor_history(root, prior, title, suggestions=suggestions)
-    comparisons = defaultdict(list)
+    comparisons: defaultdict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     if not log:
         return None, comparisons, remembered
     keys = log.get("label_keys", ())
     note_only = set(log.get("note_only", ()))
-    for position, (number, name, reps, weight, *_) in enumerate(log["sets"]):
+    for position, (number, label, reps, weight, *_) in enumerate(log["sets"]):
+        name = cast(str | None, label)
         measures = _display(reps), _display(weight)
         comparisons["name", normalize(name or "")].append(measures)
         if number not in note_only:
-            code = format_code(keys[position][2:]) if position < len(keys) and keys[position] else name
+            key = keys[position] if position < len(keys) else None
+            code = format_code(cast(Sequence[str | None], key[2:])) if key else name
             if code:
                 comparisons["code", code].append(measures)
     return date.fromisoformat(log["date"]), comparisons, remembered
 
 
-def review_context(root, prior, rows, fields, program, templates):
+def review_context(
+    root: Path,
+    prior: WorkoutLog,
+    rows: list[ExerciseSet],
+    fields: list[tuple[int, dict[str, str]]],
+    program: ProgramPreview | None,
+    templates: dict[str, Path],
+) -> dict[str, object]:
     catalog = files.exercise_catalog()
     codes = {index: recorded_name(rows[index]) for index, _ in fields}
     title = program.name if program else prior.get("program", "")
@@ -207,21 +246,23 @@ def review_context(root, prior, rows, fields, program, templates):
         # Optional comparison/history should not block a valid Garmin edit.
         previous_day, previous, remembered = None, {}, {}
 
-    def group_key(field):
+    def group_key(field: tuple[int, dict[str, str]]) -> int | str:
         index, _ = field
         choice = program.assignments[index] if program else None
         return choice if choice else codes[index]
 
-    groups, occurrences = [], Counter()
+    groups = []
+    occurrences: Counter[tuple[str, str]] = Counter()
     number = 0
     for key, group in groupby(fields, group_key):
-        exercise = program.exercises[key - 1] if isinstance(key, int) else None
-        if exercise:
+        if isinstance(key, int):
+            exercise = cast(ProgramPreview, program).exercises[key - 1]
             group_name = exercise.name
             match = "name", normalize(exercise.name)
             if match not in previous and exercise.code:
                 match = "code", format_code(exercise.code)
         else:
+            exercise = None
             group_name = catalog.get(key, {}).get("name_ru") or key or "Без метки Garmin"
             match = "code", key
         sets = previous.get(match, ())
@@ -237,9 +278,9 @@ def review_context(root, prior, rows, fields, program, templates):
             elif code not in catalog or code == "UNKNOWN":
                 issues.append("неизвестная метка Garmin")
             elif len(row.get("exercises") or ()) > 1 or any(
-                0 <= ex.get("probability", 100) < 70
+                0 <= confidence < 70
                 for ex in row.get("exercises") or ()
-                if ex.get("probability") is not None
+                if (confidence := ex.get("probability")) is not None
             ):
                 issues.append("неуверенное распознавание")
             if row.get("repetitionCount") in (None, 0):
@@ -247,7 +288,11 @@ def review_context(root, prior, rows, fields, program, templates):
             if exercise and exercise.code and code and code != format_code(exercise.code):
                 issues.append("метка отличается от программы")
             target = remembered.get(code)
-            suggestion = exercise_option(target, catalog) if target != code and target in catalog else None
+            suggestion = (
+                exercise_option(target, catalog)
+                if target is not None and target != code and target in catalog
+                else None
+            )
             if suggestion:
                 issues.append("есть сохранённая замена")
 

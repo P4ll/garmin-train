@@ -1,13 +1,14 @@
 import sys
 
 from garmin_train.i18n import tr
+from garmin_train.repositories.garmin import GarminRepository
 
 
-def report_save(message, *, error=False):
+def report_save(message: str, *, error: bool = False) -> None:
     print(message, file=sys.stderr if error else sys.stdout, flush=True)
 
 
-def latest_activity_id(repository):
+def latest_activity_id(repository: GarminRepository) -> int | None:
     activities = repository.strength_activities(1)
     if activities:
         return int(activities[0]["activityId"])
@@ -15,17 +16,17 @@ def latest_activity_id(repository):
     return None
 
 
-def set_selection(fields, count):
+def set_selection(fields: list[str], count: int) -> tuple[str, set[int], list[str]]:
     end = 1
     while end < len(fields) and (fields[end - 1].endswith(",") or fields[end].startswith(",")):
         end += 1
     target = " ".join(fields[:end])
-    selected = set()
+    selected: set[int] = set()
     for token in target.split(","):
-        first, sep, last = token.partition("-")
+        raw_first, sep, raw_last = token.partition("-")
         try:
-            first = int(first)
-            last = int(last) if sep else first
+            first = int(raw_first)
+            last = int(raw_last) if sep else first
         except ValueError:
             break
         if not 1 <= first <= last <= count:

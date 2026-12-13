@@ -1,8 +1,8 @@
 import os
 import re
 import tomllib
+from collections.abc import Mapping
 from hashlib import sha256
-from itertools import count
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -12,7 +12,7 @@ from garmin_train.repositories import files
 from garmin_train.repositories.constants import storage
 
 
-def parse_program(data, root):
+def parse_program(data: Mapping[str, object], root: Path) -> tuple[str, list[programs.Exercise]]:
     catalog = files.exercise_catalog()
     name, exercises, keys = programs.parse_toml_program(data, catalog)
     if keys:
@@ -20,17 +20,17 @@ def parse_program(data, root):
     return name, exercises
 
 
-def load_versioned_program(path, root):
+def load_versioned_program(path: Path, root: Path) -> tuple[str, list[programs.Exercise], str]:
     data = path.read_bytes()
     name, exercises = parse_program(tomllib.loads(data.decode("utf-8")), root)
     return name, exercises, sha256(data).hexdigest()
 
 
-def load_program(path, root):
+def load_program(path: Path, root: Path) -> tuple[str, list[programs.Exercise]]:
     return parse_program(files.read_toml(path), root)
 
 
-def read_program_source(root, reference):
+def read_program_source(root: Path, reference: str) -> str | tuple[str, list[programs.Exercise]]:
     path = Path(reference)
     match path.suffix.lower():
         case ".txt":
@@ -41,7 +41,7 @@ def read_program_source(root, reference):
             return files.read_saved_program(reference)
 
 
-def load_counted_program(root, reference):
+def load_counted_program(root: Path, reference: str) -> tuple[str, list[programs.Exercise]]:
     source = read_program_source(root, reference)
     if not isinstance(source, str):
         return source
@@ -57,7 +57,7 @@ def load_counted_program(root, reference):
     return name, exercises
 
 
-def convert_program(root, source, destination):
+def convert_program(root: Path, source: Path, destination: Path) -> None:
     match source.suffix.lower(), destination.suffix.lower():
         case ".txt", ".toml":
             text = files.read_text_program(source)
@@ -75,14 +75,14 @@ def convert_program(root, source, destination):
     files.write_program(destination, output)
 
 
-def _directory(root):
+def _directory(root: Path) -> Path | None:
     path = root.resolve() / "programs"
     if path.is_symlink() or path == storage.PROGRAMS_DIR.resolve():
         return None
     return path
 
 
-def user_programs(root):
+def user_programs(root: Path) -> dict[str, Path]:
     directory = _directory(root)
     if directory is None or not directory.is_dir():
         return {}
@@ -97,7 +97,7 @@ def user_programs(root):
     }
 
 
-def _new_path(directory, name):
+def _new_path(directory: Path, name: str) -> Path:
     stem = re.sub(r"[^a-zа-яё0-9_-]+", "-", name.casefold()).strip("_-")[:64] or "program"
     if re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[0-9]", stem):
         stem = f"program-{stem}"
@@ -105,23 +105,26 @@ def _new_path(directory, name):
         f"{Path(filename).stem.casefold()}.toml" for filename in files.program_template_paths()
     }
     filename = f"{stem}.toml"
-    for number in count(2):
-        if filename not in occupied:
-            return directory / filename
+    number = 2
+    while filename in occupied:
         suffix = f"-{number}"
         filename = f"{stem[: 64 - len(suffix)]}{suffix}.toml"
+        number += 1
+    return directory / filename
 
 
-def save_program(root, filename, version, name, exercises):
+def save_program(
+    root: Path, filename: str | None, version: str | None, name: str, exercises: list[programs.Exercise],
+) -> str | None:
     text = programs.format_toml(name, exercises)
     with files.file_lock(root / ".programs.lock"):
         if (directory := _directory(root)) is None:
             raise OSError("Папка программ должна находиться в локальном хранилище.")
         directory.mkdir(mode=0o700, exist_ok=True)
         if not filename:
-            path = _new_path(directory, name)
-            files.write_program(path, text)
-            return path.name
+            new_path = _new_path(directory, name)
+            files.write_program(new_path, text)
+            return new_path.name
         path = user_programs(root).get(filename)
         if path is None or sha256(path.read_bytes()).hexdigest() != version:
             return None

@@ -2,18 +2,30 @@ from datetime import date
 from hashlib import sha256
 from json import dumps
 from pathlib import Path
+from typing import cast
 
-from flask import Response, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    Response,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask.typing import ResponseReturnValue
 
+from garmin_train.application.ports import Schedule, TrainingHistory
 from garmin_train.application.training import gym_workout
 from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 from garmin_train.repositories.watch import watch_program
 from garmin_train.web.common import connect_garmin, parse_day
 
 
-def register(app, root, calendar, journal):
+def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistory) -> None:
     @app.route("/gym", methods=["GET", "POST"])
-    def gym():
+    def gym() -> ResponseReturnValue:
         today = date.today()
         day = parse_day(request.args.get("day", str(today)))
         title, blocks, confirmed = gym_workout(calendar, journal, day, today)
@@ -43,7 +55,7 @@ def register(app, root, calendar, journal):
             return redirect(url_for("gym", day=day), 303)
         context = {"title": title, "blocks": blocks, "day": day, "confirmed": confirmed, "version": version}
         if request.args.get("offline") == "1":
-            static = Path(app.static_folder)
+            static = Path(cast(str, app.static_folder))
             html = render_template(
                 "gym_offline.html",
                 **context,

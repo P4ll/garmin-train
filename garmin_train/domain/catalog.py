@@ -1,4 +1,5 @@
 import re
+from collections.abc import Mapping, Sequence
 from functools import cache
 from itertools import chain
 
@@ -7,16 +8,22 @@ from rapidfuzz.distance import DamerauLevenshtein
 from garmin_train.domain.constants.catalog import MUSCLES
 from garmin_train.i18n import language, tr
 
+type ExerciseCode = tuple[str, str | None]
+type Catalog = Mapping[str, Mapping[str, str]]
+type CatalogRow = tuple[str, str, str, str, str, str, str]
+type _Rank = tuple[int, int]
+type _Match = tuple[Mapping[str, str], list[str], str, _Rank]
 
-def normalize(name):
+
+def normalize(name: str) -> str:
     return re.sub(r"[\W_]+", " ", name.casefold().replace("ё", "е")).strip()
 
 
-def format_code(code):
+def format_code(code: Sequence[str | None]) -> str:
     return "/".join(filter(None, code))
 
 
-def parse_code(raw, where, catalog):
+def parse_code(raw: object, where: str, catalog: Catalog) -> ExerciseCode:
     if not isinstance(raw, str):
         raise ValueError(tr("{where}: the Garmin code must be a string.", where=where))
     category, _, variant = raw.partition("/")
@@ -26,7 +33,7 @@ def parse_code(raw, where, catalog):
     return category, variant if "/" in code else None
 
 
-def _match_rank(label, query, terms):
+def _match_rank(label: str, query: str, terms: Sequence[tuple[str, int]]) -> _Rank | None:
     if label == query:
         return 0, 0
     if label.startswith(query) or f" {query}" in label:
@@ -52,7 +59,9 @@ def _match_rank(label, query, terms):
     return 2 + edits, len(label)
 
 
-def catalog_rows(query, muscle, sort, aliases, catalog):
+def catalog_rows(
+    query: str, muscle: str | None, sort: str, aliases: Mapping[str, str], catalog: Catalog
+) -> list[CatalogRow]:
     name_key = "name_ru" if language.get() == "ru" else "garmin_en"
     labels = {code: tr(label) for code, label in MUSCLES.items()}
     query = normalize(query)
@@ -74,28 +83,29 @@ def catalog_rows(query, muscle, sort, aliases, catalog):
     terms = [(term, min(2, len(term) // 4)) for term in query.split()]
 
     @cache
-    def rank_name(name):
+    def rank_name(name: str) -> _Rank | None:
         return _match_rank(normalize(name), query, terms)
 
-    saved_matches = {}
+    saved_matches: dict[str, list[str]] = {}
     if query:
         for alias, code in aliases.items():
             if rank_name(alias) is not None:
                 code = format_code(parse_code(code, alias, catalog))
                 saved_matches.setdefault(code, []).append(alias)
 
-    matches = []
+    matches: list[_Match] = []
     for row in catalog.values():
         primary = row["primary"].split("|") if row["primary"] else []
         if muscle and muscle not in primary:
             continue
-        rank, alias_text = (0, 0), ""
+        rank: _Rank | None = (0, 0)
+        alias_text = ""
         if query:
             rank = min(
                 filter(None, (rank_name(row[key]) for key in ("code", "name_ru", "garmin_ru", "garmin_en"))),
                 default=None,
             )
-            found = {}
+            found: dict[str, str] = {}
             for alias in chain(row["aliases"].split("|"), saved_matches.get(row["code"], ())):
                 alias_rank = rank_name(alias)
                 if alias_rank is None:
@@ -103,14 +113,13 @@ def catalog_rows(query, muscle, sort, aliases, catalog):
                 if rank is None or alias_rank < rank:
                     rank = alias_rank
                 found.setdefault(normalize(alias), alias)
-            if rank is None:
-                continue
             if found:
                 found.pop(normalize(row[name_key]), None)
                 alias_text = "; ".join(found.values())
-        matches.append((row, primary, alias_text, rank))
+        if rank is not None:
+            matches.append((row, primary, alias_text, rank))
 
-    def sort_key(item):
+    def sort_key(item: _Match) -> tuple[bool, str | _Rank, str, str] | tuple[str, str]:
         row, primary, _, rank = item
         name = normalize(row[name_key])
         if sort == "muscle":

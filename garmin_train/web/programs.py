@@ -1,11 +1,16 @@
 import json
 import re
+from collections.abc import Iterator, Sequence
 from decimal import Decimal, InvalidOperation
 from itertools import groupby
+from pathlib import Path
+from typing import TypedDict, cast
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
 
 from garmin_train.domain.catalog import format_code
+from garmin_train.domain.programs import Exercise
 from garmin_train.i18n import tr
 from garmin_train.repositories import files
 from garmin_train.repositories.programs import (
@@ -18,16 +23,24 @@ from garmin_train.repositories.programs import (
 from garmin_train.web.constants.programs import MAX_EXERCISES, MAX_SETS
 
 
-def _measurements(row):
+class _DraftRow(TypedDict):
+    name: str
+    code: str
+    rest: str
+    sets: list[list[str]]
+
+
+def _measurements(row: dict[str, int | None]) -> list[str]:
     reps = weight = ""
     if "repetitionCount" in row:
         reps = "-" if row["repetitionCount"] is None else str(row["repetitionCount"])
     if "weight" in row:
-        weight = "-" if row["weight"] == -1 else str(row["weight"] / 1000)
+        raw_weight = cast(int, row["weight"])
+        weight = "-" if raw_weight == -1 else str(raw_weight / 1000)
     return [reps, weight]
 
 
-def _draft(exercises):
+def _draft(exercises: Sequence[Exercise]) -> list[_DraftRow]:
     return [
         {
             "name": exercise.name,
@@ -35,13 +48,13 @@ def _draft(exercises):
             "rest": "" if exercise.rest_seconds is None else str(exercise.rest_seconds),
             "sets": [_measurements(row) for row in exercise.measurements]
             if exercise.measurements
-            else [["", ""] for _ in range(exercise.count)],
+            else [["", ""] for _ in range(cast(int, exercise.count))],
         }
         for exercise in exercises
     ]
 
 
-def _journal_draft(root, activity_id):
+def _journal_draft(root: Path, activity_id: str) -> tuple[str, list[_DraftRow]]:
     if not re.fullmatch(r"[0-9]{1,19}", activity_id) or not 0 < int(activity_id) < 2**63:
         abort(404)
     if (log := files.read_workout(root, int(activity_id))) is None:
@@ -49,13 +62,14 @@ def _journal_draft(root, activity_id):
     catalog = files.exercise_catalog()
     note_only, keys = set(log.get("note_only") or ()), log.get("label_keys") or ()
 
-    def rows():
-        for index, (number, label, reps, weight, _) in enumerate(log["sets"]):
+    def rows() -> Iterator[tuple[tuple[str, str], list[str]]]:
+        for index, (number, raw_label, reps, weight, _) in enumerate(log["sets"]):
+            label = cast(str, raw_label)
             code = label if label in catalog else "-"
             if number in note_only:
                 code = "-"
-            elif code == "-" and index < len(keys) and keys[index]:
-                recorded = format_code(keys[index][2:])
+            elif code == "-" and index < len(keys) and (key := keys[index]):
+                recorded = format_code(cast(Sequence[str | None], key[2:]))
                 if recorded in catalog:
                     code = recorded
             if label == code and code in catalog:
@@ -68,26 +82,26 @@ def _journal_draft(root, activity_id):
                 ],
             )
 
-    exercises = [
+    exercises: list[_DraftRow] = [
         {"name": name, "code": code, "rest": "", "sets": [values for _, values in group]}
         for (name, code), group in groupby(rows(), key=lambda row: row[0])
     ]
     return log.get("program") or f"Тренировка {log['date']}", exercises
 
 
-def _text(value, limit):
+def _text(value: object, limit: int) -> bool:
     return isinstance(value, str) and len(value) <= limit and not re.search(r"[\ud800-\udfff]", value)
 
 
-def _read_draft(raw):
+def _read_draft(raw: str) -> list[_DraftRow]:
     try:
-        rows = json.loads(raw)
+        rows: object = json.loads(raw)
     except (ValueError, RecursionError):
         rows = None
     error = "Не удалось прочитать черновик упражнений."
     if not isinstance(rows, list) or len(rows) > MAX_EXERCISES:
         raise ValueError(error)
-    for row in rows:
+    for row in cast(list[object], rows):
         if (
             not isinstance(row, dict)
             or not _text(row.get("name"), 200)
@@ -101,11 +115,11 @@ def _read_draft(raw):
         for pair in sets:
             if not isinstance(pair, list) or len(pair) != 2 or not all(_text(value, 40) for value in pair):
                 raise ValueError(error)
-    return rows
+    return cast(list[_DraftRow], rows)
 
 
-def _entry(row, number):
-    entry = {"name": row["name"].strip(), "garmin": row["code"], "sets": len(row["sets"])}
+def _entry(row: _DraftRow, number: int) -> dict[str, object]:
+    entry: dict[str, object] = {"name": row["name"].strip(), "garmin": row["code"], "sets": len(row["sets"])}
     if rest := row["rest"].strip():
         if not re.fullmatch(r"[0-9]+", rest):
             raise ValueError(f"Упражнение {number}: отдых должен быть целым числом секунд от 0.")
@@ -126,8 +140,17 @@ def _entry(row, number):
     return entry | {"reps": reps, "weight_kg": weights}
 
 
-def register(app, root):
-    def builder(name="", rows=(), *, filename=None, version="", error=None, source=None, status=200):
+def register(app: Flask, root: Path) -> None:
+    def builder(
+        name: str = "",
+        rows: Sequence[_DraftRow] = (),
+        *,
+        filename: str | None = None,
+        version: str = "",
+        error: str | None = None,
+        source: str | None = None,
+        status: int = 200,
+    ) -> tuple[str, int]:
         if len(rows) > MAX_EXERCISES or any(len(row["sets"]) > MAX_SETS for row in rows):
             raise ValueError("В конструкторе доступно до 100 упражнений и до 100 подходов на упражнение.")
         return render_template(
@@ -143,9 +166,9 @@ def register(app, root):
             max_exercises=MAX_EXERCISES,
         ), status
 
-    def save(filename=None):
+    def save(filename: str | None = None) -> ResponseReturnValue:
         name, version = request.form.get("name", ""), request.form.get("version", "")
-        rows = ()
+        rows: Sequence[_DraftRow] = ()
         try:
             rows = _read_draft(request.form.get("exercises", ""))
             if not _text(name, 160) or not name.strip() or len(name.splitlines()) != 1:
@@ -172,8 +195,8 @@ def register(app, root):
         return redirect(url_for("programs_list"), 303)
 
     @app.get("/programs")
-    def programs_list():
-        def summaries(paths):
+    def programs_list() -> str:
+        def summaries(paths: dict[str, Path]) -> Iterator[tuple[str, str, int | None]]:
             for filename, path in paths.items():
                 try:
                     name, exercises = load_counted_program(root, str(path))
@@ -189,7 +212,7 @@ def register(app, root):
         )
 
     @app.route("/programs/new", methods=["GET", "POST"])
-    def program_new():
+    def program_new() -> ResponseReturnValue:
         if request.method == "POST":
             return save()
         if (activity_id := request.args.get("activity_id")) is not None:
@@ -198,7 +221,7 @@ def register(app, root):
         return builder()
 
     @app.route("/programs/<filename>/edit", methods=["GET", "POST"])
-    def program_edit(filename):
+    def program_edit(filename: str) -> ResponseReturnValue:
         if (path := user_programs(root).get(filename)) is None:
             abort(404)
         if request.method == "POST":
@@ -207,7 +230,7 @@ def register(app, root):
         return builder(name, _draft(exercises), filename=filename, version=version)
 
     @app.get("/programs/<filename>/duplicate")
-    def program_duplicate(filename):
+    def program_duplicate(filename: str) -> tuple[str, int]:
         templates = files.program_template_paths() | user_programs(root)
         if (path := templates.get(filename)) is None:
             abort(404)

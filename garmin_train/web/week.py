@@ -1,25 +1,30 @@
 from collections import defaultdict
 from datetime import date, timedelta
 from math import isfinite
+from pathlib import Path
+from typing import cast
 
-from flask import flash, redirect, render_template, request, session, url_for
+from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask.typing import ResponseReturnValue
 
 from garmin_train.application import plan
 from garmin_train.application.training import prescription, upcoming_workout
-from garmin_train.domain.coach import set_targets
+from garmin_train.domain.coach import Recommendation, set_targets
 from garmin_train.domain.plan import Slot, week_start
 from garmin_train.domain.programs import program_name
 from garmin_train.repositories import files, preferences
+from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.constants.garmin import TOKEN_FILE
+from garmin_train.repositories.journal import Journal
 from garmin_train.repositories.programs import user_programs
 from garmin_train.web.common import parse_day
 
 
-def _week_days(monday):
+def _week_days(monday: date) -> list[date]:
     return [monday + timedelta(days=offset) for offset in range(7)]
 
 
-def _programs(root, calendar, slots):
+def _programs(root: Path, calendar: Calendar, slots: tuple[Slot, ...]) -> dict[str, str]:
     _, programs = plan.calendar_defaults(calendar)
     for path in user_programs(root).values():
         reference = str(path)
@@ -29,9 +34,9 @@ def _programs(root, calendar, slots):
     return programs
 
 
-def register(app, root, calendar, journal):
+def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> None:
     @app.get("/")
-    def home():
+    def home() -> str:
         if "week" in request.args or "day" in request.args:
             return index()
         today = date.today()
@@ -42,8 +47,11 @@ def register(app, root, calendar, journal):
         volume = sum(
             reps * weight
             for log in week_logs
-            for _, _, reps, weight, _ in log["sets"]
-            if reps and reps > 0 and weight is not None and weight >= 0
+            for _, _, raw_reps, raw_weight, _ in log["sets"]
+            if (reps := cast("float | None", raw_reps))
+            and reps > 0
+            and (weight := cast("float | None", raw_weight)) is not None
+            and weight >= 0
         )
         focus, confirmed = upcoming_workout(calendar, today)
         title, exercises = calendar.load_program(focus.program) if focus else (None, ())
@@ -66,12 +74,12 @@ def register(app, root, calendar, journal):
         )
 
     @app.get("/calendar")
-    def index():
+    def index() -> str:
         today = date.today()
         reference = parse_day(value) if (value := request.args.get("week")) else None
         monday, confirmed, slots = plan.calendar_view(calendar, reference, today)
         days = _week_days(monday)
-        recorded = defaultdict(list)
+        recorded: defaultdict[date, list[tuple[int, str]]] = defaultdict(list)
         if monday <= today:
             for activity_id, day, name in calendar.workout_summaries(monday, min(days[-1], today)):
                 recorded[date.fromisoformat(day)].append((activity_id, name))
@@ -99,7 +107,10 @@ def register(app, root, calendar, journal):
         show_upcoming = days[-1] >= today and (focus is None or (focus_proposed and not requested))
         if show_upcoming and (upcoming := calendar.next_slot(today)):
             focus, focus_proposed = upcoming, False
-        title, recommendations, steps, coach_error = None, [], {}, None
+        title: str | None = None
+        recommendations: list[Recommendation] = []
+        steps: dict[int, float] = {}
+        coach_error: str | None = None
         targets = {}
         if focus:
             try:
@@ -138,7 +149,7 @@ def register(app, root, calendar, journal):
         )
 
     @app.post("/week")
-    def save_week():
+    def save_week() -> ResponseReturnValue:
         monday = week_start(parse_day(request.form.get("week", "")))
         slots = calendar.week(monday)
         programs = _programs(root, calendar, slots)
@@ -158,7 +169,7 @@ def register(app, root, calendar, journal):
         return redirect(url_for("index", week=monday), 303)
 
     @app.post("/link")
-    def link_workout():
+    def link_workout() -> ResponseReturnValue:
         planned = parse_day(request.form.get("day", ""))
         try:
             activity = int(request.form.get("activity", ""))
@@ -169,7 +180,7 @@ def register(app, root, calendar, journal):
         return redirect(url_for("index", week=week_start(planned)), 303)
 
     @app.post("/steps")
-    def save_steps():
+    def save_steps() -> ResponseReturnValue:
         day = parse_day(request.form.get("day", ""))
         reference = request.form.get("program", "")
         monday, _, slots = plan.calendar_view(calendar, day, date.today())

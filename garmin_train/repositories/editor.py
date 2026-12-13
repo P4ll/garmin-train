@@ -1,9 +1,13 @@
 import json
+from collections.abc import Iterable
+from pathlib import Path
+from typing import cast
 
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.repositories.files import training_database
 
 
-def save_corrections(root, pairs):
+def save_corrections(root: Path, pairs: Iterable[tuple[str, str]]) -> None:
     with training_database(root) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS editor_corrections (
             source TEXT NOT NULL,
@@ -13,7 +17,9 @@ def save_corrections(root, pairs):
         db.executemany("INSERT OR IGNORE INTO editor_corrections (source, target) VALUES (?, ?)", pairs)
 
 
-def editor_history(root, prior, title, *, suggestions):
+def editor_history(
+    root: Path, prior: WorkoutLog, title: str, *, suggestions: bool
+) -> tuple[WorkoutLog | None, dict[str, str]]:
     with training_database(root) as db:
         previous = db.execute(
             """SELECT activity_id, date, details FROM workouts
@@ -27,7 +33,11 @@ def editor_history(root, prior, title, *, suggestions):
             sets = db.execute(
                 "SELECT payload FROM workout_sets WHERE activity_id = ? ORDER BY position", (ident,)
             )
-            log = {"date": day, "sets": [json.loads(row[0]) for row in sets]} | json.loads(details)
+            log = cast(
+                WorkoutLog,
+                {"activity_id": ident, "date": day, "sets": [json.loads(row[0]) for row in sets]}
+                | json.loads(details),
+            )
         remembered = {}
         if (
             suggestions

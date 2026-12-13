@@ -1,6 +1,9 @@
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from typing import cast
 
 from garmin_train.domain.activity import valid_activity_id
 from garmin_train.domain.catalog import normalize
@@ -31,7 +34,7 @@ def week_bounds(monday: date) -> tuple[date, date]:
     return monday, monday + timedelta(days=6)
 
 
-def schedule_defaults(config):
+def schedule_defaults(config: Mapping[str, object]) -> tuple[list[int], list[str]]:
     if unknown := config.keys() - {"weekdays", "programs"}:
         raise ValueError(tr("Unknown plan.toml fields: {fields}.", fields=", ".join(sorted(unknown))))
     days = config.get("weekdays", DEFAULT_DAYS)
@@ -45,18 +48,24 @@ def schedule_defaults(config):
     programs = config.get("programs", DEFAULT_PROGRAMS)
     if not isinstance(programs, list) or not programs:
         raise ValueError(tr("plan.toml programs must be a non-empty list of program references."))
-    return sorted(WEEKDAYS.index(day) for day in days), programs
+    return sorted(WEEKDAYS.index(day) for day in cast(list[str], days)), cast(list[str], programs)
 
 
-def proposed_slots(monday, days, templates, last_done) -> tuple[Slot, ...]:
+def proposed_slots(
+    monday: date, days: Iterable[int], templates: Iterable[str], last_done: Mapping[str, str]
+) -> tuple[Slot, ...]:
     programs = sorted(templates, key=lambda program: last_done.get(program, ""))
     return tuple(
         Slot(monday + timedelta(days=offset), programs[i % len(programs)]) for i, offset in enumerate(days)
     )
 
 
-def match_completions(schedule, linked, workouts) -> dict[date, int]:
-    names = defaultdict(set)
+def match_completions(
+    schedule: Iterable[tuple[str, str, str, int | None]],
+    linked: AbstractSet[int],
+    workouts: Iterable[tuple[int, str, str]],
+) -> dict[date, int]:
+    names: defaultdict[str, set[str]] = defaultdict(set)
     pending = {}
     for day, program, title, activity_id in schedule:
         names[normalize(program_name(program))].add(program)
@@ -64,7 +73,7 @@ def match_completions(schedule, linked, workouts) -> dict[date, int]:
         if activity_id is None:
             pending[day] = program
 
-    candidates = defaultdict(list)
+    candidates: defaultdict[str, list[int]] = defaultdict(list)
     for activity_id, day, title in workouts:
         if day not in pending or not valid_activity_id(activity_id) or activity_id in linked:
             continue

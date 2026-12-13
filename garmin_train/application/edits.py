@@ -1,7 +1,14 @@
+from collections.abc import Container, Iterable, Mapping
+from datetime import date
+from pathlib import Path
+from typing import Protocol, cast
 from uuid import uuid4
 
 from garmin_train.application.ports import ActivityEditor, EditJournal
 from garmin_train.domain.activity import (
+    ActivityState,
+    ExerciseSet,
+    SnapshotRow,
     kg,
     note_set_names,
     number_or_none,
@@ -10,11 +17,17 @@ from garmin_train.domain.activity import (
     snapshot_values,
     without_note_sets,
 )
+from garmin_train.domain.catalog import Catalog
 from garmin_train.domain.constants.activity import ACTIVE_SET
+from garmin_train.domain.workout import StoredLabelKey, WorkoutLog, WorkoutSet
 from garmin_train.i18n import terminal_text, tr
 
 
-def check_current(latest, before):
+class SaveReporter(Protocol):
+    def __call__(self, message: str, /, *, error: bool = False) -> None: ...
+
+
+def check_current(latest: ActivityState, before: ActivityState) -> None:
     if (
         latest["sets"]["exerciseSets"] != before["sets"]["exerciseSets"]
         or latest["description"] != before["description"]
@@ -22,14 +35,16 @@ def check_current(latest, before):
         raise ValueError(tr("The workout changed during preview. Open it again."))
 
 
-def write_changes(repository, activity_id, before, after):
+def write_changes(
+    repository: ActivityEditor, activity_id: int, before: ActivityState, after: ActivityState
+) -> None:
     if before["sets"]["exerciseSets"] != after["sets"]["exerciseSets"]:
         repository.save_sets(activity_id, after["sets"])
     if before["description"] != after["description"]:
         repository.save_description(activity_id, after["description"])
 
 
-def check_saved(saved, after):
+def check_saved(saved: ActivityState, after: ActivityState) -> None:
     error = "Garmin did not confirm the changes. Check the activity and the backup."
     try:
         matches = (
@@ -41,12 +56,13 @@ def check_saved(saved, after):
         raise ValueError(tr(error))
 
 
-def validated_set_values(state):
+def validated_set_values(state: ActivityState) -> list[SnapshotRow]:
     rows = state["sets"]["exerciseSets"]
     if not isinstance(rows, list):
         raise ValueError("Invalid workout snapshot")
     for row in rows:
-        if not all(number_or_none(row.get(field)) for field in ("repetitionCount", "weight")):
+        fields: Mapping[str, object] = row
+        if not all(number_or_none(fields.get(field)) for field in ("repetitionCount", "weight")):
             raise ValueError("Invalid recorded measurements")
         exercises = row.get("exercises")
         if exercises is not None and (
@@ -57,14 +73,14 @@ def validated_set_values(state):
                     for field in ("category", "name")
                 )
                 or not number_or_none(ex.get("probability"))
-                for ex in exercises
+                for ex in cast("list[Mapping[str, object]]", exercises)
             )
         ):
             raise ValueError("Invalid recorded exercises")
     return snapshot_values(state)
 
 
-def _recovery_status(actual, before, after):
+def _recovery_status(actual: object, before: object, after: object) -> str:
     if actual == before:
         return tr("unchanged")
     if actual == after:
@@ -72,7 +88,14 @@ def _recovery_status(actual, before, after):
     return tr("unknown")
 
 
-def _report_recovery(journal, backup, actual, before, after, report):
+def _report_recovery(
+    journal: EditJournal,
+    backup: Path,
+    actual: ActivityState | None,
+    before: ActivityState,
+    after: ActivityState,
+    report: SaveReporter,
+) -> None:
     sets = note = tr("unknown")
     if isinstance(actual, dict):
         try:
@@ -86,10 +109,21 @@ def _report_recovery(journal, backup, actual, before, after, report):
     report(tr("Restore with: {command}", command=journal.restore_command(backup)), error=True)
 
 
-def _workout_log(activity_id, actual, revision, day, program, names, program_from_garmin, retained_note_only):
+def _workout_log(
+    activity_id: int,
+    actual: ActivityState,
+    revision: str,
+    day: date,
+    program: str,
+    names: Iterable[str],
+    program_from_garmin: bool,
+    retained_note_only: Container[int],
+) -> WorkoutLog:
     rows = (row for row in actual["sets"]["exerciseSets"] if row["setType"] == ACTIVE_SET)
     note_names = note_set_names(actual["description"])
-    sets, label_keys, note_only = [], [], []
+    sets: list[WorkoutSet] = []
+    label_keys: list[StoredLabelKey | None] = []
+    note_only: list[int] = []
     for number, (name, row) in enumerate(zip(names, rows, strict=True), 1):
         if note_names and (note_name := note_names.get(str(number))) is not None:
             name = note_name
@@ -98,7 +132,7 @@ def _workout_log(activity_id, actual, revision, day, program, names, program_fro
             note_only.append(number)
         sets.append([number, name, row.get("repetitionCount"), kg(row.get("weight")), row.get("duration")])
         label_keys.append(set_label_key(row))
-    log = {
+    log: WorkoutLog = {
         "date": day.isoformat(),
         "program": program,
         "activity_id": activity_id,
@@ -116,20 +150,27 @@ def _workout_log(activity_id, actual, revision, day, program, names, program_fro
 def save_update(
     repository: ActivityEditor,
     journal: EditJournal,
-    activity_id,
-    before,
-    after,
+    activity_id: int,
+    before: ActivityState,
+    after: ActivityState,
     *,
-    day,
-    program,
-    names,
-    prior,
-    report,
-    alias_updates=None,
-    program_from_garmin=False,
-    retained_note_only=(),
-):
-    errors = (ValueError, OSError, KeyError, KeyboardInterrupt, *journal.errors, *repository.errors)
+    day: date,
+    program: str,
+    names: Iterable[str],
+    prior: WorkoutLog | None,
+    report: SaveReporter,
+    alias_updates: dict[str, str] | None = None,
+    program_from_garmin: bool = False,
+    retained_note_only: Container[int] = (),
+) -> None:
+    errors: tuple[type[BaseException], ...] = (
+        ValueError,
+        OSError,
+        KeyError,
+        KeyboardInterrupt,
+        *journal.errors,
+        *repository.errors,
+    )
     with journal.lock(activity_id):
         if journal.read(activity_id) != prior:
             raise ValueError(tr("The local workout log changed during preview. Open the workout again."))
@@ -163,15 +204,22 @@ def save_update(
     report(tr("Garmin confirmed the update: {url}", url=url))
 
 
-def recorded_label(row, key, catalog):
+def recorded_label(row: ExerciseSet, key: str, catalog: Catalog) -> str:
     code = recorded_name(row)
     entry = catalog.get(code)
     return entry[key] if entry else code
 
 
 def save_recorded_edits(
-    repository: ActivityEditor, journal: EditJournal, activity_id, workout, rows, prior, *, report
-):
+    repository: ActivityEditor,
+    journal: EditJournal,
+    activity_id: int,
+    workout: tuple[str, date, ActivityState],
+    rows: list[ExerciseSet],
+    prior: WorkoutLog | None,
+    *,
+    report: SaveReporter,
+) -> bool:
     title, day, before = workout
     original = before["sets"]["exerciseSets"]
     if rows == original:
@@ -183,10 +231,17 @@ def save_recorded_edits(
         if rows[i] is not original[i] and recorded_name(rows[i]) != recorded_name(original[i])
     }
     description = without_note_sets(before["description"], relabelled)
-    after = {"sets": before["sets"] | {"exerciseSets": rows}, "description": description}
-    program_from_garmin = prior is None or "program" not in prior or prior.get("program_from_garmin", False)
-    program = title if program_from_garmin else prior["program"]
-    previous = {}
+    after: ActivityState = {
+        "sets": before["sets"] | {"exerciseSets": rows},
+        "description": description,
+    }
+    if program_from_garmin := (
+        prior is None or "program" not in prior or prior.get("program_from_garmin", False)
+    ):
+        program = title
+    else:
+        program = prior["program"]
+    previous: dict[tuple[int | str | None, ...] | None, WorkoutSet] = {}
     if prior is not None and "label_keys" in prior:
         previous = {
             tuple(key): row
@@ -198,7 +253,7 @@ def save_recorded_edits(
     for number, i in enumerate(active, 1):
         saved = previous.get(set_label_key(rows[i])) if previous and number not in relabelled else None
         if saved and saved[1]:
-            names.append(saved[1])
+            names.append(cast("str", saved[1]))
             if saved[0] in old_note_only:
                 retained_note_only.add(number)
         else:

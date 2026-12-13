@@ -1,4 +1,7 @@
+from collections.abc import Callable, Mapping
 from datetime import date
+from pathlib import Path
+from typing import cast
 
 from garmin_train.application.edits import (
     check_current,
@@ -8,16 +11,21 @@ from garmin_train.application.edits import (
 )
 from garmin_train.application.ports import ActivityEditor, EditJournal
 from garmin_train.domain.activity import (
+    ActivityState,
+    ExerciseSet,
+    RecordedExercise,
+    SnapshotRow,
     exercise_code,
     kg,
     number_or_none,
     snapshot_values,
 )
 from garmin_train.domain.constants.activity import ACTIVE_SET
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 
 
-def _validate_prior(prior, activity_id):
+def _validate_prior(prior: WorkoutLog | None, activity_id: int) -> None:
     if prior is None:
         return
     if (
@@ -60,19 +68,24 @@ def _validate_prior(prior, activity_id):
         raise ValueError("Invalid workout program source")
 
 
-def _backup_values(state):
+def _backup_values(state: ActivityState) -> list[SnapshotRow]:
     if not isinstance(state["description"], str):
         raise ValueError("Invalid workout snapshot")
     return validated_set_values(state)
 
 
-def _validate_backup(backup):
-    activity_id = backup.get("activity_id") if isinstance(backup, dict) else None
+def _validate_backup(
+    backup: object,
+) -> tuple[int, ActivityState, ActivityState, WorkoutLog | None, str | None, list[SnapshotRow], list[SnapshotRow]]:
+    data = cast("Mapping[str, object]", backup)
+    activity_id = data.get("activity_id") if isinstance(backup, dict) else None
     if type(activity_id) is not int or activity_id < 1:
         raise ValueError(tr("Invalid activity ID in the backup."))
     try:
-        before, after, prior = backup["before"], backup["after"], backup["prior"]
-        revision = backup.get("revision")
+        before = cast("ActivityState", data["before"])
+        after = cast("ActivityState", data["after"])
+        prior = cast("WorkoutLog | None", data["prior"])
+        revision = data.get("revision")
         if revision is not None and not isinstance(revision, str):
             raise ValueError("Invalid backup revision")
         before_values, after_values = _backup_values(before), _backup_values(after)
@@ -87,14 +100,16 @@ def _validate_backup(backup):
     return activity_id, before, after, prior, revision, before_values, after_values
 
 
-def _exercise_values(row):
+def _exercise_values(row: ExerciseSet) -> list[RecordedExercise]:
     return [exercise | {"name": exercise_code(exercise)[1]} for exercise in row.get("exercises") or []]
 
 
-def _restore_state(current, before, after, conflict):
+def _restore_state(
+    current: ActivityState, before: ActivityState, after: ActivityState, conflict: str
+) -> ActivityState:
     sets = current["sets"]
     rows = []
-    fields = (
+    fields: tuple[tuple[str, Callable[[ExerciseSet], object]], ...] = (
         ("repetitionCount", lambda item: item.get("repetitionCount")),
         ("weight", lambda item: kg(item.get("weight"))),
         ("exercises", _exercise_values),
@@ -117,17 +132,27 @@ def _restore_state(current, before, after, conflict):
                 raise ValueError(tr(conflict))
             if restored is row:
                 restored = row.copy()
-            if field in original:
-                restored[field] = original[field]
+            original_fields: Mapping[str, object] = original
+            restored_fields = cast("dict[str, object]", restored)
+            if field in original_fields:
+                restored_fields[field] = original_fields[field]
             else:
-                restored.pop(field, None)
+                restored_fields.pop(field, None)
         rows.append(restored)
-    return {"sets": sets | {"exerciseSets": rows}, "description": before["description"]}
+    return {
+        "sets": sets | {"exerciseSets": rows},
+        "description": before["description"],
+    }
 
 
 def restore(
-    repository: ActivityEditor, journal: EditJournal, backup_path, *, confirmed_activity_id=None, confirm=None
-):
+    repository: ActivityEditor,
+    journal: EditJournal,
+    backup_path: Path,
+    *,
+    confirmed_activity_id: int | None = None,
+    confirm: Callable[[str, date, int], bool] | None = None,
+) -> bool:
     backup = journal.read_backup(backup_path)
     activity_id, before, after, prior, revision, before_values, after_values = _validate_backup(backup)
     if confirmed_activity_id is not None and activity_id != confirmed_activity_id:

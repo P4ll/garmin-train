@@ -1,23 +1,35 @@
+from pathlib import Path
 from secrets import compare_digest
 from sqlite3 import Error as SQLiteError
 
-from flask import abort, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    abort,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from flask.typing import ResponseReturnValue
 
 from garmin_train.application.edits import save_recorded_edits, save_update
 from garmin_train.application.restore import restore
-from garmin_train.domain.activity import apply_program, valid_activity_id
+from garmin_train.domain.activity import ActivitySets, apply_program, valid_activity_id
 from garmin_train.domain.catalog import catalog_rows, normalize
 from garmin_train.domain.plan import week_start
 from garmin_train.repositories import files
 from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
+from garmin_train.repositories.journal import Journal
 from garmin_train.repositories.programs import user_programs
 from garmin_train.web import editor
 from garmin_train.web.common import connect_garmin
 
 
-def register(app, root, journal):
+def register(app: Flask, root: Path, journal: Journal) -> None:
     @app.get("/exercises/search")
-    def search_exercises():
+    def search_exercises() -> dict[str, object]:
         query = request.args.get("q", "").strip()
         if len(query) > 200 or not normalize(query):
             return {"matches": [], "more": False}
@@ -33,7 +45,7 @@ def register(app, root, journal):
         }
 
     @app.route("/workouts/<int:activity_id>/edit", methods=["GET", "POST"])
-    def edit_activity(activity_id):
+    def edit_activity(activity_id: int) -> ResponseReturnValue:
         if not valid_activity_id(activity_id):
             abort(404)
         prior = journal.read(activity_id)
@@ -67,7 +79,7 @@ def register(app, root, journal):
         fields = editor.working_fields(rows, catalog, program)
         calendar_url = url_for("index", week=week_start(day))
 
-        def render_editor(message=None):
+        def render_editor(message: str | None = None) -> tuple[str, int]:
             review = editor.review_context(root, prior, rows, fields, program, templates)
             return render_template(
                 "edit_workout.html",
@@ -93,11 +105,12 @@ def register(app, root, journal):
         except ValueError as exc:
             return render_editor(str(exc))
 
-        reports = []
+        reports: list[tuple[str, str]] = []
 
-        def report(message, *, error=False):
+        def report(message: str, *, error: bool = False) -> None:
             reports.append((message, "error" if error else "success"))
 
+        corrected: ActivitySets
         try:
             if program:
                 save_update(
@@ -112,8 +125,11 @@ def register(app, root, journal):
                     prior=prior,
                     report=report,
                 )
+                corrected = after
             else:
-                after = {"sets": before["sets"] | {"exerciseSets": edited}}
+                edited_payload = before["sets"].copy()
+                edited_payload["exerciseSets"] = edited
+                corrected = {"sets": edited_payload}
                 if not save_recorded_edits(
                     repository, journal, activity_id, workout, edited, prior, report=report
                 ):
@@ -123,7 +139,7 @@ def register(app, root, journal):
             return render_template("error.html", message=message, details=reports, back_url=edit_url), 502
         session["saved_activity"] = activity_id
         try:
-            editor.remember_corrections(root, before, after)
+            editor.remember_corrections(root, before, corrected)
         except (OSError, ValueError, SQLiteError):
             flash("Не удалось запомнить замену для следующих тренировок.", "error")
         for message, category in reports:
@@ -131,10 +147,10 @@ def register(app, root, journal):
         return redirect(calendar_url, 303)
 
     @app.route("/restore", methods=["GET", "POST"])
-    def undo_edit():
+    def undo_edit() -> ResponseReturnValue:
         paths = journal.backup_paths()
         if request.method == "POST":
-            path = paths.get(request.form.get("backup"))
+            path = paths.get(request.form.get("backup", ""))
             ident = request.form.get("confirm", type=int)
             if not path or not ident or not path.name.startswith(f"{ident}-"):
                 raise ValueError("Подтверди выбор резервной копии.")

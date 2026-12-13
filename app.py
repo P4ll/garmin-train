@@ -2,6 +2,7 @@ import logging
 import os
 import sqlite3
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import click
@@ -42,14 +43,14 @@ from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
     help="Interface language (default: en).",
 )
 @click.pass_context
-def cli(ctx):
+def cli(ctx: click.Context) -> None:
     """Edit and export strength workouts from Garmin Connect."""
     default_home = Path(__file__).resolve().with_name("creds")
     ctx.obj = Path(os.environ.get("GARMIN_TRAIN_HOME", default_home)).expanduser()
     logging.getLogger("garminconnect").setLevel(logging.CRITICAL)
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     active_language = language.set("en")
     try:
         return cli.main(args=argv, standalone_mode=False) or 0

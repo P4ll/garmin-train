@@ -1,25 +1,60 @@
 from collections.abc import Iterator
 from datetime import date
 from json import dumps, loads
+from typing import NotRequired, TypedDict, cast
 
 from garmin_train.application.ports import Schedule, TrainingHistory
-from garmin_train.application.training import Prescription, prescription, upcoming_workout
+from garmin_train.application.training import (
+    Prescription,
+    prescription,
+    upcoming_workout,
+)
 from garmin_train.domain.coach import set_targets
 
 
-def _planned_exercises(workout):
+class _PlannedExercise(TypedDict):
+    name: str
+    sets: int
+    rep_range: tuple[int, int] | None
+    targets_reps_kg: NotRequired[list[tuple[int | None, float | None]]]
+    kg: NotRequired[float | None]
+    reason: NotRequired[str]
+
+
+class _NextWorkout(TypedDict):
+    date: str
+    confirmed: bool
+    error: NotRequired[str]
+    program: NotRequired[str]
+    exercises: NotRequired[list[_PlannedExercise]]
+
+
+class _JournalSet(TypedDict):
+    exercise: str
+    reps: float | None
+    kg: float | None
+
+
+class _JournalWorkout(TypedDict):
+    date: str
+    program: str
+    sets: list[_JournalSet]
+
+
+def _planned_exercises(workout: Prescription) -> Iterator[_PlannedExercise]:
     for exercise, rec in workout.pairs():
-        item = {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range}
+        item: _PlannedExercise = {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range}
         if exercise.measurements:
             item["targets_reps_kg"] = set_targets(exercise, rec)
         else:
-            item.update(kg=rec.weight_kg, reason=rec.reason)
+            item["kg"] = rec.weight_kg
+            item["reason"] = rec.reason
         yield item
 
 
-def chat_plan(calendar: Schedule, journal: TrainingHistory, today: date):
+def chat_plan(calendar: Schedule, journal: TrainingHistory, today: date) -> str:
     upcoming, confirmed = upcoming_workout(calendar, today)
-    next_workout = None
+    next_workout: _NextWorkout | None = None
     if upcoming:
         next_workout = {"date": str(upcoming.day), "confirmed": confirmed}
         try:
@@ -27,20 +62,22 @@ def chat_plan(calendar: Schedule, journal: TrainingHistory, today: date):
         except (OSError, ValueError):
             next_workout["error"] = "Нет доступного расчёта нагрузки."
         else:
-            next_workout.update(program=workout.title, exercises=list(_planned_exercises(workout)))
+            next_workout["program"] = workout.title
+            next_workout["exercises"] = list(_planned_exercises(workout))
     return dumps({"today": str(today), "next_workout": next_workout}, ensure_ascii=False)
 
 
-def read_chat_journal(journal: TrainingHistory, today: date, arguments):
-    error = {
+def read_chat_journal(journal: TrainingHistory, today: date, arguments: str) -> dict[str, object]:
+    error: dict[str, object] = {
         "error": "Use date_from and date_to (YYYY-MM-DD or null), limit (1–6), and offset (0 or next_offset)."
     }
     try:
-        args = loads(arguments)
-        if not isinstance(args, dict) or args.keys() != {"date_from", "date_to", "limit", "offset"}:
+        raw_args: object = loads(arguments)
+        if not isinstance(raw_args, dict) or raw_args.keys() != {"date_from", "date_to", "limit", "offset"}:
             return error
-        start = date.min if args["date_from"] is None else date.fromisoformat(args["date_from"])
-        end = today if args["date_to"] is None else date.fromisoformat(args["date_to"])
+        args = cast("dict[str, object]", raw_args)
+        start = date.min if args["date_from"] is None else date.fromisoformat(cast(str, args["date_from"]))
+        end = today if args["date_to"] is None else date.fromisoformat(cast(str, args["date_to"]))
     except (TypeError, ValueError):
         return error
     limit, offset = args["limit"], args["offset"]
@@ -53,16 +90,15 @@ def read_chat_journal(journal: TrainingHistory, today: date, arguments):
     ):
         return error
     workouts, has_more = journal.page(start, end, limit=limit, offset=offset)
-    return {
-        "workouts": [
-            {
-                "date": workout["date"],
-                "program": workout["program"],
-                "sets": [
-                    {"exercise": label, "reps": reps, "kg": kg} for _, label, reps, kg, *_ in workout["sets"]
-                ],
-            }
-            for workout in workouts
-        ],
-        "next_offset": offset + limit if has_more else None,
-    }
+    report: list[_JournalWorkout] = [
+        {
+            "date": workout["date"],
+            "program": workout["program"],
+            "sets": [
+                {"exercise": cast(str, label), "reps": cast("float | None", reps), "kg": cast("float | None", kg)}
+                for _, label, reps, kg, *_ in workout["sets"]
+            ],
+        }
+        for workout in workouts
+    ]
+    return {"workouts": report, "next_offset": offset + limit if has_more else None}

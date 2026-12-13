@@ -1,12 +1,20 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, cast
+
 from garmin_train.domain.constants.activity import STRENGTH
 
+if TYPE_CHECKING:
+    from garmin_train.application.training import GymBlock
 
-def watch_program(title, blocks):
+
+def watch_program(title: str, blocks: Iterable[GymBlock]) -> dict[str, object]:
     sport = {"sportTypeId": 5, "sportTypeKey": STRENGTH, "displayOrder": 5}
-    steps = []
+    steps: list[dict[str, object]] = []
 
-    def add(kind, name, condition, key, value):
-        step = {
+    def add(kind: int, name: str, condition: int, key: str, value: int | None) -> dict[str, object]:
+        step: dict[str, object] = {
             "type": "ExecutableStepDTO",
             "stepOrder": len(steps) + 1,
             "stepType": {"stepTypeId": kind, "stepTypeKey": name, "displayOrder": kind},
@@ -25,7 +33,9 @@ def watch_program(title, blocks):
 
     for block in blocks:
         exercise = block["exercise"]
-        for index, (reps, weight) in enumerate(block["targets"]):
+        targets = block["targets"]
+        count = cast(int, exercise.count)  # Gym blocks contain counted exercises.
+        for index, (reps, weight) in enumerate(targets):
             step = add(3, "interval", 10, "reps", reps) if reps else add(3, "interval", 1, "lap.button", None)
             step["description"] = exercise.name
             if exercise.code:
@@ -36,7 +46,7 @@ def watch_program(title, blocks):
                     weightValue=round(weight * 1000),
                     weightUnit={"unitId": 8, "unitKey": "kilogram", "factor": 1000.0},
                 )
-            if exercise.rest_seconds and index + 1 < exercise.count:
+            if exercise.rest_seconds and index + 1 < count:
                 add(5, "rest", 2, "time", exercise.rest_seconds)
     return {
         "workoutName": title,

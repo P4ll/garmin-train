@@ -1,7 +1,12 @@
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from math import isfinite
+from typing import TYPE_CHECKING, NotRequired, TypedDict, TypeGuard
 
+from garmin_train.domain.catalog import ExerciseCode
 from garmin_train.domain.constants.activity import (
     ACTIVE_SET,
     NOTE_END,
@@ -10,46 +15,98 @@ from garmin_train.domain.constants.activity import (
 )
 from garmin_train.i18n import tr
 
+if TYPE_CHECKING:
+    from garmin_train.domain.programs import Exercise
 
-def number_or_none(value):
+
+class RecordedExercise(TypedDict, total=False):
+    category: str | None
+    name: str | None
+    probability: float | None
+
+
+class ExerciseSet(TypedDict):
+    setType: str
+    repetitionCount: NotRequired[float | None]
+    weight: NotRequired[float | None]
+    duration: NotRequired[float | None]
+    messageIndex: NotRequired[int | None]
+    wktStepIndex: NotRequired[int | None]
+    startTime: NotRequired[str | None]
+    exercises: NotRequired[list[RecordedExercise] | None]
+
+
+class ExerciseSets(TypedDict):
+    exerciseSets: list[ExerciseSet]
+    activityId: NotRequired[int]
+
+
+class ActivitySets(TypedDict):
+    sets: ExerciseSets
+
+
+class ActivityState(ActivitySets):
+    description: str
+
+
+type SetLabelKey = tuple[int | None, str | None, str | None, str | None]
+type SetRanges = Sequence[Sequence[tuple[int, int]]]
+type Measurements = dict[str, int | None]
+type _RecordedCode = tuple[str | None, str | None]
+type SnapshotRow = tuple[
+    str,
+    int | None,
+    int | None,
+    datetime | None,
+    float | None,
+    float | None,
+    float | None,
+    list[_RecordedCode],
+    _RecordedCode,
+]
+
+
+def number_or_none(value: object) -> TypeGuard[int | float | None]:
     return value is None or type(value) is int or (type(value) is float and isfinite(value))
 
 
-def valid_activity_id(activity_id):
+def valid_activity_id(activity_id: object) -> TypeGuard[int]:
     return type(activity_id) is int and 0 < activity_id < 2**63
 
 
-def exercise_code(exercise):
+def exercise_code(exercise: RecordedExercise) -> _RecordedCode:
     category, name = exercise.get("category"), exercise.get("name")
     return category, None if name == category else name
 
 
-def _recorded_code(row):
+def _recorded_code(row: ExerciseSet) -> _RecordedCode:
     exercises = row.get("exercises")
     if not exercises:
         return None, None
     return exercise_code(max(exercises, key=lambda e: e.get("probability") or 0))
 
 
-def recorded_name(row):
+def recorded_name(row: ExerciseSet) -> str:
     return "/".join(filter(None, _recorded_code(row)))
 
 
-def set_label_key(row):
+def set_label_key(row: ExerciseSet) -> SetLabelKey | None:
     index, start = row.get("messageIndex"), row.get("startTime")
     if index is None and not start:
         return None
     return index, datetime.fromisoformat(start).isoformat() if start else None, *_recorded_code(row)
 
 
-def kg(weight):
+def kg(weight: float | None) -> float | None:
     return None if weight in (None, -1) else weight / 1000
 
 
-def propose(before, exercises, numbered=None):
+def propose(
+    before: ActivitySets, exercises: Sequence[Exercise], numbered: SetRanges | None = None
+) -> dict[int, int | None]:
     active = [i for i, row in enumerate(before["sets"]["exerciseSets"]) if row["setType"] == ACTIVE_SET]
     if numbered is not None:
-        assignments = dict.fromkeys(active)
+        assignments: dict[int, int | None] = dict.fromkeys(active)
         for choice, ranges in enumerate(numbered, 1):
             for first, last in ranges:
                 if last > len(active):
@@ -76,17 +133,21 @@ def propose(before, exercises, numbered=None):
     return dict(zip(active, ordered, strict=True))
 
 
-def planned_measurements(exercises, assignments):
-    configured = {
+def planned_measurements(
+    exercises: Sequence[Exercise], assignments: Mapping[int, int | None]
+) -> tuple[dict[int, Measurements], list[tuple[int, int, int]]]:
+    configured: dict[int, list[int]] = {
         number: [] for number, exercise in enumerate(exercises, 1) if exercise.measurements is not None
     }
-    changes, skipped = {}, []
+    changes: dict[int, Measurements] = {}
+    skipped = []
     if configured:
         for index, choice in assignments.items():
-            if choice in configured:
+            if choice is not None and choice in configured:
                 configured[choice].append(index)
         for number, indices in configured.items():
             measurements = exercises[number - 1].measurements
+            assert measurements is not None
             if len(indices) == len(measurements):
                 changes.update(zip(indices, measurements, strict=True))
             else:
@@ -94,14 +155,14 @@ def planned_measurements(exercises, assignments):
     return changes, skipped
 
 
-def parse_integer(value, error):
+def parse_integer(value: str, error: str) -> int:
     try:
         return int(value)
     except ValueError as exc:
         raise ValueError(tr(error)) from exc
 
 
-def parse_measurements(fields):
+def parse_measurements(fields: Sequence[str]) -> Measurements:
     updated = {}
     if fields and fields[0] != ".":
         updated["repetitionCount"] = (
@@ -123,7 +184,7 @@ def parse_measurements(fields):
     return updated
 
 
-def _split_note(description):
+def _split_note(description: str) -> tuple[str, list[str]]:
     if NOTE_START not in description and NOTE_END not in description:
         return description, []
     first, sep, tail = description.partition(NOTE_START)
@@ -139,18 +200,18 @@ def _split_note(description):
     return first.removesuffix("\n\n"), tail[1:].removesuffix(f"\n{NOTE_END}").split("\n")
 
 
-def _join_note(description, lines):
+def _join_note(description: str, lines: Sequence[str]) -> str:
     if not lines:
         return description
     return (f"{description}\n\n" if description else "") + "\n".join([NOTE_START, *lines, NOTE_END])
 
 
-def with_note(description, lines):
+def with_note(description: str, lines: Sequence[str]) -> str:
     original, _ = _split_note(description)
     return _join_note(original, lines)
 
 
-def note_set_names(description):
+def note_set_names(description: str) -> dict[str, str] | None:
     try:
         _, lines = _split_note(description)
     except ValueError:
@@ -164,7 +225,7 @@ def note_set_names(description):
     }
 
 
-def without_note_sets(description, numbers):
+def without_note_sets(description: str, numbers: Collection[int]) -> str:
     if not numbers:
         return description
     original, lines = _split_note(description)
@@ -179,16 +240,24 @@ def without_note_sets(description, numbers):
     return _join_note(original, kept)
 
 
-def assign_exercise(row, code):
+def assign_exercise(row: ExerciseSet, code: ExerciseCode) -> ExerciseSet:
     if [exercise_code(e) for e in row.get("exercises") or []] == [code]:
         return row
     category, name = code
-    return row | {"exercises": [{"category": category, "name": name, "probability": 100.0}]}
+    updated = row.copy()
+    updated["exercises"] = [{"category": category, "name": name, "probability": 100.0}]
+    return updated
 
 
-def apply_program(before, rows, assignments, exercises):
+def apply_program(
+    before: ActivityState,
+    rows: list[ExerciseSet],
+    assignments: Mapping[int, int | None],
+    exercises: Sequence[Exercise],
+) -> tuple[ActivityState, list[str]]:
     sets = rows.copy()
-    names, notes = [], {}
+    names = []
+    notes: dict[str, list[str]] = {}
     for number, (i, choice) in enumerate(assignments.items(), 1):
         row = rows[i]
         if choice is None:
@@ -207,14 +276,13 @@ def apply_program(before, rows, assignments, exercises):
     lines = [
         tr("{name} — sets {numbers}", name=name, numbers=", ".join(numbers)) for name, numbers in notes.items()
     ]
-    return {
-        "sets": before["sets"] | {"exerciseSets": sets},
-        "description": with_note(before["description"], lines),
-    }, names
+    updated = before["sets"].copy()
+    updated["exerciseSets"] = sets
+    return {"sets": updated, "description": with_note(before["description"], lines)}, names
 
 
-def snapshot_values(state):
-    def comparable(row):
+def snapshot_values(state: ActivityState) -> list[SnapshotRow]:
+    def comparable(row: ExerciseSet) -> SnapshotRow:
         start = row.get("startTime")
         return (
             row["setType"],

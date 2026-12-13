@@ -2,17 +2,41 @@ from collections import defaultdict
 from datetime import date
 from itertools import groupby
 from operator import itemgetter
+from pathlib import Path
+from typing import Literal, NotRequired, TypedDict, cast
 
-from flask import abort, render_template, request
+from flask import Flask, abort, render_template, request
 
 from garmin_train.domain import progress
 from garmin_train.domain.activity import valid_activity_id
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.repositories import files
 from garmin_train.repositories.journal import Journal
 from garmin_train.web.constants.journal import METRICS, PAGE_SIZE
 
+type _Metric = Literal["weight", "reps", "volume"]
 
-def _dates(date_from, date_to):
+
+class _HistoryRow(TypedDict):
+    day: date
+    workouts: list[WorkoutLog]
+    weight: float | None
+    reps: int | None
+    volume: float | None
+    partial: bool
+
+
+class _Chart(TypedDict):
+    metric: _Metric
+    label: str
+    points: list[tuple[float, float]]
+    top: NotRequired[float]
+    path: NotRequired[str]
+    first: NotRequired[date]
+    last: NotRequired[date]
+
+
+def _dates(date_from: str, date_to: str) -> tuple[date, date]:
     try:
         start = date.fromisoformat(date_from) if date_from else date.min
         end = date.fromisoformat(date_to) if date_to else date.max
@@ -25,7 +49,7 @@ def _dates(date_from, date_to):
     return start, end
 
 
-def _page():
+def _page() -> int:
     try:
         page = int(request.args.get("page", 1))
         if 1 <= page <= (2**63 - 1) // PAGE_SIZE + 1:
@@ -35,7 +59,7 @@ def _page():
     raise ValueError("Укажи положительный номер страницы.")
 
 
-def _history(root, exercise, start, end):
+def _history(root: Path, exercise: str, start: date, end: date) -> list[_HistoryRow]:
     journal = Journal(root)
     catalog = journal.catalog()
     code = progress.resolve_exercise(exercise, catalog, journal.read_aliases)
@@ -45,7 +69,8 @@ def _history(root, exercise, start, end):
     if not days:
         return []
 
-    weights, reps = {}, {}
+    weights: dict[date, float] = {}
+    reps: dict[date, int] = {}
     for session in sessions:
         for count, weight in session.measurements:
             if weight is not None and (session.day not in weights or weight > weights[session.day]):
@@ -53,10 +78,10 @@ def _history(root, exercise, start, end):
             if count is not None and (session.day not in reps or count > reps[session.day]):
                 reps[session.day] = count
 
-    by_day = defaultdict(list)
+    by_day: defaultdict[str, list[WorkoutLog]] = defaultdict(list)
     for log in workouts:
         by_day[log["date"]].append(log)
-    history = []
+    history: list[_HistoryRow] = []
     for day in days:
         matches = by_day[day.day.isoformat()]
         if len(matches) > 1:
@@ -85,8 +110,8 @@ def _history(root, exercise, start, end):
     return history
 
 
-def _chart(history, metric, label):
-    maximum = max((row[metric] for row in history if row[metric] is not None), default=None)
+def _chart(history: list[_HistoryRow], metric: _Metric, label: str) -> _Chart:
+    maximum = max((value for row in history if (value := row[metric]) is not None), default=None)
     if maximum is None:
         return {"metric": metric, "label": label, "points": []}
     top = maximum or 1
@@ -115,9 +140,9 @@ def _chart(history, metric, label):
     }
 
 
-def register(app, root):
+def register(app: Flask, root: Path) -> None:
     @app.get("/journal")
-    def journal():
+    def journal() -> str | tuple[str, int]:
         filters = {key: request.args.get(key, "").strip() for key in ("q", "date_from", "date_to")}
         try:
             start, end = _dates(filters["date_from"], filters["date_to"])
@@ -135,7 +160,7 @@ def register(app, root):
         )
 
     @app.get("/workouts/<int:activity_id>")
-    def workout_detail(activity_id):
+    def workout_detail(activity_id: int) -> str:
         if not valid_activity_id(activity_id) or (log := files.read_workout(root, activity_id)) is None:
             abort(404)
         groups = [(name, list(sets)) for name, sets in groupby(log["sets"], itemgetter(1))]
@@ -144,14 +169,14 @@ def register(app, root):
         )
 
     @app.get("/progress")
-    def progress_view():
+    def progress_view() -> str | tuple[str, int]:
         filters = {key: request.args.get(key, "").strip() for key in ("exercise", "date_from", "date_to")}
         try:
             start, end = _dates(filters["date_from"], filters["date_to"])
             history = _history(root, filters["exercise"], start, end) if filters["exercise"] else []
         except ValueError as error:
             return render_template("progress.html", filters=filters, error=str(error)), 400
-        charts = [_chart(history, metric, label) for metric, label in METRICS] if history else []
+        charts = [_chart(history, cast(_Metric, metric), label) for metric, label in METRICS] if history else []
         return render_template(
             "progress.html", filters=filters, history=reversed(history), charts=charts, metrics=METRICS
         )

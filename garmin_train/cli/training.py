@@ -1,4 +1,6 @@
+from collections.abc import Iterable
 from datetime import date
+from pathlib import Path
 
 import click
 
@@ -6,7 +8,7 @@ from garmin_train.application import plan
 from garmin_train.cli.constants import WEEK_HELP
 from garmin_train.cli.locale import LocalizedCommand, LocalizedGroup
 from garmin_train.domain import coach
-from garmin_train.domain.plan import week_start
+from garmin_train.domain.plan import Slot, week_start
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.journal import Journal
@@ -17,7 +19,7 @@ from garmin_train.repositories.programs import load_counted_program
 @click.option("--port", type=click.IntRange(min=1, max=65535), default=8765, show_default=True)
 @click.option("--open-browser", is_flag=True, help="Launch the default browser after starting the server.")
 @click.pass_obj
-def open_gui(root, port, open_browser):
+def open_gui(root: Path, port: int, open_browser: bool) -> None:
     from garmin_train.cli.gui import serve
 
     serve(root, port, open_browser=open_browser)
@@ -28,7 +30,7 @@ def open_gui(root, port, open_browser):
 )
 @click.option("--week", type=date.fromisoformat, help=WEEK_HELP)
 @click.pass_context
-def workout_plan(ctx, week):
+def workout_plan(ctx: click.Context, week: date | None) -> None:
     if ctx.invoked_subcommand is not None:
         return
     today = date.today()
@@ -41,7 +43,9 @@ def workout_plan(ctx, week):
         _print_week(slots, today, suggested=plan.completion_suggestions(calendar, monday))
 
 
-def _print_week(slots, today, *, proposed=False, suggested=None):
+def _print_week(
+    slots: Iterable[Slot], today: date, *, proposed: bool = False, suggested: dict[date, int] | None = None
+) -> None:
     for slot in slots:
         if proposed:
             status = tr("proposed")
@@ -62,8 +66,9 @@ def _print_week(slots, today, *, proposed=False, suggested=None):
 @click.argument("assignments", nargs=-1, metavar="[DATE=PROGRAM]...")
 @click.option("--week", type=date.fromisoformat, help=WEEK_HELP)
 @click.pass_context
-def save_week(ctx, assignments, week):
+def save_week(ctx: click.Context, assignments: tuple[str, ...], week: date | None) -> None:
     calendar = Calendar(ctx.obj)
+    assert ctx.parent is not None
     group_week = ctx.parent.params["week"]
     if week is not None and group_week is not None and week_start(week) != week_start(group_week):
         raise ValueError(tr("The two --week options select different weeks."))
@@ -98,7 +103,7 @@ def save_week(ctx, assignments, week):
 @click.argument("day", type=date.fromisoformat)
 @click.argument("activity", type=click.IntRange(min=1))
 @click.pass_obj
-def link_workout(root, day, activity):
+def link_workout(root: Path, day: date, activity: int) -> None:
     plan.link_activity(Calendar(root), day, activity)
     click.echo(tr("Linked {day} to Garmin workout {activity}.", day=day, activity=activity))
 
@@ -107,7 +112,7 @@ def link_workout(root, day, activity):
     "coach-login", cls=LocalizedCommand, help="Sign in with ChatGPT to enable optional coach explanations."
 )
 @click.pass_obj
-def coach_login(root):
+def coach_login(root: Path) -> None:
     from garmin_train.repositories import chatgpt
 
     chatgpt.login(root)
@@ -127,7 +132,7 @@ def coach_login(root):
     "--explain", is_flag=True, help="Send the proposed workout summary to ChatGPT for an explanation."
 )
 @click.pass_obj
-def coach_workout(root, program, increments, explain):
+def coach_workout(root: Path, program: str | None, increments: tuple[str, ...], explain: bool) -> None:
     today = date.today()
     if program is None:
         slot = Calendar(root).next_slot(today)
@@ -167,7 +172,7 @@ def coach_workout(root, program, increments, explain):
             click.echo(terminal_text(line))
 
 
-def _weight_steps(increments):
+def _weight_steps(increments: Iterable[str]) -> dict[int, float]:
     try:
         steps = {}
         for item in increments:

@@ -1,17 +1,25 @@
 import sys
+from pathlib import Path
+from typing import Literal, cast
 
 from garmin_train.application.edits import recorded_label, save_recorded_edits
 from garmin_train.cli.constants import CATALOG_PAGE_SIZE
 from garmin_train.cli.editor_input import latest_activity_id, report_save, set_selection
-from garmin_train.domain.activity import assign_exercise, kg, parse_measurements
-from garmin_train.domain.catalog import catalog_rows, parse_code
+from garmin_train.domain.activity import (
+    ExerciseSet,
+    assign_exercise,
+    kg,
+    parse_measurements,
+)
+from garmin_train.domain.catalog import Catalog, ExerciseCode, catalog_rows, parse_code
 from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.files import read_aliases
+from garmin_train.repositories.garmin import GarminRepository
 from garmin_train.repositories.journal import Journal
 
 
-def _pick_exercise(target, query, aliases, catalog):
+def _pick_exercise(target: str, query: str, aliases: dict[str, str], catalog: Catalog) -> ExerciseCode | None:
     matches = catalog_rows(query, None, "relevance", aliases, catalog)
     start = 0
     while True:
@@ -49,11 +57,11 @@ def _pick_exercise(target, query, aliases, catalog):
             print(tr("Choose an exercise number on this page."), file=sys.stderr)
 
 
-def _measurement(value):
+def _measurement(value: float | None) -> str:
     return "—" if value is None else terminal_text(value)
 
 
-def _choose_activity(repository):
+def _choose_activity(repository: GarminRepository) -> int | None:
     activities = repository.strength_activities(20)
     if not activities:
         print(tr("No strength workouts found."))
@@ -75,7 +83,9 @@ def _choose_activity(repository):
         print(tr("Choose a workout number from the list."), file=sys.stderr)
 
 
-def edit_workout(repository, root, activity_id):
+def edit_workout(
+    repository: GarminRepository, root: Path, activity_id: int | Literal["choose"] | None
+) -> None:
     if activity_id is None:
         activity_id = latest_activity_id(repository)
     elif activity_id == "choose":
@@ -93,7 +103,7 @@ def edit_workout(repository, root, activity_id):
     rows = original.copy()
     name_key = "name_ru" if language.get() == "ru" else "garmin_en"
 
-    def show():
+    def show() -> None:
         print(
             tr(
                 "Selected workout: {day} · {title} ({activity_id})",
@@ -145,7 +155,7 @@ def edit_workout(repository, root, activity_id):
                 changes = parse_measurements(values)
                 for number in selected:
                     i = active[number]
-                    rows[i] = rows[i] | changes
+                    rows[i] = cast(ExerciseSet, rows[i] | changes)
             elif (code := _pick_exercise(target, " ".join(values), aliases, catalog)) is not None:
                 for number in selected:
                     i = active[number]

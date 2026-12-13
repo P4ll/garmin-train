@@ -3,16 +3,18 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
+from typing import cast
 
 from garmin_train.domain.activity import kg
-from garmin_train.domain.catalog import normalize
+from garmin_train.domain.catalog import Catalog, normalize
 from garmin_train.domain.constants.coach import (
     AMBIGUOUS_EXERCISE_REASON,
     RECENT_DAYS,
     STARTING_LOAD_REASON,
 )
 from garmin_train.domain.programs import Exercise, require_set_counts
-from garmin_train.domain.progress import exercise_sessions
+from garmin_train.domain.progress import ExerciseSession, exercise_sessions
+from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 
 
@@ -26,10 +28,10 @@ class Recommendation:
 
 
 def recommend(
-    workouts: Sequence[dict],
+    workouts: Sequence[WorkoutLog],
     exercises: Sequence[Exercise],
     *,
-    catalog,
+    catalog: Catalog,
     today: date,
     rep_range: tuple[int, int] = (8, 12),
     steps: Mapping[int, float] | None = None,
@@ -58,16 +60,18 @@ def recommend(
     result = []
     for number, (exercise, label) in enumerate(zip(exercises, labels, strict=True), 1):
         count = exercise.count
-        if (exercise.code and exercise.code[0] == "WARM_UP") or label in {"warm up", "warmup", "разминка"}:
+        assert count is not None
+        code = exercise.code
+        if (code and code[0] == "WARM_UP") or label in {"warm up", "warmup", "разминка"}:
             result.append(Recommendation(exercise.name, count, None, None, tr("Warm-up only; keep it easy.")))
             continue
         weight = None
-        if label_counts[label] > 1 or variant_counts[exercise.code] > 1:
+        if label_counts[label] > 1 or (code is not None and variant_counts[code] > 1):
             reason = tr(AMBIGUOUS_EXERCISE_REASON)
         else:
             try:
                 sessions = exercise_sessions(
-                    workouts, exercise.name, catalog=catalog, start=date.min, end=today, code=exercise.code
+                    workouts, exercise.name, catalog=catalog, start=date.min, end=today, code=code
                 )
             except ValueError:
                 reason = tr(
@@ -79,16 +83,22 @@ def recommend(
     return result
 
 
-def _working_load(session, count):
+def _working_load(session: ExerciseSession, count: int) -> tuple[float, int] | None:
     if len(session.measurements) != count:
         return None
     weight = session.measurements[0][1]
     if weight is None or any(reps is None or kg != weight for reps, kg in session.measurements):
         return None
-    return weight, min(reps for reps, _ in session.measurements)
+    return weight, min(reps for reps, _ in session.measurements if reps is not None)
 
 
-def _prescribe(sessions, count, today, rep_range, step):
+def _prescribe(
+    sessions: Sequence[ExerciseSession],
+    count: int,
+    today: date,
+    rep_range: tuple[int, int],
+    step: float | None,
+) -> tuple[float | None, str]:
     if not sessions:
         return None, tr(STARTING_LOAD_REASON)
     latest = sessions[-1]
@@ -130,9 +140,9 @@ def _prescribe(sessions, count, today, rep_range, step):
     return weight, tr("Repeat the recorded load. Build toward the top of the rep range before increasing.")
 
 
-def set_targets(exercise, recommendation):
+def set_targets(exercise: Exercise, recommendation: Recommendation) -> list[tuple[int | None, float | None]]:
     if not exercise.measurements:
-        return [(None, recommendation.weight_kg)] * exercise.count
+        return [(None, recommendation.weight_kg)] * cast(int, exercise.count)
     targets = []
     for values in exercise.measurements:
         weight = kg(values["weight"]) if "weight" in values else recommendation.weight_kg
