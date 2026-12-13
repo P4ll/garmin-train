@@ -1,8 +1,9 @@
+from collections.abc import Iterator
 from datetime import date
 from json import dumps, loads
 
 from garmin_train.application.ports import Schedule, TrainingHistory
-from garmin_train.application.training import prescription, upcoming_workout
+from garmin_train.application.training import Prescription, prescription, upcoming_workout
 from garmin_train.domain.coach import set_targets
 
 

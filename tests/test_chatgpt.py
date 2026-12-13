@@ -3,120 +3,25 @@ import hashlib
 import json
 import stat
 import time
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
-from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import ProxyHandler, build_opener
 
 import jwt
 import pytest
-import requests
-from cryptography.hazmat.primitives.asymmetric import rsa
+from openai_helpers import (
+    CLIENT,
+    ISSUER,
+    JWKS,
+    RESOURCE,
+    RESPONSES,
+    SCOPES,
+    TOKEN,
+    frame,
+    journal_call,
+    tokens,
+)
 
 from garmin_train.repositories import chatgpt
 
-ISSUER = "https://auth.openai.com"
-RESOURCE = "https://api.openai.com/v1"
-AUTH = f"{ISSUER}/api/accounts/authorize"
-TOKEN = f"{ISSUER}/api/accounts/oauth/token"
-JWKS = f"{ISSUER}/.well-known/jwks.json"
-MODELS = f"{RESOURCE}/models"
-RESPONSES = f"{RESOURCE}/responses"
-CLIENT = "oaiapp_test"
-SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 SUMMARY = "Language: en\n1. Squat | sets: 3 | reps: 8–12 | weight: 52.5 kg | increase by 2.5 kg"
-
-
-@pytest.fixture(scope="module")
-def signing_keys():
-    return tuple(rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
-
-
-class OpenAIService:
-    def __init__(self, keys, executor):
-        self.keys, self.executor = keys, executor
-        self.auth, self.calls = [], []
-        self.exchange, self.callbacks, self.visits = deque(), deque(), []
-
-    def request(self, session, method, url, **kwargs):
-        assert not session.trust_env and not kwargs["allow_redirects"]
-        assert self.exchange, f"Unexpected HTTP request {method} {url}"
-        expected_method, expected_url, status, payload = self.exchange.popleft()
-        assert (method, url) == (expected_method, expected_url)
-        self.calls.append(kwargs)
-        if callable(payload):
-            payload = payload()
-        response = requests.Response()
-        response.status_code = status
-        response._content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-        response._content_consumed = True
-        return response
-
-    def open(self, url):
-        origin, query = url.split("?", 1)
-        assert origin == AUTH
-        params = {key: values[0] for key, values in parse_qs(query).items()}
-        self.auth.append(params)
-        assert self.callbacks, "Unexpected browser launch"
-        callback = self.callbacks.popleft()
-        redirect = urlsplit(params["redirect_uri"])
-        assert (redirect.scheme, redirect.hostname, redirect.path) == ("http", "127.0.0.1", "/auth/callback")
-        fields = {"state": params["state"], "code": "one-time-code", "scope": SCOPES}
-        if params["client_id"] == "dynamic_agent_client":
-            fields["client_id"] = CLIENT
-        fields.update(callback)
-        url = f'{params["redirect_uri"]}?{urlencode(fields, doseq=True)}'
-        self.visits.append(self.executor.submit(self.visit, url))
-        return True
-
-    @staticmethod
-    def visit(url):
-        try:
-            with build_opener(ProxyHandler({})).open(url, timeout=3) as response:
-                return response.read()
-        except HTTPError as error:
-            return error.read()
-
-    def jwks(self):
-        jwk = jwt.algorithms.RSAAlgorithm.to_jwk(self.keys[0].public_key(), as_dict=True)
-        self.exchange.append(("GET", JWKS, 200, {"keys": [jwk | {"kid": "key", "use": "sig", "alg": "RS256"}]}))
-
-    def authorization(self, *, scope=SCOPES, claims=None, wrong_signature=False):
-        self.callbacks.append({})
-
-        def payload():
-            identity = {"iss": ISSUER, "aud": CLIENT, "exp": int(time.time()) + 300,
-                        "sub": "user", "email": "user@example.invalid", "nonce": self.auth[-1]["nonce"]}
-            signed = jwt.encode(identity | (claims or {}), self.keys[wrong_signature], "RS256", headers={"kid": "key"})
-            return tokens() | {"id_token": signed, "scope": scope}
-
-        self.exchange.append(("POST", TOKEN, 200, payload))
-        self.jwks()
-
-    def inference(self, payload, *, model_status=200):
-        models = {"models": [{"slug": "hidden", "visibility": "hidden"},
-                             {"slug": "gpt-6.2-sol", "visibility": "list"},
-                             {"slug": "gpt-6.1-sol", "visibility": "list"}]}
-        self.exchange.append(("GET", MODELS, model_status, models))
-        if model_status == 200:
-            self.exchange.append(("POST", RESPONSES, 200, payload))
-
-
-@pytest.fixture
-def openai(monkeypatch, signing_keys):
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        service = OpenAIService(signing_keys, executor)
-        monkeypatch.setattr(requests.Session, "request", lambda session, *args, **kw: service.request(session, *args, **kw))
-        monkeypatch.setattr(chatgpt.webbrowser, "open", service.open)
-        yield service
-        for visit in service.visits:
-            assert b"Return to garmin-train" in visit.result()
-        assert not service.exchange
-
-
-def tokens(access="first-access", refresh="first-refresh"):
-    return {"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600, "scope": SCOPES}
 
 
 def state_path(root):
@@ -128,20 +33,9 @@ def state(root):
 
 
 @pytest.fixture
-def signed_in(tmp_path, openai):
-    openai.authorization()
-    chatgpt.login(tmp_path)
-    return openai
-
-
-@pytest.fixture
 def expired(tmp_path, signed_in):
     state_path(tmp_path).write_text(json.dumps(state(tmp_path) | {"expires_at": 0}))
     return signed_in
-
-
-def frame(kind, **fields):
-    return b"data: " + json.dumps({"type": kind, **fields}).encode() + b"\n\n"
 
 
 DELTA = frame("response.output_text.delta", delta="The prior performance supports this increase.")
@@ -413,10 +307,6 @@ def test_coach_chat_sends_ordered_roles_without_storing_conversation(tmp_path, s
     assert "Do not invent history" in body["instructions"]
     assert body["input"][0]["content"].endswith('{"next_workout":null}')
     assert body["input"][1:] == [{"role": role, "content": message} for role, message in history]
-
-
-def journal_call(call_id, arguments='{"date_from":null,"date_to":null,"limit":1,"offset":0}', name="read_workout_journal"):
-    return {"type": "function_call", "name": name, "arguments": arguments, "call_id": call_id}
 
 
 def test_coach_returns_only_the_requested_local_journal_page_to_chatgpt(tmp_path, signed_in):

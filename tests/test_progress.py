@@ -14,6 +14,10 @@ CODE = ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
 OTHER_CODE = ("BENCH_PRESS", "DUMBBELL_BENCH_PRESS")
 
 
+def sessions_on_day(workouts, name, code=None):
+    return exercise_sessions(workouts, name, code=code, catalog=files.exercise_catalog(), start=DAY, end=DAY)
+
+
 def workout(number, day, rows):
     return {
         "date": day,
@@ -32,20 +36,20 @@ def test_progress_excludes_other_codes_and_reports_partial_volume():
                                   ("Жим лёжа", 7, None, CODE)]),
         workout(3, "2026-12-02", [("Barbell Bench Press", 8, 60, CODE), ("Bench press", 12, 50, None)]),
     ]
-    sessions = exercise_sessions(workouts, "bench press", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=CODE)
+    sessions = sessions_on_day(workouts, "bench press", code=CODE)
     assert exercise_progress(sessions) == [DayProgress(DAY, (60, 8), 1440, True)]
 
 
 def test_unmeasured_session_has_no_fabricated_volume():
     workouts = [workout(1, "2026-12-02", [("Bench press", None, 50, None), ("Bench press", 8, None, None)])]
-    sessions = exercise_sessions(workouts, "bench press", catalog=files.exercise_catalog(), start=DAY, end=DAY)
+    sessions = sessions_on_day(workouts, "bench press")
     assert exercise_progress(sessions) == [DayProgress(DAY, None, None, True)]
 
 
 def test_same_display_name_is_not_enough_to_merge_different_exercises():
     workouts = [workout(1, "2026-12-02", [("Bench press", 10, 60, CODE), ("Bench press", 10, 40, OTHER_CODE)])]
     with pytest.raises(ValueError, match="Exercise name is ambiguous"):
-        exercise_sessions(workouts, "bench press", catalog=files.exercise_catalog(), start=DAY, end=DAY)
+        sessions_on_day(workouts, "bench press")
 
 
 def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp_path, monkeypatch):
@@ -79,7 +83,7 @@ def test_generic_bench_code_keeps_distinct_press_variants_separate():
         ("Жим в Хаммере", 10, 50, general),
     ])]
 
-    sessions = exercise_sessions(workouts, "Жим лёжа", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=general)
+    sessions = sessions_on_day(workouts, "Жим лёжа", code=general)
 
     assert exercise_progress(sessions) == [DayProgress(DAY, (60, 8), 480, False)]
 
@@ -87,18 +91,18 @@ def test_generic_bench_code_keeps_distinct_press_variants_separate():
 def test_literal_category_code_finds_a_reviewed_label_but_does_not_merge_variants():
     general = ("BENCH_PRESS", None)
     workouts = [workout(1, "2026-12-02", [("Жим лёжа", 8, 60, general)])]
-    sessions = exercise_sessions(workouts, "BENCH_PRESS", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=general)
+    sessions = sessions_on_day(workouts, "BENCH_PRESS", code=general)
     assert exercise_progress(sessions) == [DayProgress(DAY, (60, 8), 480, False)]
 
     workouts.append(workout(2, "2026-12-02", [("Жим на наклонной", 10, 40, general)]))
     with pytest.raises(ValueError, match="several recorded names"):
-        exercise_sessions(workouts, "BENCH_PRESS", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=general)
+        sessions_on_day(workouts, "BENCH_PRESS", code=general)
 
 
 def test_exact_name_finds_an_imported_code_without_set_identity():
     code = ("SQUAT", "GOBLET_SQUAT")
     raw = workout(1, "2026-12-02", [("SQUAT/GOBLET_SQUAT", 8, 24, None)])
-    sessions = exercise_sessions([raw], "Goblet Squat", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=code)
+    sessions = sessions_on_day([raw], "Goblet Squat", code=code)
     assert exercise_progress(sessions) == [DayProgress(DAY, (24, 8), 192, False)]
 
 
@@ -107,7 +111,7 @@ def test_legacy_custom_label_does_not_prove_the_retained_code():
     legacy = workout(1, "2026-12-02", [("Machine squat", 8, 150, code)])
     del legacy["note_only"]
 
-    assert not exercise_sessions([legacy], "SQUAT/BARBELL_BACK_SQUAT", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=code)
-    assert not exercise_sessions([legacy], "Barbell Back Squat", catalog=files.exercise_catalog(), start=DAY, end=DAY, code=code)
-    sessions = exercise_sessions([legacy], "Machine squat", catalog=files.exercise_catalog(), start=DAY, end=DAY)
+    assert not sessions_on_day([legacy], "SQUAT/BARBELL_BACK_SQUAT", code=code)
+    assert not sessions_on_day([legacy], "Barbell Back Squat", code=code)
+    sessions = sessions_on_day([legacy], "Machine squat")
     assert exercise_progress(sessions) == [DayProgress(DAY, (150, 8), 1200, False)]

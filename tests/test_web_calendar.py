@@ -6,7 +6,6 @@ import pytest
 from garmin_train.application import plan
 from garmin_train.domain.plan import Slot, week_start
 from garmin_train.repositories import files
-from garmin_train.repositories.calendar import Calendar
 
 
 def _record(root, day, activity, title):
@@ -23,8 +22,7 @@ def _action(client, route, day):
     return dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]+)"', form[1]))
 
 
-def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client, tmp_path):
-    calendar = Calendar(tmp_path)
+def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client, tmp_path, calendar):
     thursday = date(2024, 2, 29)
     wednesday = thursday - timedelta(days=1)
     plan.save_week(calendar, week_start(thursday), {wednesday: "legs", thursday: "back"})
@@ -71,8 +69,7 @@ def test_month_wraps_year_and_disables_out_of_range_navigation(client):
     assert "пока нет подтверждённого плана" in first.text
 
 
-def test_move_across_weeks_does_not_restore_source_proposal(client, tmp_path):
-    calendar = Calendar(tmp_path)
+def test_move_across_weeks_does_not_restore_source_proposal(client, calendar):
     source = week_start(date.today()) + timedelta(days=7)
     target = source + timedelta(days=9)
     plan.save_week(calendar, source, {source: "back"})
@@ -94,8 +91,7 @@ def test_move_across_weeks_does_not_restore_source_proposal(client, tmp_path):
     assert client.post("/week/move", data={**action, "target": target + timedelta(days=2)}).status_code == 409
 
 
-def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path):
-    calendar = Calendar(tmp_path)
+def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path, calendar):
     source = week_start(date.today()) + timedelta(days=7)
     occupied = source + timedelta(days=7)
     free = occupied + timedelta(days=1)
@@ -119,8 +115,7 @@ def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path):
     assert calendar.week(occupied) == (Slot(occupied, "legs"),)
 
 
-def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path):
-    calendar = Calendar(tmp_path)
+def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path, calendar):
     day = week_start(date.today()) - timedelta(days=7)
     actual = day + timedelta(days=2)
     plan.save_week(calendar, day, {day: "back"})
@@ -146,8 +141,7 @@ def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path
     assert files.read_workout(tmp_path, 72) == second
 
 
-def test_existing_schedule_can_move_without_reloading_program_files(client, tmp_path):
-    calendar = Calendar(tmp_path)
+def test_existing_schedule_can_move_without_reloading_program_files(client, tmp_path, calendar):
     day = week_start(date.today()) + timedelta(days=7)
     with files.training_database(tmp_path) as db:
         db.execute("""CREATE TABLE calendar_slots (

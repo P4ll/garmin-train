@@ -5,7 +5,6 @@ import pytest
 
 from garmin_train.domain.plan import Slot
 from garmin_train.repositories import files
-from garmin_train.repositories.calendar import Calendar
 
 TODAY = date(2026, 12, 6)
 NEXT_MONDAY = date(2026, 12, 7)
@@ -49,18 +48,17 @@ def test_calendar_uses_configured_days_then_respects_explicit_week_dates(run_cli
     pytest.param(("set", "--week", "2026-12-21"), id="after"),
     pytest.param(("--week", "2026-12-21", "set", "--week", "2026-12-22"), id="both"),
 ])
-def test_plan_set_honors_week_in_either_option_position(run_cli, tmp_path, args):
+def test_plan_set_honors_week_in_either_option_position(run_cli, calendar, args):
     code, out, err = run_cli("plan", *args)
 
     assert code == 0, err
     assert out.splitlines()[0] == "2026-12-21 | back | planned"
-    calendar = Calendar(tmp_path)
     assert calendar.week(date(2026, 12, 21))[0] == Slot(date(2026, 12, 21), "back")
     assert not calendar.week(date(2026, 11, 30))
     assert not calendar.week(NEXT_MONDAY)
 
 
-def test_plan_set_rejects_conflicting_weeks_without_saving(run_cli, tmp_path):
+def test_plan_set_rejects_conflicting_weeks_without_saving(run_cli, calendar):
     week = NEXT_MONDAY
     following = week + timedelta(days=7)
 
@@ -68,7 +66,6 @@ def test_plan_set_rejects_conflicting_weeks_without_saving(run_cli, tmp_path):
 
     assert code == 1
     assert "select different weeks" in err
-    calendar = Calendar(tmp_path)
     assert not calendar.week(week)
     assert not calendar.week(following)
 
@@ -90,24 +87,24 @@ def test_link_off_day_records_fact_without_shifting_remaining_plans(run_cli, tmp
     assert out.splitlines() == [f"{wednesday} | legs | completed (Garmin 44)", f"{friday} | back | missed"]
 
 
-def test_chatgpt_explanation_is_opt_in_and_does_not_receive_activity_records(run_cli, tmp_path):
+def test_chatgpt_explanation_is_opt_in_and_does_not_receive_activity_records(run_cli, tmp_path, signed_in):
     program = tmp_path / "push.txt"
     program.write_text("# Push\nBench press — 3 sets\n", encoding="utf-8")
     files.save_workout(tmp_path, 987654321, {"date": TODAY.isoformat(), "activity_id": 987654321,
                                             "program": "Private activity title", "sets": [[1, "Bench press", 8, 50, 20]]})
-    with patch("garmin_train.repositories.chatgpt.explain_plan", return_value="Reason only") as explain:
-        code, local, err = run_cli("coach", "--program", program)
-        assert code == 0, err
-        assert "Bench press | sets: 3" in local
-        assert not explain.called
+    code, local, err = run_cli("coach", "--program", program)
+    assert code == 0, err
+    assert "Bench press | sets: 3" in local
+    assert not any("json" in request for request in signed_in.calls)
 
-        code, out, err = run_cli("coach", "--program", program, "--explain")
-        assert code == 0, err
-        assert "Reason only" in out and "Bench press | sets: 3" in out
-        explain.assert_called_once()
-        _, summary = explain.call_args.args
-        assert "Bench press | sets: 3" in summary
-        assert "987654321" not in summary and "Private activity title" not in summary
+    signed_in.reply("Reason only")
+    code, out, err = run_cli("coach", "--program", program, "--explain")
+    assert code == 0, err
+    assert "Reason only" in out and "Bench press | sets: 3" in out
+    body, = [request["json"] for request in signed_in.calls if "json" in request]
+    message, = body["input"]
+    assert "Bench press | sets: 3" in message["content"]
+    assert "987654321" not in str(body) and "Private activity title" not in str(body)
 
 
 def test_explicit_program_coach_applies_available_step_to_two_matching_sessions(run_cli, tmp_path):

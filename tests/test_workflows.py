@@ -8,7 +8,6 @@ from unittest.mock import patch
 import pytest
 from garminconnect import Garmin, GarminConnectConnectionError
 
-from garmin_train.cli import handlers
 from garmin_train.domain.coach import recommend
 from garmin_train.domain.programs import Exercise
 from garmin_train.repositories import files, garmin
@@ -107,7 +106,7 @@ class TestWorkflow:
         )
         monkeypatch.setattr(storage, "PROGRAMS_DIR", programs)
         self.transport = GarminTransport(tmp_path)
-        monkeypatch.setattr(handlers, "_connect", lambda _: garmin.GarminRepository(self.transport.api))
+        monkeypatch.setattr(garmin.GarminRepository, "resume", lambda _: garmin.GarminRepository(self.transport.api))
         self.cli = run_cli
 
     def backups(self):
@@ -399,11 +398,10 @@ class TestWorkflow:
         ('weight_kg = [22.5, 22.5555]\n', "set 2: Weight must be between"),
         ('weight_kgs = [22.5, 25]\n', "unknown TOML fields: weight_kgs"),
     ])
-    def test_review_rejects_invalid_toml_measurements_before_connecting(self, fields, message):
+    def test_review_rejects_invalid_toml_measurements_before_connecting(self, fields, message, no_garmin):
         path = self.root / "bad.toml"
         path.write_text('name = "Lower"\n[[exercises]]\nname = "Goblet Squat"\nsets = 2\n' + fields, encoding="utf-8")
-        with patch.object(handlers, "_connect", side_effect=AssertionError("Invalid TOML must not connect")):
-            code, _, err = self.cli("review", ID, "--program", path, "--preview")
+        code, _, err = self.cli("review", ID, "--program", path, "--preview")
         assert code == 1 and message in err
 
     def test_save_export_and_restore_same_activity(self):
@@ -702,7 +700,7 @@ class TestWorkflow:
             answer = next(answers)
             if answer == "save":
                 with (patch("builtins.input", real_input),
-                      patch.object(handlers, "_connect", return_value=garmin.GarminRepository(other.api))):
+                      patch.object(garmin.GarminRepository, "resume", return_value=garmin.GarminRepository(other.api))):
                     code, _, err = self.cli("review", ID + 1, answers="Second lift\n.\ncode 1 SQUAT/LEG_PRESS\nsave\n")
                 assert code == 0, err
             return answer
@@ -787,17 +785,16 @@ class TestWorkflow:
         assert self.transport.rows == expected
         assert self.transport.writes == [SETS]
 
-    def test_programs_and_unknown_program_do_not_connect_to_garmin(self):
-        with patch.object(handlers, "_connect", side_effect=AssertionError("This command does not need Garmin")):
-            code, out, err = self.cli("programs")
-            assert code == 0, err
-            assert out.splitlines() == ["legs", "pull"]
-            code, _, err = self.cli("review", "latest", "--program", "../pull", "--preview")
-            assert code == 1
-            assert "Program '../pull' not found" in err
-            code, _, err = self.cli("review", ID, "--program", storage.PROGRAMS_DIR / "missing.txt", "--preview")
-            assert code == 1
-            assert "missing.txt" in err
+    def test_programs_and_unknown_program_do_not_connect_to_garmin(self, no_garmin):
+        code, out, err = self.cli("programs")
+        assert code == 0, err
+        assert out.splitlines() == ["legs", "pull"]
+        code, _, err = self.cli("review", "latest", "--program", "../pull", "--preview")
+        assert code == 1
+        assert "Program '../pull' not found" in err
+        code, _, err = self.cli("review", ID, "--program", storage.PROGRAMS_DIR / "missing.txt", "--preview")
+        assert code == 1
+        assert "missing.txt" in err
 
     @pytest.mark.parametrize("name", ["upper.toml", "upper.txt"])
     def test_programs_lists_a_usable_path_when_the_name_looks_like_a_file(self, monkeypatch, name):

@@ -1,4 +1,3 @@
-import re
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
@@ -7,12 +6,11 @@ from unittest.mock import Mock
 
 import pytest
 from garminconnect import GarminConnectAuthenticationError
-from web_helpers import field, make_client, submit
+from web_helpers import field, submit
 
 from garmin_train.application import plan
 from garmin_train.domain.plan import week_start
-from garmin_train.repositories import chatgpt, files
-from garmin_train.repositories.calendar import Calendar
+from garmin_train.repositories import files
 from garmin_train.repositories.constants.garmin import TOKEN_FILE
 from garmin_train.repositories.garmin import GarminRepository
 
@@ -58,15 +56,15 @@ def test_display_settings_apply_to_other_pages(client):
     assert "0 фунт." in client.get("/").text
 
 
-def test_unknown_program_path_cannot_replace_saved_schedule(client, tmp_path):
+def test_unknown_program_path_cannot_replace_saved_schedule(client, calendar):
     response = submit(client, "/settings/schedule", weekday=["wed", "sat"], program=["back", "legs"])
     assert response.status_code == 200
-    saved = plan.calendar_defaults(Calendar(tmp_path))
+    saved = plan.calendar_defaults(calendar)
     assert saved == ([2, 5], {"back": "Спина", "legs": "Ноги"})
 
     rejected = submit(client, "/settings/schedule", weekday="sun", program="/etc/private.toml")
     assert rejected.status_code == 400
-    assert plan.calendar_defaults(Calendar(tmp_path)) == saved
+    assert plan.calendar_defaults(calendar) == saved
 
 
 @pytest.fixture
@@ -132,15 +130,6 @@ def test_failed_garmin_login_keeps_existing_token_and_hides_secrets(client, tmp_
     assert token.read_text() == "previous-token"
 
 
-def test_chatgpt_login_requires_csrf(client, tmp_path, monkeypatch):
-    login = Mock()
-    monkeypatch.setattr(chatgpt, "login", login)
-    assert client.post("/settings/chatgpt").status_code == 403
-    login.assert_not_called()
-    assert "Вход в ChatGPT выполнен" in submit(client, "/settings/chatgpt").text
-    login.assert_called_once_with(tmp_path)
-
-
 def test_mfa_challenge_is_single_use_and_bound_to_one_browser(client, tmp_path, login_api):
     token = tmp_path / TOKEN_FILE
     login_api.client.login.return_value = ("needs_mfa", {"challenge": "private-state"})
@@ -157,35 +146,13 @@ def test_mfa_challenge_is_single_use_and_bound_to_one_browser(client, tmp_path, 
     login_api.resume_login.assert_called_once_with({"challenge": "private-state"}, "1234")
 
 
-def test_chat_can_be_reopened_with_journal_access_after_restart(client, tmp_path, monkeypatch):
-    reply = Mock(side_effect=["Текст ответа", "Продолжение"])
-    monkeypatch.setattr(chatgpt, "coach_reply", reply)
-    assert "Текст ответа" in submit(client, "/coach/chat", message="Первый вопрос").text
-    assert "Первый вопрос" not in submit(client, "/coach/chat", action="clear").text
-
-    restarted = make_client(tmp_path)
-    history = restarted.get("/coach/history").text
-    assert "Первый вопрос" in history
-    link = re.search('href="(/coach/chat[?]chat=[^"]+)"', history)[1]
-    chat = restarted.get(link)
-    assert "Текст ответа" in chat.text
-    continued = submit(restarted, "/coach/chat", chat=field(chat, "chat"), message="Другой вопрос")
-    assert "Продолжение" in continued.text
-    assert reply.call_args.args[1] == (
-        ("user", "Первый вопрос"), ("assistant", "Текст ответа"), ("user", "Другой вопрос"),
-    )
-    assert reply.call_args.kwargs["journal_read"]('{"date_from":null,"date_to":null,"limit":1,"offset":0}') == {
-        "workouts": [], "next_offset": None,
-    }
-
-
 @pytest.mark.parametrize(("upload", "message", "pushed"), [
     pytest.param({}, "Загрузка не подтверждена", [], id="missing-workout-id"),
     pytest.param({"workoutId": 42}, "Программа 42 создана", [42], id="device-rejected"),
 ])
-def test_gym_never_pushes_an_unconfirmed_workout(client, tmp_path, garmin, upload, message, pushed):
+def test_gym_never_pushes_an_unconfirmed_workout(client, calendar, garmin, upload, message, pushed):
     today = date.today()
-    plan.save_week(Calendar(tmp_path), week_start(today), {today: "back"})
+    plan.save_week(calendar, week_start(today), {today: "back"})
     garmin.upload_workout.return_value = upload
     garmin.push_workout_to_device.side_effect = GarminConnectAuthenticationError("private")
     version = field(client.get("/gym"), "version")
@@ -198,13 +165,13 @@ def test_gym_never_pushes_an_unconfirmed_workout(client, tmp_path, garmin, uploa
     assert [call.args[0] for call in garmin.push_workout_to_device.call_args_list] == pushed
 
 
-def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp_path, garmin):
+def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp_path, calendar, garmin):
     today = date.today()
     path = tmp_path / "plan-a.toml"
     path.write_text('name="</script><script>alert(1)</script>"\n[[exercises]]\nname="Жим"\n'
                     'garmin="BENCH_PRESS/BARBELL_BENCH_PRESS"\nsets=2\nreps=[12,10]\n'
                     'weight_kg=[40,42.5]\nrest_seconds=60\n', encoding="utf-8")
-    plan.save_week(Calendar(tmp_path), week_start(today), {today: str(path)})
+    plan.save_week(calendar, week_start(today), {today: str(path)})
     garmin.upload_workout.return_value = {"workoutId": 96}
     page = client.get("/gym")
     version = field(page, "version")

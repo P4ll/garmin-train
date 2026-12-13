@@ -11,6 +11,10 @@ BENCH = Exercise("Bench Press", 3, ("BENCH_PRESS", None))
 TOP = [(12, 50)] * 3
 
 
+def prescribe(workouts, exercises, **options):
+    return recommend(workouts, exercises, catalog=files.exercise_catalog(), today=TODAY, **options)
+
+
 @pytest.fixture
 def workouts():
     return []
@@ -33,7 +37,7 @@ def test_repeated_success_uses_only_supplied_step_for_correct_exercise(workouts)
         record(workouts, number * 2, age, BENCH, TOP)
         record(workouts, number * 2 + 1, age, incline, [(13, 30), (12, 30)])
 
-    first, second = recommend(workouts, [incline, BENCH], catalog=files.exercise_catalog(), today=TODAY, steps={2: 2.5})
+    first, second = prescribe(workouts, [incline, BENCH], steps={2: 2.5})
 
     assert (first.name, first.sets, first.rep_range, first.weight_kg) == (incline.name, 2, (8, 12), 30)
     assert "without a known increment" in first.reason
@@ -59,7 +63,7 @@ def test_no_increase_without_two_comparable_recent_sessions(workouts, prior, pri
         record(workouts, 1, prior_age, BENCH, prior)
     record(workouts, 2, 2, BENCH, latest)
 
-    prescription, = recommend(workouts, [BENCH], catalog=files.exercise_catalog(), today=TODAY, steps={1: 2.5})
+    prescription, = prescribe(workouts, [BENCH], steps={1: 2.5})
 
     assert prescription.weight_kg == weight
 
@@ -70,7 +74,7 @@ def test_repeated_low_reps_and_exercise_specific_gap_have_no_invented_reduction(
     record(workouts, 2, 9, BENCH, [(7, 50), (8, 50), (8, 50)])
     record(workouts, 3, 2, BENCH, [(8, 50), (7, 50), (8, 50)])
 
-    bench, cable_row = recommend(workouts, [BENCH, row], catalog=files.exercise_catalog(), today=TODAY, steps={1: 2.5, 2: 5})
+    bench, cable_row = prescribe(workouts, [BENCH, row], steps={1: 2.5, 2: 5})
 
     assert bench.weight_kg is None and "lighter load" in bench.reason
     assert cable_row.weight_kg is None and "long break from this exercise" in cable_row.reason
@@ -82,7 +86,7 @@ def test_warmups_and_no_history_preserve_program_without_guessing(workouts):
         for age in (2, 9):
             record(workouts, number * 10 + age, age, exercise, [(15, 5)] * exercise.count)
 
-    first, second, bench = recommend(workouts, [*warmups, BENCH], catalog=files.exercise_catalog(), today=TODAY, rep_range=(10, 15),
+    first, second, bench = prescribe(workouts, [*warmups, BENCH], rep_range=(10, 15),
                                      steps={1: 5, 2: 5, 3: 2.5})
 
     assert (first.name, first.sets, first.rep_range, first.weight_kg) == ("Arm Circles", 1, None, None)
@@ -97,18 +101,18 @@ def test_different_recorded_codes_for_same_label_do_not_block_known_variant(work
     record(workouts, 2, 9, flat, TOP)
     record(workouts, 3, 3, dumbbell, [(12, 30)] * 3)
 
-    ambiguous, = recommend(workouts, [Exercise(BENCH.name, 3, None)], catalog=files.exercise_catalog(), today=TODAY, steps={1: 2.5})
+    ambiguous, = prescribe(workouts, [Exercise(BENCH.name, 3, None)], steps={1: 2.5})
     assert ambiguous.weight_kg is None and "Confirm the recorded exercise" in ambiguous.reason
 
-    identified, = recommend(workouts, [flat], catalog=files.exercise_catalog(), today=TODAY, steps={1: 2.5})
+    identified, = prescribe(workouts, [flat], steps={1: 2.5})
     assert identified.weight_kg == 52.5
 
     renamed = Exercise("Barbell Chest Press", 3, flat.code)
-    assert [item.weight_kg for item in recommend(workouts, [flat, renamed], catalog=files.exercise_catalog(), today=TODAY, steps={1: 2.5})] == [
+    assert [item.weight_kg for item in prescribe(workouts, [flat, renamed], steps={1: 2.5})] == [
         None, None,
     ]
 
 
 def test_an_exercise_without_a_fixed_set_count_is_rejected():
     with pytest.raises(ValueError, match="fixed set counts"):
-        recommend([], [Exercise(BENCH.name, None, BENCH.code)], catalog=files.exercise_catalog(), today=TODAY)
+        prescribe([], [Exercise(BENCH.name, None, BENCH.code)])

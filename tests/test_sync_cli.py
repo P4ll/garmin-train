@@ -1,32 +1,26 @@
-from unittest.mock import patch
+from garmin_helpers import GarminReads, activity
 
 from garmin_train.repositories import files
+from garmin_train.repositories.garmin import GarminRepository
 
 
-class GarminHistory:
-    errors = ()
+def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path, monkeypatch):
+    day = "2026-12-01"
+    page = [activity(ident, f"{day}T10:00:00") for ident in (41, 42)]
+    api = GarminReads(
+        {
+            41: {
+                "exerciseSets": [
+                    {"messageIndex": 0, "setType": "ACTIVE", "repetitionCount": 8, "weight": 60000}
+                ]
+            },
+            42: {"exerciseSets": None},
+        },
+        pages={0: page, 2: []},
+    )
+    monkeypatch.setattr(GarminRepository, "resume", lambda _: api.repository)
 
-    def strength_activity_page(self, start, end, offset):
-        if offset:
-            return []
-        return [
-            {"activityId": item, "activityType": {"typeKey": "strength_training"},
-             "startTimeLocal": "2026-12-01T10:00:00", "activityName": "Push Day"}
-            for item in (41, 42)
-        ]
-
-    def read_exercise_sets(self, activity_id):
-        if activity_id == 42:
-            return {"exerciseSets": None}
-        return {"exerciseSets": [{"messageIndex": 0, "setType": "ACTIVE", "repetitionCount": 8, "weight": 60000}]}
-
-    def read_activity_description(self, activity_id):
-        return ""
-
-
-def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path):
-    with patch("garmin_train.cli.handlers.GarminRepository.resume", return_value=GarminHistory()):
-        code, out, err = run_cli("--lang", "ru", "sync", "2026-12-01", "2026-12-01")
+    code, out, err = run_cli("--lang", "ru", "sync", day, day)
 
     assert code == 1
     assert "с рабочими подходами — 1" in out

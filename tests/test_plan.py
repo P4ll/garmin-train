@@ -17,11 +17,6 @@ SUNDAY = MONDAY + timedelta(days=6)
 NEXT_WEEK = MONDAY + timedelta(days=7)
 
 
-@pytest.fixture
-def calendar(tmp_path):
-    return Calendar(tmp_path)
-
-
 def record(root, activity_id, day, program):
     files.save_workout(root, activity_id, {
         "activity_id": activity_id, "date": day.isoformat(), "program": program, "sets": [],
