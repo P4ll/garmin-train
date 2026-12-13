@@ -11,8 +11,7 @@ Import strength workouts from Garmin Connect, fix exercises, reps, and weights, 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run from the project root:
 
 ```sh
-uv sync --locked
-uv run app.py gui --open-browser
+make run
 ```
 
 Open [127.0.0.1:8765](http://127.0.0.1:8765/) and sign in to Garmin in Settings. Use one account per data directory. The session token is saved locally; the password isn't. `uv run app.py activities` also supports sign-in from a terminal. Use **Settings → Stop application** to quit.
@@ -81,4 +80,4 @@ The SQLite journal, calendar, tokens, and backups live in `creds/` by default. S
 
 If upgrading from a version that stored the journal in `programs/workouts/`, copy those files to `creds/workouts/` before opening the database. Don't overwrite existing files.
 
-Development: `uv run --locked pytest` and `uv run --locked ruff check .`.
+Development: `make test` runs pytest; `make lint` checks the code with Ruff.

@@ -4,7 +4,7 @@ import io
 import pytest
 from garminconnect.exercises import EXERCISES
 
-from garmin_train import programs
+from garmin_train.domain import programs
 from garmin_train.repositories import files
 
 
@@ -86,7 +86,7 @@ def test_bad_garmin_translation_is_searchable_but_does_not_rename_sets(run_cli):
     assert code == 0, err
     assert "BENCH_PRESS/DUMBBELL_FLOOR_PRESS\tDumbbell Floor Press" in out
     _, exercises, _ = programs.parse_text_program(
-        "Жим гантелей лёжа на полу\nСкручивания с гантелями\n", "Upper body", {},
+        "Жим гантелей лёжа на полу\nСкручивания с гантелями\n", "Upper body", {}, files.exercise_catalog(),
     )
     assert exercises[0].code == ("BENCH_PRESS", "DUMBBELL_FLOOR_PRESS")
     assert exercises[1].code != exercises[0].code

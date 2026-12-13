@@ -1,0 +1,24 @@
+import click
+from werkzeug.serving import make_server
+
+from garmin_train.i18n import tr
+from garmin_train.web import create_app
+
+
+def serve(root, port, *, open_browser=False):
+    app = create_app(root)
+    with make_server("127.0.0.1", port, app, threaded=True) as server:
+        server.daemon_threads = False  # Finish in-flight Garmin writes on shutdown.
+        url = f"http://127.0.0.1:{port}/"
+        click.echo(tr("Open {url} in your browser. Press Ctrl+C to stop.", url=url))
+        if open_browser:
+            import webbrowser
+
+            @app.post("/stop")
+            def stop():
+                server.shutdown()
+                return "Сервер остановлен. Можно закрыть вкладку."
+
+            app.jinja_env.globals["can_stop"] = True
+            webbrowser.open(url)
+        server.serve_forever()

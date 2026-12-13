@@ -98,18 +98,18 @@ def read_aliases(root):
 
 
 def save_aliases(root, updates):
-    with _lock(root / ".aliases.lock"):
+    with file_lock(root / ".aliases.lock"):
         aliases = read_aliases(root) | updates
         write_json(root / "aliases.json", aliases)
 
 
 def lock_workout(root, activity_id):
-    return _lock(root / "workouts" / f".{activity_id}.lock",
+    return file_lock(root / "workouts" / f".{activity_id}.lock",
                  "Another command is saving or restoring this workout. Try again when it finishes.")
 
 
 @contextmanager
-def _lock(path, busy=None):
+def file_lock(path, busy=None):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Keep the lock file so another process always locks the same inode.
     with path.open("a+b") as lock:
@@ -153,6 +153,16 @@ def training_database(root):
             _migrate_workouts(db, root)
             yield db
 
+
+@contextmanager
+def database_backup(root):
+    with training_database(root):
+        pass  # Initialize the journal before opening the read-only backup source.
+    source = (root / "training.sqlite3").resolve().as_uri() + "?mode=ro"
+    with tempfile.NamedTemporaryFile(dir=root, suffix=".sqlite3") as temp:
+        with closing(sqlite3.connect(source, uri=True)) as db, closing(sqlite3.connect(temp.name)) as target:
+            db.backup(target)
+        yield Path(temp.name)
 
 def _migrate_workouts(db, root):
     db.execute("CREATE TABLE IF NOT EXISTS storage_migrations (name TEXT PRIMARY KEY)")
@@ -237,17 +247,6 @@ def workout_summaries(root, start, end):
             (start.isoformat(), end.isoformat()),
         )
         return [(ident, day, json.loads(details)["program"]) for ident, day, details in rows]
-
-
-def workout_page(root, start, end, *, limit, offset):
-    """Read a bounded page of workouts, newest first, from one snapshot."""
-    with training_database(root) as db:
-        ids = db.execute(
-            """SELECT activity_id FROM workouts WHERE date BETWEEN ? AND ?
-               ORDER BY date DESC, activity_id DESC LIMIT ? OFFSET ?""",
-            (start.isoformat(), end.isoformat(), limit + 1, offset),
-        ).fetchall()
-        return [_read_workouts(db, ident)[ident] for (ident,) in ids[:limit]], len(ids) > limit
 
 
 def journal_workouts(root, start, end, *, search="", limit=-1, offset=0):

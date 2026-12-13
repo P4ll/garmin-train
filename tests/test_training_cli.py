@@ -3,8 +3,9 @@ from unittest.mock import patch
 
 import pytest
 
-from garmin_train import plan
+from garmin_train.domain.plan import Slot
 from garmin_train.repositories import files
+from garmin_train.repositories.calendar import Calendar
 
 TODAY = date(2026, 12, 6)
 NEXT_MONDAY = date(2026, 12, 7)
@@ -12,7 +13,7 @@ NEXT_MONDAY = date(2026, 12, 7)
 
 @pytest.fixture(autouse=True)
 def sunday():
-    with patch("garmin_train.training_cli.date", wraps=date) as clock:
+    with patch("garmin_train.cli.training.date", wraps=date) as clock:
         clock.today.return_value = TODAY
         yield
 
@@ -53,9 +54,10 @@ def test_plan_set_honors_week_in_either_option_position(run_cli, tmp_path, args)
 
     assert code == 0, err
     assert out.splitlines()[0] == "2026-12-21 | back | planned"
-    assert plan.week(tmp_path, date(2026, 12, 21))[0] == plan.Slot(date(2026, 12, 21), "back")
-    assert not plan.week(tmp_path, date(2026, 11, 30))
-    assert not plan.week(tmp_path, NEXT_MONDAY)
+    calendar = Calendar(tmp_path)
+    assert calendar.week(date(2026, 12, 21))[0] == Slot(date(2026, 12, 21), "back")
+    assert not calendar.week(date(2026, 11, 30))
+    assert not calendar.week(NEXT_MONDAY)
 
 
 def test_plan_set_rejects_conflicting_weeks_without_saving(run_cli, tmp_path):
@@ -66,8 +68,9 @@ def test_plan_set_rejects_conflicting_weeks_without_saving(run_cli, tmp_path):
 
     assert code == 1
     assert "select different weeks" in err
-    assert not plan.week(tmp_path, week)
-    assert not plan.week(tmp_path, following)
+    calendar = Calendar(tmp_path)
+    assert not calendar.week(week)
+    assert not calendar.week(following)
 
 
 def test_link_off_day_records_fact_without_shifting_remaining_plans(run_cli, tmp_path):
@@ -92,7 +95,7 @@ def test_chatgpt_explanation_is_opt_in_and_does_not_receive_activity_records(run
     program.write_text("# Push\nBench press — 3 sets\n", encoding="utf-8")
     files.save_workout(tmp_path, 987654321, {"date": TODAY.isoformat(), "activity_id": 987654321,
                                             "program": "Private activity title", "sets": [[1, "Bench press", 8, 50, 20]]})
-    with patch("garmin_train.chatgpt.explain_plan", return_value="Reason only") as explain:
+    with patch("garmin_train.repositories.chatgpt.explain_plan", return_value="Reason only") as explain:
         code, local, err = run_cli("coach", "--program", program)
         assert code == 0, err
         assert "Bench press | sets: 3" in local

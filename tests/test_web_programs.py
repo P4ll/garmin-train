@@ -6,9 +6,12 @@ import stat
 import pytest
 from web_helpers import field
 
-from garmin_train.programs import convert_program, load_program
 from garmin_train.repositories import files
-from garmin_train.web_programs import user_programs
+from garmin_train.repositories.programs import (
+    convert_program,
+    load_program,
+    user_programs,
+)
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 

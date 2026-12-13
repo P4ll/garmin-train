@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 from garminconnect import Garmin, GarminConnectConnectionError
 
-from garmin_train import handlers
-from garmin_train.coach import recommend
-from garmin_train.programs import Exercise
+from garmin_train.cli import handlers
+from garmin_train.domain.coach import recommend
+from garmin_train.domain.programs import Exercise
 from garmin_train.repositories import files, garmin
 
 ID = 42
@@ -220,10 +220,10 @@ class TestWorkflow:
         expected_program = "Strength workout" if root != self.root else "Machine day"
         assert files.read_workout(root, ID)["program"] == expected_program
 
-        barbell, machine = recommend(root, [
+        barbell, machine = recommend(list(files.workout_logs(root)), [
             Exercise("Barbell Back Squat", 5, actual_code),
             Exercise("Hack squat", 5, None),
-        ], today=day)
+        ], catalog=files.exercise_catalog(), today=day)
         assert barbell.weight_kg is None
         assert machine.weight_kg == 150
 

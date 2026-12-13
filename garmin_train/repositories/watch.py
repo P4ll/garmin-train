@@ -1,0 +1,43 @@
+def watch_program(title, blocks):
+    sport = {"sportTypeId": 5, "sportTypeKey": "strength_training", "displayOrder": 5}
+    steps = []
+
+    def add(kind, name, condition, key, value):
+        step = {
+            "type": "ExecutableStepDTO",
+            "stepOrder": len(steps) + 1,
+            "stepType": {"stepTypeId": kind, "stepTypeKey": name, "displayOrder": kind},
+            "endCondition": {
+                "conditionTypeId": condition,
+                "conditionTypeKey": key,
+                "displayOrder": condition,
+                "displayable": True,
+            },
+            "targetType": {"workoutTargetTypeId": 1, "workoutTargetTypeKey": "no.target", "displayOrder": 1},
+        }
+        if value is not None:
+            step["endConditionValue"] = value
+        steps.append(step)
+        return step
+
+    for block in blocks:
+        exercise = block["exercise"]
+        for index, (reps, weight) in enumerate(block["targets"]):
+            step = add(3, "interval", 10, "reps", reps) if reps else add(3, "interval", 1, "lap.button", None)
+            step["description"] = exercise.name
+            if exercise.code:
+                category, variant = exercise.code
+                step.update(category=category, exerciseName=variant or "")
+            if weight is not None:
+                step.update(
+                    weightValue=round(weight * 1000),
+                    weightUnit={"unitId": 8, "unitKey": "kilogram", "factor": 1000.0},
+                )
+            if exercise.rest_seconds and index + 1 < exercise.count:
+                add(5, "rest", 2, "time", exercise.rest_seconds)
+    return {
+        "workoutName": title,
+        "sportType": sport,
+        "estimatedDurationInSecs": 0,
+        "workoutSegments": [{"segmentOrder": 1, "sportType": sport, "workoutSteps": steps}],
+    }

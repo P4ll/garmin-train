@@ -1,0 +1,228 @@
+import json
+import os
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from garmin_train.domain.plan import CalendarConflict, Slot, week_bounds, week_start
+from garmin_train.i18n import tr
+from garmin_train.repositories import files
+from garmin_train.repositories.programs import load_counted_program
+
+
+def _read_week(db, monday):
+    start, end = week_bounds(monday)
+    return tuple(
+        Slot(date.fromisoformat(day), program, activity_id, version)
+        for day, program, activity_id, version in db.execute(
+            "SELECT day, program, activity_id, version FROM calendar_slots WHERE day BETWEEN ? AND ? ORDER BY day",
+            (start.isoformat(), end.isoformat()),
+        )
+    )
+
+
+def _linked_activity_ids(db):
+    return {
+        row[0] for row in db.execute("SELECT activity_id FROM calendar_slots WHERE activity_id IS NOT NULL")
+    }
+
+
+class Calendar:
+    def __init__(self, root: Path):
+        self.root = root
+
+    def read_schedule(self):
+        path = self.root / "plan.toml"
+        return files.read_toml(path) if path.exists() else {}
+
+    def save_schedule(self, days, programs):
+        path = self.root / "plan.toml"
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.root, delete_on_close=False) as temp:
+            for key, values in [("weekdays", days), ("programs", programs)]:
+                temp.write(f"{key} = {json.dumps(values, ensure_ascii=False)}\n")
+            temp.flush()
+            os.fsync(temp.fileno())
+            temp.close()
+            os.replace(temp.name, path)
+
+    def reference(self, reference, *, from_config=False):
+        if not isinstance(reference, str) or not reference.strip():
+            raise ValueError(tr("A calendar program must be a saved name or a .txt/.toml path."))
+        path = Path(reference)
+        if path.suffix.lower() in (".txt", ".toml"):
+            path = path.expanduser()
+            if not path.is_absolute() and (from_config or not path.is_file()):
+                path = self.root / path
+            return str(path.absolute())
+        return reference
+
+    def load_program(self, reference):
+        return load_counted_program(self.root, reference)
+
+    def read_workout(self, activity_id):
+        return files.read_workout(self.root, activity_id)
+
+    def workout_summaries(self, start, end):
+        return files.workout_summaries(self.root, start, end)
+
+    def workouts(self, start, end):
+        return files.journal_workouts(self.root, start, end)
+
+    @contextmanager
+    def _database(self):
+        with files.training_database(self.root) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS calendar_slots (
+                    day TEXT PRIMARY KEY NOT NULL,
+                    program TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    activity_id INTEGER UNIQUE,
+                    activity_day TEXT,
+                    version TEXT NOT NULL
+                )
+            """)
+            if not any(row[1] == "version" for row in db.execute("PRAGMA table_info(calendar_slots)")):
+                db.execute("ALTER TABLE calendar_slots ADD COLUMN version TEXT NOT NULL DEFAULT ''")
+                db.execute("UPDATE calendar_slots SET version = lower(hex(randomblob(16)))")
+            db.execute("CREATE TABLE IF NOT EXISTS calendar_weeks (monday TEXT PRIMARY KEY NOT NULL)")
+            yield db
+
+    def week(self, monday: date) -> tuple[Slot, ...]:
+        with self._database() as db:
+            return _read_week(db, monday)
+
+    def confirmed_week(self, monday):
+        with self._database() as db:
+            slots = _read_week(db, monday)
+            confirmed = (
+                bool(slots)
+                or db.execute(
+                    "SELECT 1 FROM calendar_weeks WHERE monday = ?",
+                    (monday.isoformat(),),
+                ).fetchone()
+                is not None
+            )
+            return confirmed, slots
+
+    def scheduled_workouts(self, start: date, end: date) -> dict[date, tuple[str, bool]]:
+        with self._database() as db:
+            return {
+                date.fromisoformat(day): (title, bool(completed))
+                for day, title, completed in db.execute(
+                    """
+                SELECT day, title, activity_id IS NOT NULL FROM calendar_slots WHERE day BETWEEN ? AND ?
+            """,
+                    (start.isoformat(), end.isoformat()),
+                )
+            }
+
+    def next_slot(self, today: date) -> Slot | None:
+        with self._database() as db:
+            row = db.execute(
+                """
+                SELECT day, program FROM calendar_slots WHERE day >= ? AND activity_id IS NULL ORDER BY day LIMIT 1
+            """,
+                (today.isoformat(),),
+            ).fetchone()
+        return Slot(date.fromisoformat(row[0]), row[1]) if row else None
+
+    def last_completed_before(self, start):
+        with self._database() as db:
+            return dict(
+                db.execute(
+                    "SELECT program, max(activity_day) FROM calendar_slots WHERE activity_day < ? GROUP BY program",
+                    (start.isoformat(),),
+                )
+            )
+
+    def linked_activity_ids(self):
+        with self._database() as db:
+            return _linked_activity_ids(db)
+
+    def completion_data(self, start, end):
+        with self._database() as db:
+            schedule = db.execute(
+                "SELECT day, program, title, activity_id FROM calendar_slots WHERE day BETWEEN ? AND ?",
+                (start.isoformat(), end.isoformat()),
+            ).fetchall()
+            if not any(activity_id is None for _, _, _, activity_id in schedule):
+                return None
+            return schedule, _linked_activity_ids(db)
+
+    def replace_week(self, start, end, rows):
+        with self._database() as db:
+            db.execute(
+                "DELETE FROM calendar_slots WHERE day BETWEEN ? AND ? AND activity_id IS NULL",
+                (start.isoformat(), end.isoformat()),
+            )
+            for day, reference, title in rows:
+                inserted = db.execute(
+                    """INSERT INTO calendar_slots (day, program, title, version)
+                       VALUES (?, ?, ?, lower(hex(randomblob(16)))) ON CONFLICT(day) DO NOTHING""",
+                    (day.isoformat(), reference, title),
+                ).rowcount
+                if inserted:
+                    continue
+                existing = db.execute(
+                    "SELECT program FROM calendar_slots WHERE day = ?", (day.isoformat(),)
+                ).fetchone()
+                if existing[0] != reference:
+                    raise ValueError(tr("Cannot change a completed workout on {day}.", day=day))
+            db.execute("INSERT OR IGNORE INTO calendar_weeks (monday) VALUES (?)", (start.isoformat(),))
+
+    def link(self, day, activity_id, activity_day):
+        with self._database() as db:
+            updated = db.execute(
+                """
+                UPDATE calendar_slots SET activity_id = ?, activity_day = ?, version = lower(hex(randomblob(16)))
+                WHERE day = ? AND activity_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM calendar_slots WHERE activity_id = ?)
+            """,
+                (activity_id, activity_day.isoformat(), day.isoformat(), activity_id),
+            ).rowcount
+            if updated:
+                return
+            slot = db.execute(
+                "SELECT activity_id FROM calendar_slots WHERE day = ?", (day.isoformat(),)
+            ).fetchone()
+            if slot is None:
+                raise ValueError(tr("No confirmed workout is scheduled on {day}.", day=day))
+            if slot[0] is not None:
+                raise ValueError(tr("Cannot change a completed workout on {day}.", day=day))
+            raise ValueError(
+                tr("Garmin activity {activity_id} is already linked to a workout.", activity_id=activity_id)
+            )
+
+    def move(self, source, target, version):
+        with self._database() as db:
+            current = db.execute(
+                "SELECT version, activity_id FROM calendar_slots WHERE day = ?",
+                (source.isoformat(),),
+            ).fetchone()
+            if current != (version, None):
+                raise CalendarConflict(
+                    "План уже изменился или тренировка подтверждена. Обнови неделю и повтори."
+                )
+            if db.execute("SELECT 1 FROM calendar_slots WHERE day = ?", (target.isoformat(),)).fetchone():
+                raise CalendarConflict("На эту дату уже запланирована тренировка. Выбери другой день.")
+            db.execute(
+                "UPDATE calendar_slots SET day = ?, version = lower(hex(randomblob(16))) WHERE day = ?",
+                (target.isoformat(), source.isoformat()),
+            )
+            # Keep the schedule confirmed if its last slot moved to another week.
+            db.execute(
+                "INSERT OR IGNORE INTO calendar_weeks (monday) VALUES (?)", (week_start(source).isoformat(),)
+            )
+
+    def unlink(self, day, activity_id, version):
+        with self._database() as db:
+            if not db.execute(
+                """
+                UPDATE calendar_slots
+                SET activity_id = NULL, activity_day = NULL, version = lower(hex(randomblob(16)))
+                WHERE day = ? AND activity_id = ? AND version = ?
+            """,
+                (day.isoformat(), activity_id, version),
+            ).rowcount:
+                raise CalendarConflict("Связь с тренировкой уже изменилась. Обнови неделю и повтори.")

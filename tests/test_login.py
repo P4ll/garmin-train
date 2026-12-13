@@ -3,7 +3,7 @@ from unittest.mock import patch
 from garminconnect import Garmin
 
 import app
-from garmin_train import handlers
+from garmin_train.cli import handlers
 from garmin_train.repositories import garmin
 
 

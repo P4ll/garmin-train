@@ -7,13 +7,15 @@ from sqlite3 import OperationalError
 
 import pytest
 
-from garmin_train.edit import edit_workout
-from garmin_train.programs import Exercise
+from garmin_train.cli.edit import edit_workout
+from garmin_train.cli.review import review
+from garmin_train.domain.programs import Exercise
 from garmin_train.repositories import files
-from garmin_train.review import review
 
 
 class Repository:
+    errors = (OSError,)
+
     def __init__(self, failure=None):
         self.failure = failure
         self.activities = [

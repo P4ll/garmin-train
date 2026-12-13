@@ -4,6 +4,8 @@ from garmin_train.repositories import files
 
 
 class GarminHistory:
+    errors = ()
+
     def strength_activity_page(self, start, end, offset):
         if offset:
             return []
@@ -23,7 +25,7 @@ class GarminHistory:
 
 
 def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path):
-    with patch("garmin_train.handlers.GarminRepository.resume", return_value=GarminHistory()):
+    with patch("garmin_train.cli.handlers.GarminRepository.resume", return_value=GarminHistory()):
         code, out, err = run_cli("--lang", "ru", "sync", "2026-12-01", "2026-12-01")
 
     assert code == 1

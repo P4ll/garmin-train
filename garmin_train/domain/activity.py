@@ -1,0 +1,231 @@
+import re
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from math import isfinite
+
+from garmin_train.i18n import tr
+
+STRENGTH = "strength_training"
+NOTE_START = "[garmin-train]"
+NOTE_END = "[/garmin-train]"
+_NOTE_SET_LINE = re.compile(r"(.+)( — (?:sets|подходы) )([1-9][0-9]*(?:, [1-9][0-9]*)*)")
+
+
+def number_or_none(value):
+    return value is None or type(value) is int or (type(value) is float and isfinite(value))
+
+
+def valid_activity_id(activity_id):
+    return type(activity_id) is int and 0 < activity_id < 2**63
+
+
+def exercise_code(exercise):
+    category, name = exercise.get("category"), exercise.get("name")
+    return category, None if name == category else name
+
+
+def _recorded_code(row):
+    exercises = row.get("exercises")
+    if not exercises:
+        return None, None
+    return exercise_code(max(exercises, key=lambda e: e.get("probability") or 0))
+
+
+def recorded_name(row):
+    return "/".join(filter(None, _recorded_code(row)))
+
+
+def set_label_key(row):
+    index, start = row.get("messageIndex"), row.get("startTime")
+    if index is None and not start:
+        return None
+    return index, datetime.fromisoformat(start).isoformat() if start else None, *_recorded_code(row)
+
+
+def kg(weight):
+    return None if weight in (None, -1) else weight / 1000
+
+
+def propose(before, exercises, numbered=None):
+    active = [i for i, row in enumerate(before["sets"]["exerciseSets"]) if row["setType"] == "ACTIVE"]
+    if numbered is not None:
+        assignments = dict.fromkeys(active)
+        for choice, ranges in enumerate(numbered, 1):
+            for first, last in ranges:
+                if last > len(active):
+                    raise ValueError(
+                        tr(
+                            "Set {last} does not exist: Garmin recorded {count} sets.",
+                            last=last,
+                            count=len(active),
+                        )
+                    )
+                for number in range(first, last + 1):
+                    i = active[number - 1]
+                    if assignments[i] is not None:
+                        raise ValueError(tr("Set {number} is listed more than once.", number=number))
+                    assignments[i] = choice
+        return assignments
+    missing = sum(ex.count is None for ex in exercises)
+    remaining = len(active) - sum(ex.count or 0 for ex in exercises)
+    if remaining < missing or (missing != 1 and remaining != missing):
+        # shortcut: do not guess where sets shifted without reliable exercise markers from the watch.
+        return dict.fromkeys(active)
+    inferred = remaining if missing == 1 else 1
+    ordered = (i for i, ex in enumerate(exercises, 1) for _ in range(ex.count or inferred))
+    return dict(zip(active, ordered, strict=True))
+
+
+def planned_measurements(exercises, assignments):
+    configured = {
+        number: [] for number, exercise in enumerate(exercises, 1) if exercise.measurements is not None
+    }
+    changes, skipped = {}, []
+    if configured:
+        for index, choice in assignments.items():
+            if choice in configured:
+                configured[choice].append(index)
+        for number, indices in configured.items():
+            measurements = exercises[number - 1].measurements
+            if len(indices) == len(measurements):
+                changes.update(zip(indices, measurements, strict=True))
+            else:
+                skipped.append((number, len(indices), len(measurements)))
+    return changes, skipped
+
+
+def parse_integer(value, error):
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ValueError(tr(error)) from exc
+
+
+def parse_measurements(fields):
+    updated = {}
+    if fields and fields[0] != ".":
+        updated["repetitionCount"] = (
+            None if fields[0] == "-" else parse_integer(fields[0], "Reps must be an integer.")
+        )
+        if updated["repetitionCount"] is not None and updated["repetitionCount"] < 0:
+            raise ValueError(tr("Reps must be non-negative."))
+    if len(fields) == 2 and fields[1] != ".":
+        if fields[1] == "-":
+            updated["weight"] = -1
+        else:
+            try:
+                grams = Decimal(fields[1].replace(",", ".")) * 1000
+            except InvalidOperation as exc:
+                raise ValueError(tr("Weight must be a number in kg.")) from exc
+            if not grams.is_finite() or not 0 <= grams <= 10_000_000 or grams != grams.to_integral_value():
+                raise ValueError(tr("Weight must be between 0 and 10000 kg, to the nearest gram."))
+            updated["weight"] = int(grams)
+    return updated
+
+
+def _split_note(description):
+    if NOTE_START not in description and NOTE_END not in description:
+        return description, []
+    first, sep, tail = description.partition(NOTE_START)
+    if (
+        not sep
+        or (first and not first.endswith("\n\n"))
+        or not tail.startswith("\n")
+        or not tail.endswith(f"\n{NOTE_END}")
+        or NOTE_START in tail
+        or tail.count(NOTE_END) != 1
+    ):
+        raise ValueError(tr("The garmin-train note block was edited manually. Fix it in Garmin before saving."))
+    return first.removesuffix("\n\n"), tail[1:].removesuffix(f"\n{NOTE_END}").split("\n")
+
+
+def _join_note(description, lines):
+    if not lines:
+        return description
+    return (f"{description}\n\n" if description else "") + "\n".join([NOTE_START, *lines, NOTE_END])
+
+
+def with_note(description, lines):
+    original, _ = _split_note(description)
+    return _join_note(original, lines)
+
+
+def note_set_names(description):
+    try:
+        _, lines = _split_note(description)
+    except ValueError:
+        # A measurement-only edit may leave a malformed note untouched.
+        return None
+    return {
+        number: match[1]
+        for line in lines
+        if (match := _NOTE_SET_LINE.fullmatch(line))
+        for number in match[3].split(", ")
+    }
+
+
+def without_note_sets(description, numbers):
+    if not numbers:
+        return description
+    original, lines = _split_note(description)
+    removed = {str(number) for number in numbers}
+    kept = []
+    for line in lines:
+        match = _NOTE_SET_LINE.fullmatch(line)
+        if match is None:
+            kept.append(line)
+        elif remaining := [number for number in match[3].split(", ") if number not in removed]:
+            kept.append(match[1] + match[2] + ", ".join(remaining))
+    return _join_note(original, kept)
+
+
+def assign_exercise(row, code):
+    if [exercise_code(e) for e in row.get("exercises") or []] == [code]:
+        return row
+    category, name = code
+    return row | {"exercises": [{"category": category, "name": name, "probability": 100.0}]}
+
+
+def apply_program(before, rows, assignments, exercises):
+    sets = rows.copy()
+    names, notes = [], {}
+    for number, (i, choice) in enumerate(assignments.items(), 1):
+        row = rows[i]
+        if choice is None:
+            raise ValueError(
+                tr("Set {number}: choose an exercise or 0 to keep the Garmin label.", number=number)
+            )
+        if not choice:
+            names.append(recorded_name(row))
+            continue
+        ex = exercises[choice - 1]
+        names.append(ex.name)
+        if ex.code is None:
+            notes.setdefault(ex.name, []).append(str(number))
+        else:
+            sets[i] = assign_exercise(row, ex.code)
+    lines = [
+        tr("{name} — sets {numbers}", name=name, numbers=", ".join(numbers)) for name, numbers in notes.items()
+    ]
+    return {
+        "sets": before["sets"] | {"exerciseSets": sets},
+        "description": with_note(before["description"], lines),
+    }, names
+
+
+def snapshot_values(state):
+    def comparable(row):
+        start = row.get("startTime")
+        return (
+            row["setType"],
+            row.get("messageIndex"),
+            row.get("wktStepIndex"),
+            datetime.fromisoformat(start) if start else None,
+            row.get("duration"),
+            row.get("repetitionCount"),
+            kg(row.get("weight")),
+            [exercise_code(e) for e in row.get("exercises") or []],
+            _recorded_code(row),
+        )
+
+    return [comparable(row) for row in state["sets"]["exerciseSets"]]

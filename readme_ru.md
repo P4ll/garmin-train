@@ -11,8 +11,7 @@
 Установите [uv](https://docs.astral.sh/uv/getting-started/installation/) и выполните из корня проекта:
 
 ```sh
-uv sync --locked
-uv run app.py gui --open-browser
+make run
 ```
 
 В [браузере](http://127.0.0.1:8765/) откройте «Настройки» и войдите в Garmin. Для каждого аккаунта используйте отдельную папку данных. Токен сессии хранится локально, пароль не сохраняется. В терминале для входа можно использовать `uv run app.py --lang ru activities`. Для выхода выберите «Настройки → Остановить приложение».
@@ -81,4 +80,4 @@ uv run app.py export 2026-11-01 2026-11-30 strength.csv
 
 Если обновляетесь с версии, которая хранила журнал в `programs/workouts/`, скопируйте эти файлы в `creds/workouts/` до открытия базы. Не перезаписывайте существующие файлы.
 
-Для разработки: `uv run --locked pytest` и `uv run --locked ruff check .`.
+Для разработки: `make test` запускает pytest, `make lint` проверяет код через Ruff.

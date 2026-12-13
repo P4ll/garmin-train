@@ -6,13 +6,15 @@ from json import dumps, loads
 import pytest
 from web_helpers import field, submit
 
-from garmin_train import chatgpt, plan
-from garmin_train.repositories import files
+from garmin_train.application import plan
+from garmin_train.domain.plan import Slot, week_start
+from garmin_train.repositories import chatgpt, files
+from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.garmin import GarminRepository
 
 
 def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, tmp_path):
-    monday = plan.week_start(date.today()) + timedelta(days=7)
+    monday = week_start(date.today()) + timedelta(days=7)
     tuesday = monday + timedelta(days=1)
     thursday = monday + timedelta(days=3)
     preview = client.get("/", query_string={"week": monday})
@@ -23,7 +25,7 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, tmp
 
     assert saved.status_code == 200
     assert "Расписание сохранено." in saved.text
-    assert plan.week(tmp_path, monday) == (plan.Slot(tuesday, "back"), plan.Slot(thursday, "chest-arm"))
+    assert Calendar(tmp_path).week(monday) == (Slot(tuesday, "back"), Slot(thursday, "chest-arm"))
     selected = client.get("/", query_string={"week": monday, "day": thursday})
     assert 'id="workout-title">Грудь и руки<' in selected.text
     assert "Жим лёжа" in selected.text
@@ -31,11 +33,11 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, tmp
 
 @pytest.mark.parametrize("confirmed", [False, True])
 def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp_path, confirmed):
-    monday = plan.week_start(date.today()) - timedelta(days=7)
+    monday = week_start(date.today()) - timedelta(days=7)
     friday = monday + timedelta(days=4)
     files.save_workout(tmp_path, 4, {"date": str(friday), "activity_id": 4, "program": "Ноги и пресс", "sets": []})
     if confirmed:
-        plan.save_week(tmp_path, monday, {friday: "chest-arm"})
+        plan.save_week(Calendar(tmp_path), monday, {friday: "chest-arm"})
 
     page = client.get("/", query_string={"week": friday})
 
@@ -47,10 +49,10 @@ def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp
 
 
 def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(client, tmp_path):
-    monday = plan.week_start(date.today()) - timedelta(days=7)
+    monday = week_start(date.today()) - timedelta(days=7)
     thursday = monday + timedelta(days=3)
     friday = monday + timedelta(days=4)
-    plan.save_week(tmp_path, monday, {monday: "back", friday: "chest-arm"})
+    plan.save_week(Calendar(tmp_path), monday, {monday: "back", friday: "chest-arm"})
     title = "Тяги <после работы>"
     files.save_workout(tmp_path, 421337, {"date": str(thursday), "activity_id": 421337, "program": title,
                                          "sets": [[1, "T-bar row", 10, 40, None]]})
@@ -61,7 +63,7 @@ def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(clie
     linked = submit(client, "/link", day=monday, activity=421337)
 
     assert "Тренировка отмечена выполненной." in linked.text
-    assert plan.week(tmp_path, monday) == (plan.Slot(monday, "back", 421337), plan.Slot(friday, "chest-arm"))
+    assert Calendar(tmp_path).week(monday) == (Slot(monday, "back", 421337), Slot(friday, "chest-arm"))
     assert '<span class="entry-source">Факт</span> Тяги &lt;после работы&gt;' in linked.text
     assert '<option value="421337"' not in linked.text
 
@@ -71,8 +73,8 @@ def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path
     program.write_text("# Грудь\nЖим — 3 [garmin=BENCH_PRESS/BARBELL_BENCH_PRESS]\n", encoding="utf-8")
     (tmp_path / "plan.toml").write_text('programs = ["push.txt"]\n', encoding="utf-8")
     today = date.today()
-    monday = plan.week_start(today) + timedelta(days=7)
-    plan.save_week(tmp_path, monday, {monday: str(program)})
+    monday = week_start(today) + timedelta(days=7)
+    plan.save_week(Calendar(tmp_path), monday, {monday: str(program)})
     for age in (1, 2):
         files.save_workout(tmp_path, age, {"date": str(today - timedelta(days=age)), "activity_id": age, "program": "Грудь",
                                            "sets": [[n, "Жим", 12, 60, None] for n in (1, 2, 3)]})
@@ -86,14 +88,16 @@ def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path
 
 def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, monkeypatch):
     today = date.today()
-    monday = plan.week_start(today)
-    plan.save_week(tmp_path, monday, {today: "back"})
+    monday = week_start(today)
+    plan.save_week(Calendar(tmp_path), monday, {today: "back"})
     monkeypatch.setattr(GarminRepository, "resume", lambda _root: None)
     absent = submit(client, "/sync", week=monday)
     assert "Войди в Garmin" in absent.text
     assert not list(files.workout_logs(tmp_path))
 
     class ReadOnlyGarmin:
+        errors = ()
+
         def strength_activity_page(self, start, end, offset):
             assert start <= today <= end
             return [] if offset else [{"activityId": 71, "activityName": "Спина",
@@ -115,15 +119,15 @@ def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, mo
     assert "Тренировок сверено с Garmin: 1." in synced.text
     assert "Есть совпадение" in synced.text
     assert files.read_workout(tmp_path, 71)["sets"][0][2:4] == [10, 40]
-    assert plan.week(tmp_path, monday)[0].activity_id is None
+    assert Calendar(tmp_path).week(monday)[0].activity_id is None
 
 
 def test_browser_rejects_other_hosts_and_unverified_form_posts(client, tmp_path):
-    monday = plan.week_start(date.today())
+    monday = week_start(date.today())
     assert client.get("/", base_url="http://untrusted.test").status_code == 400
     response = client.post("/week", data={"week": monday, str(monday): "back"})
     assert response.status_code == 403
-    assert plan.week(tmp_path, monday) == ()
+    assert Calendar(tmp_path).week(monday) == ()
     assert "frame-ancestors 'none'" in client.get("/").headers["Content-Security-Policy"]
 
 
@@ -157,6 +161,8 @@ def recorded_session(tmp_path, monkeypatch):
     ]
 
     class GarminForEditor:
+        errors = ()
+
         def __init__(self):
             self.state = {"sets": {"exerciseSets": rows},
                           "description": "Моя заметка\n\n[garmin-train]\nСтарое — sets 1\n[/garmin-train]"}
@@ -368,8 +374,8 @@ def test_trainer_chat_can_read_journal_by_date_by_default(
 ):
     day, _, repository = recorded_session
     upcoming = date.today() + timedelta(days=7)
-    monday = plan.week_start(upcoming)
-    plan.save_week(tmp_path, monday, {upcoming: "chest-arm"})
+    monday = week_start(upcoming)
+    plan.save_week(Calendar(tmp_path), monday, {upcoming: "chest-arm"})
     older = day - timedelta(days=40)
     for ident in (99, 100):
         files.save_workout(tmp_path, ident, {"date": str(older), "activity_id": ident, "program": f"Архив {ident}",
@@ -419,7 +425,7 @@ def test_trainer_chat_can_read_journal_by_date_by_default(
     cleared = submit(client, route, action="clear")
     assert "Что делать дальше?" not in cleared.text
     assert not calls and not repository.writes
-    assert plan.week(tmp_path, monday) == (plan.Slot(upcoming, "chest-arm"),)
+    assert Calendar(tmp_path).week(monday) == (Slot(upcoming, "chest-arm"),)
 
 
 def test_trainer_cannot_read_journal_with_invalid_arguments(client, monkeypatch):

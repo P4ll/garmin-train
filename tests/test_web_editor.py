@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from garmin_train.repositories import files
-from garmin_train.web_editor import (
+from garmin_train.web.editor import (
     preview_program,
     remember_corrections,
     review_context,

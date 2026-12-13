@@ -2,9 +2,10 @@ from datetime import date, timedelta
 
 import pytest
 
-from garmin_train import plan
-from garmin_train.plan import Slot
+from garmin_train.application import plan
+from garmin_train.domain.plan import Slot, week_start
 from garmin_train.repositories import files
+from garmin_train.repositories.calendar import Calendar
 
 MONDAY = date(2026, 12, 7)
 TUESDAY = MONDAY + timedelta(days=1)
@@ -16,61 +17,66 @@ SUNDAY = MONDAY + timedelta(days=6)
 NEXT_WEEK = MONDAY + timedelta(days=7)
 
 
+@pytest.fixture
+def calendar(tmp_path):
+    return Calendar(tmp_path)
+
+
 def record(root, activity_id, day, program):
     files.save_workout(root, activity_id, {
         "activity_id": activity_id, "date": day.isoformat(), "program": program, "sets": [],
     })
 
 
-def test_week_override_and_default_changes_are_independent(tmp_path):
+def test_week_override_and_default_changes_are_independent(calendar, tmp_path):
     settings = tmp_path / "plan.toml"
     settings.write_text('weekdays = ["thu", "tue"]\nprograms = ["back", "legs"]\n', encoding="utf-8")
-    assert plan.week_start(SUNDAY) == MONDAY
-    assert plan.propose_week(tmp_path, MONDAY) == (Slot(TUESDAY, "back"), Slot(THURSDAY, "legs"))
-    plan.save_week(tmp_path, MONDAY, {SATURDAY: "legs"})
+    assert week_start(SUNDAY) == MONDAY
+    assert plan.propose_week(calendar, MONDAY) == (Slot(TUESDAY, "back"), Slot(THURSDAY, "legs"))
+    plan.save_week(calendar, MONDAY, {SATURDAY: "legs"})
 
     settings.write_text('weekdays = ["wed", "sun"]\nprograms = ["back"]\n', encoding="utf-8")
-    assert plan.week(tmp_path, MONDAY) == (Slot(SATURDAY, "legs"),)
-    assert plan.week(tmp_path, NEXT_WEEK) == ()
+    assert calendar.week(MONDAY) == (Slot(SATURDAY, "legs"),)
+    assert calendar.week(NEXT_WEEK) == ()
     following = tuple(Slot(slot + timedelta(days=7), "back") for slot in (WEDNESDAY, SUNDAY))
-    assert plan.propose_week(tmp_path, NEXT_WEEK) == following
-    plan.save_week(tmp_path, NEXT_WEEK, {slot.day: slot.program for slot in following})
-    assert plan.week(tmp_path, NEXT_WEEK) == following
-    assert plan.week(tmp_path, MONDAY) == (Slot(SATURDAY, "legs"),)
+    assert plan.propose_week(calendar, NEXT_WEEK) == following
+    plan.save_week(calendar, NEXT_WEEK, {slot.day: slot.program for slot in following})
+    assert calendar.week(NEXT_WEEK) == following
+    assert calendar.week(MONDAY) == (Slot(SATURDAY, "legs"),)
 
 
-def test_missed_slot_never_carries_over_or_changes_proposal(tmp_path):
-    initial = plan.propose_week(tmp_path, MONDAY)
+def test_missed_slot_never_carries_over_or_changes_proposal(calendar):
+    initial = plan.propose_week(calendar, MONDAY)
     assert initial == (Slot(MONDAY, "back"), Slot(WEDNESDAY, "legs2"), Slot(FRIDAY, "chest-arm"))
-    plan.save_week(tmp_path, MONDAY, {slot.day: slot.program for slot in initial})
-    assert plan.next_slot(tmp_path, MONDAY) == initial[0]
-    assert plan.next_slot(tmp_path, TUESDAY) == initial[1]
-    assert plan.next_slot(tmp_path, SUNDAY) is None
-    assert plan.week(tmp_path, MONDAY) == initial
-    assert plan.propose_week(tmp_path, NEXT_WEEK) == tuple(
+    plan.save_week(calendar, MONDAY, {slot.day: slot.program for slot in initial})
+    assert calendar.next_slot(MONDAY) == initial[0]
+    assert calendar.next_slot(TUESDAY) == initial[1]
+    assert calendar.next_slot(SUNDAY) is None
+    assert calendar.week(MONDAY) == initial
+    assert plan.propose_week(calendar, NEXT_WEEK) == tuple(
         Slot(slot.day + timedelta(days=7), slot.program) for slot in initial
     )
 
 
-def test_real_completion_recency_not_previous_order_drives_proposals(tmp_path):
-    plan.save_week(tmp_path, MONDAY, {MONDAY: "back", THURSDAY: "legs2", FRIDAY: "legs"})
+def test_real_completion_recency_not_previous_order_drives_proposals(calendar, tmp_path):
+    plan.save_week(calendar, MONDAY, {MONDAY: "back", THURSDAY: "legs2", FRIDAY: "legs"})
     record(tmp_path, 1, SATURDAY, "Спина")
     record(tmp_path, 2, WEDNESDAY, "Ноги и пресс")
     record(tmp_path, 3, FRIDAY, "Ноги")  # No explicit link, so this does not count.
-    plan.link_activity(tmp_path, MONDAY, 1)
-    plan.link_activity(tmp_path, THURSDAY, 2)
-    assert [slot.program for slot in plan.propose_week(tmp_path, NEXT_WEEK)] == ["chest-arm", "legs", "legs2"]
+    plan.link_activity(calendar, MONDAY, 1)
+    plan.link_activity(calendar, THURSDAY, 2)
+    assert [slot.program for slot in plan.propose_week(calendar, NEXT_WEEK)] == ["chest-arm", "legs", "legs2"]
 
 
-def test_same_completion_day_tie_is_stable_and_shoulders_is_opt_in(tmp_path):
-    plan.save_week(tmp_path, MONDAY, {MONDAY: "legs2", WEDNESDAY: "back", FRIDAY: "shulders"})
+def test_same_completion_day_tie_is_stable_and_shoulders_is_opt_in(calendar, tmp_path):
+    plan.save_week(calendar, MONDAY, {MONDAY: "legs2", WEDNESDAY: "back", FRIDAY: "shulders"})
     record(tmp_path, 1, TUESDAY, "Ноги и пресс")
     record(tmp_path, 2, TUESDAY, "Спина")
-    plan.link_activity(tmp_path, MONDAY, 1)
-    plan.link_activity(tmp_path, WEDNESDAY, 2)
-    assert [slot.program for slot in plan.propose_week(tmp_path, NEXT_WEEK)] == ["chest-arm", "legs", "back"]
+    plan.link_activity(calendar, MONDAY, 1)
+    plan.link_activity(calendar, WEDNESDAY, 2)
+    assert [slot.program for slot in plan.propose_week(calendar, NEXT_WEEK)] == ["chest-arm", "legs", "back"]
     (tmp_path / "plan.toml").write_text('programs = ["shulders"]\n', encoding="utf-8")
-    assert [slot.program for slot in plan.propose_week(tmp_path, NEXT_WEEK)] == ["shulders"] * 3
+    assert [slot.program for slot in plan.propose_week(calendar, NEXT_WEEK)] == ["shulders"] * 3
 
 
 def test_local_txt_and_toml_templates_are_resolved_from_config_directory(tmp_path, monkeypatch):
@@ -85,10 +91,11 @@ def test_local_txt_and_toml_templates_are_resolved_from_config_directory(tmp_pat
         'weekdays = ["tue", "thu"]\nprograms = ["custom.txt", "custom.toml"]\n', encoding="utf-8",
     )
     proposal = (Slot(TUESDAY, str(text)), Slot(THURSDAY, str(toml)))
-    assert plan.propose_week(home, MONDAY) == proposal
-    plan.save_week(home, MONDAY, {slot.day: slot.program for slot in proposal})
-    assert plan.week(home, MONDAY) == proposal
-    assert plan.next_slot(home, THURSDAY) == proposal[1]
+    calendar = Calendar(home)
+    assert plan.propose_week(calendar, MONDAY) == proposal
+    plan.save_week(calendar, MONDAY, {slot.day: slot.program for slot in proposal})
+    assert calendar.week(MONDAY) == proposal
+    assert calendar.next_slot(THURSDAY) == proposal[1]
 
 
 @pytest.mark.parametrize(("config", "error"), [
@@ -101,11 +108,11 @@ def test_local_txt_and_toml_templates_are_resolved_from_config_directory(tmp_pat
     ('programs = [7]', "saved name"),
     ('programs = ["not-a-program"]', "not found"),
 ])
-def test_invalid_config_cannot_persist_a_week(tmp_path, config, error):
+def test_invalid_config_cannot_persist_a_week(calendar, tmp_path, config, error):
     (tmp_path / "plan.toml").write_text(config, encoding="utf-8")
     with pytest.raises(ValueError, match=error):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: "back"})
-    assert plan.week(tmp_path, MONDAY) == ()
+        plan.save_week(calendar, MONDAY, {TUESDAY: "back"})
+    assert calendar.week(MONDAY) == ()
 
 
 @pytest.mark.parametrize(("assignments", "error", "message"), [
@@ -113,91 +120,91 @@ def test_invalid_config_cannot_persist_a_week(tmp_path, config, error):
     pytest.param({TUESDAY: "back", FRIDAY: "not-a-program"}, ValueError, "not found", id="unknown-program"),
     pytest.param({TUESDAY: "missing.txt"}, FileNotFoundError, None, id="missing-template"),
 ])
-def test_invalid_assignments_leave_preexisting_week_untouched(tmp_path, assignments, error, message):
-    plan.save_week(tmp_path, MONDAY, {SUNDAY: "legs"})
+def test_invalid_assignments_leave_preexisting_week_untouched(calendar, assignments, error, message):
+    plan.save_week(calendar, MONDAY, {SUNDAY: "legs"})
     with pytest.raises(error, match=message):
-        plan.save_week(tmp_path, MONDAY, assignments)
-    assert plan.week(tmp_path, MONDAY) == (Slot(SUNDAY, "legs"),)
-    assert plan.week(tmp_path, NEXT_WEEK) == ()
+        plan.save_week(calendar, MONDAY, assignments)
+    assert calendar.week(MONDAY) == (Slot(SUNDAY, "legs"),)
+    assert calendar.week(NEXT_WEEK) == ()
 
 
 @pytest.mark.parametrize(("name", "contents", "error"), [
     ("broken.toml", 'name = "Missing exercises"\n', "exercises"),
     ("uncounted.txt", "Goblet Squat\n", "fixed set counts"),
 ])
-def test_invalid_template_leaves_preexisting_week_untouched(tmp_path, name, contents, error):
-    plan.save_week(tmp_path, MONDAY, {SUNDAY: "legs"})
+def test_invalid_template_leaves_preexisting_week_untouched(calendar, tmp_path, name, contents, error):
+    plan.save_week(calendar, MONDAY, {SUNDAY: "legs"})
     template = tmp_path / name
     template.write_text(contents, encoding="utf-8")
     with pytest.raises(ValueError, match=error):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: str(template)})
-    assert plan.week(tmp_path, MONDAY) == (Slot(SUNDAY, "legs"),)
-    assert plan.week(tmp_path, NEXT_WEEK) == ()
+        plan.save_week(calendar, MONDAY, {TUESDAY: str(template)})
+    assert calendar.week(MONDAY) == (Slot(SUNDAY, "legs"),)
+    assert calendar.week(NEXT_WEEK) == ()
 
 
 @pytest.mark.parametrize("invalid", [0, -5, True, 2**63])
-def test_invalid_activity_id_leaves_slot_unlinked(tmp_path, invalid):
-    plan.save_week(tmp_path, MONDAY, {WEDNESDAY: "legs"})
+def test_invalid_activity_id_leaves_slot_unlinked(calendar, invalid):
+    plan.save_week(calendar, MONDAY, {WEDNESDAY: "legs"})
     with pytest.raises(ValueError, match="Invalid Garmin activity ID"):
-        plan.link_activity(tmp_path, WEDNESDAY, invalid)
-    assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs"),)
+        plan.link_activity(calendar, WEDNESDAY, invalid)
+    assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"),)
 
 
-def test_off_day_link_and_invalid_or_duplicate_links(tmp_path):
-    plan.save_week(tmp_path, MONDAY, {WEDNESDAY: "legs", FRIDAY: "back"})
-    plan.save_week(tmp_path, NEXT_WEEK, {NEXT_WEEK: "legs"})
+def test_off_day_link_and_invalid_or_duplicate_links(calendar, tmp_path):
+    plan.save_week(calendar, MONDAY, {WEDNESDAY: "legs", FRIDAY: "back"})
+    plan.save_week(calendar, NEXT_WEEK, {NEXT_WEEK: "legs"})
     record(tmp_path, 44, THURSDAY, "Ноги")
     record(tmp_path, 45, FRIDAY, "Спина")
-    assert plan.completion_suggestions(tmp_path, MONDAY) == {FRIDAY: 45}
-    assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
+    assert plan.completion_suggestions(calendar, MONDAY) == {FRIDAY: 45}
+    assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
 
     with pytest.raises(ValueError, match="No confirmed workout"):
-        plan.link_activity(tmp_path, THURSDAY, 44)
+        plan.link_activity(calendar, THURSDAY, 44)
     with pytest.raises(ValueError, match="No local strength workout"):
-        plan.link_activity(tmp_path, WEDNESDAY, 999)
-    assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
+        plan.link_activity(calendar, WEDNESDAY, 999)
+    assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
 
-    plan.link_activity(tmp_path, WEDNESDAY, 44)
+    plan.link_activity(calendar, WEDNESDAY, 44)
     with pytest.raises(ValueError, match="already linked"):
-        plan.link_activity(tmp_path, NEXT_WEEK, 44)
+        plan.link_activity(calendar, NEXT_WEEK, 44)
     with pytest.raises(ValueError, match="Cannot change a completed workout"):
-        plan.link_activity(tmp_path, WEDNESDAY, 45)
-    assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs", 44), Slot(FRIDAY, "back"))
-    assert plan.next_slot(tmp_path, WEDNESDAY) == Slot(FRIDAY, "back")
-    assert plan.next_slot(tmp_path, SATURDAY) == Slot(NEXT_WEEK, "legs")
-    assert plan.week(tmp_path, NEXT_WEEK) == (Slot(NEXT_WEEK, "legs"),)
+        plan.link_activity(calendar, WEDNESDAY, 45)
+    assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs", 44), Slot(FRIDAY, "back"))
+    assert calendar.next_slot(WEDNESDAY) == Slot(FRIDAY, "back")
+    assert calendar.next_slot(SATURDAY) == Slot(NEXT_WEEK, "legs")
+    assert calendar.week(NEXT_WEEK) == (Slot(NEXT_WEEK, "legs"),)
 
 
-def test_overrides_preserve_completed_slots_and_fail_atomically(tmp_path):
-    plan.save_week(tmp_path, MONDAY, {MONDAY: "legs", WEDNESDAY: "back"})
+def test_overrides_preserve_completed_slots_and_fail_atomically(calendar, tmp_path):
+    plan.save_week(calendar, MONDAY, {MONDAY: "legs", WEDNESDAY: "back"})
     record(tmp_path, 44, MONDAY, "Ноги")
-    plan.link_activity(tmp_path, MONDAY, 44)
+    plan.link_activity(calendar, MONDAY, 44)
     with pytest.raises(ValueError, match="Cannot change a completed workout"):
-        plan.save_week(tmp_path, MONDAY, {FRIDAY: "back", MONDAY: "chest-arm"})
-    assert plan.week(tmp_path, MONDAY) == (Slot(MONDAY, "legs", 44), Slot(WEDNESDAY, "back"))
-    plan.save_week(tmp_path, MONDAY, {THURSDAY: "legs", FRIDAY: "legs"})
-    assert plan.week(tmp_path, MONDAY) == (Slot(MONDAY, "legs", 44), Slot(THURSDAY, "legs"), Slot(FRIDAY, "legs"))
+        plan.save_week(calendar, MONDAY, {FRIDAY: "back", MONDAY: "chest-arm"})
+    assert calendar.week(MONDAY) == (Slot(MONDAY, "legs", 44), Slot(WEDNESDAY, "back"))
+    plan.save_week(calendar, MONDAY, {THURSDAY: "legs", FRIDAY: "legs"})
+    assert calendar.week(MONDAY) == (Slot(MONDAY, "legs", 44), Slot(THURSDAY, "legs"), Slot(FRIDAY, "legs"))
 
 
-def test_suggestions_need_exact_title_or_name_and_unique_same_day_match(tmp_path):
-    plan.save_week(tmp_path, MONDAY, {TUESDAY: "back", WEDNESDAY: "legs", FRIDAY: "chest-arm"})
+def test_suggestions_need_exact_title_or_name_and_unique_same_day_match(calendar, tmp_path):
+    plan.save_week(calendar, MONDAY, {TUESDAY: "back", WEDNESDAY: "legs", FRIDAY: "chest-arm"})
     record(tmp_path, 1, TUESDAY, "Спина + плечи")
     record(tmp_path, 2, THURSDAY, "Спина")
     record(tmp_path, 3, WEDNESDAY, "  НОГИ ")
     record(tmp_path, 4, FRIDAY, "chest-arm")
     record(tmp_path, 5, FRIDAY, "Грудь и руки")
-    assert plan.completion_suggestions(tmp_path, MONDAY) == {WEDNESDAY: 3}
-    assert plan.week(tmp_path, MONDAY) == (Slot(TUESDAY, "back"), Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "chest-arm"))
-    plan.link_activity(tmp_path, TUESDAY, 4)
-    assert plan.completion_suggestions(tmp_path, MONDAY) == {WEDNESDAY: 3, FRIDAY: 5}
-    plan.link_activity(tmp_path, WEDNESDAY, 3)
-    assert plan.completion_suggestions(tmp_path, MONDAY) == {FRIDAY: 5}
+    assert plan.completion_suggestions(calendar, MONDAY) == {WEDNESDAY: 3}
+    assert calendar.week(MONDAY) == (Slot(TUESDAY, "back"), Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "chest-arm"))
+    plan.link_activity(calendar, TUESDAY, 4)
+    assert plan.completion_suggestions(calendar, MONDAY) == {WEDNESDAY: 3, FRIDAY: 5}
+    plan.link_activity(calendar, WEDNESDAY, 3)
+    assert plan.completion_suggestions(calendar, MONDAY) == {FRIDAY: 5}
 
 
-def test_suggestions_skip_title_shared_by_different_templates(tmp_path):
+def test_suggestions_skip_title_shared_by_different_templates(calendar, tmp_path):
     for name in ("first", "second"):
         (tmp_path / f"{name}.txt").write_text("# Push\nBench press — 3 sets\n", encoding="utf-8")
-    plan.save_week(tmp_path, MONDAY, {MONDAY: "first.txt", WEDNESDAY: "second.txt"})
+    plan.save_week(calendar, MONDAY, {MONDAY: "first.txt", WEDNESDAY: "second.txt"})
     record(tmp_path, 1, MONDAY, "Push")
     record(tmp_path, 2, WEDNESDAY, "second")
-    assert plan.completion_suggestions(tmp_path, MONDAY) == {WEDNESDAY: 2}
+    assert plan.completion_suggestions(calendar, MONDAY) == {WEDNESDAY: 2}

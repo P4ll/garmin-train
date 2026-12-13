@@ -3,8 +3,10 @@ from datetime import date, timedelta
 
 import pytest
 
-from garmin_train import plan
+from garmin_train.application import plan
+from garmin_train.domain.plan import Slot, week_start
 from garmin_train.repositories import files
+from garmin_train.repositories.calendar import Calendar
 
 
 def _record(root, day, activity, title):
@@ -22,13 +24,14 @@ def _action(client, route, day):
 
 
 def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client, tmp_path):
+    calendar = Calendar(tmp_path)
     thursday = date(2024, 2, 29)
     wednesday = thursday - timedelta(days=1)
-    plan.save_week(tmp_path, plan.week_start(thursday), {wednesday: "legs", thursday: "back"})
+    plan.save_week(calendar, week_start(thursday), {wednesday: "legs", thursday: "back"})
     _record(tmp_path, thursday, 4, "Тяги <после работы>")
     _record(tmp_path, thursday, 5, "Вторая тренировка")
     _record(tmp_path, thursday + timedelta(days=1), 6, "Уже март")
-    plan.link_activity(tmp_path, wednesday, 4)
+    plan.link_activity(calendar, wednesday, 4)
 
     page = client.get("/month?month=2024-02")
 
@@ -69,10 +72,11 @@ def test_month_wraps_year_and_disables_out_of_range_navigation(client):
 
 
 def test_move_across_weeks_does_not_restore_source_proposal(client, tmp_path):
-    source = plan.week_start(date.today()) + timedelta(days=7)
+    calendar = Calendar(tmp_path)
+    source = week_start(date.today()) + timedelta(days=7)
     target = source + timedelta(days=9)
-    plan.save_week(tmp_path, source, {source: "back"})
-    plan.save_week(tmp_path, plan.week_start(target), {target + timedelta(days=1): "legs"})
+    plan.save_week(calendar, source, {source: "back"})
+    plan.save_week(calendar, week_start(target), {target + timedelta(days=1): "legs"})
     action = _action(client, "/week/move", source)
     assert action["day"] == str(source)
 
@@ -82,9 +86,8 @@ def test_move_across_weeks_does_not_restore_source_proposal(client, tmp_path):
     assert moved.request.args.get("day") == str(target)
     assert "Тренировка перенесена" in moved.text
     assert f'href="/gym?day={target}"' in moved.text
-    assert plan.week(tmp_path, source) == ()
-    assert plan.week(tmp_path, plan.week_start(target)) == (plan.Slot(target, "back"),
-                                                            plan.Slot(target + timedelta(days=1), "legs"))
+    assert calendar.week(source) == ()
+    assert calendar.week(week_start(target)) == (Slot(target, "back"), Slot(target + timedelta(days=1), "legs"))
     old_week = client.get("/", query_string={"week": source})
     assert "Предложение на неделю" not in old_week.text
     assert 'action="/week/move"' not in old_week.text
@@ -92,11 +95,12 @@ def test_move_across_weeks_does_not_restore_source_proposal(client, tmp_path):
 
 
 def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path):
-    source = plan.week_start(date.today()) + timedelta(days=7)
+    calendar = Calendar(tmp_path)
+    source = week_start(date.today()) + timedelta(days=7)
     occupied = source + timedelta(days=7)
     free = occupied + timedelta(days=1)
-    plan.save_week(tmp_path, source, {source: "back"})
-    plan.save_week(tmp_path, occupied, {occupied: "legs"})
+    plan.save_week(calendar, source, {source: "back"})
+    plan.save_week(calendar, occupied, {occupied: "legs"})
     action = _action(client, "/week/move", source)
     assert client.post("/week/move", data={"day": source, "target": free, "version": action["version"]}).status_code == 403
     assert client.post("/week/move", data={**action, "target": "2024-02-30"}).status_code == 400
@@ -105,23 +109,24 @@ def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path):
     assert collision.status_code == 409
     assert "уже запланирована" in collision.text
 
-    plan.save_week(tmp_path, source, {source: "back"})  # Replaced even though the program label is unchanged.
+    plan.save_week(calendar, source, {source: "back"})  # Replaced even though the program label is unchanged.
     assert client.post("/week/move", data={**action, "target": free}).status_code == 409
     action = _action(client, "/week/move", source)
     _record(tmp_path, date.today(), 71, "Спина")
-    plan.link_activity(tmp_path, source, 71)
+    plan.link_activity(calendar, source, 71)
     assert client.post("/week/move", data={**action, "target": free}).status_code == 409
-    assert plan.week(tmp_path, source) == (plan.Slot(source, "back", 71),)
-    assert plan.week(tmp_path, occupied) == (plan.Slot(occupied, "legs"),)
+    assert calendar.week(source) == (Slot(source, "back", 71),)
+    assert calendar.week(occupied) == (Slot(occupied, "legs"),)
 
 
 def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path):
-    day = plan.week_start(date.today()) - timedelta(days=7)
+    calendar = Calendar(tmp_path)
+    day = week_start(date.today()) - timedelta(days=7)
     actual = day + timedelta(days=2)
-    plan.save_week(tmp_path, day, {day: "back"})
+    plan.save_week(calendar, day, {day: "back"})
     first = _record(tmp_path, actual, 71, "Спина")
     second = _record(tmp_path, actual, 72, "Утренняя тренировка")
-    plan.link_activity(tmp_path, day, 71)
+    plan.link_activity(calendar, day, 71)
     action = _action(client, "/week/unlink", day)
     assert action["activity"] == "71"
     assert client.post("/week/unlink", data={"day": day, "activity": 71}).status_code == 403
@@ -132,17 +137,18 @@ def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path
     assert unlinked.history[0].status_code == 303
     assert "Отметка снята" in unlinked.text
     assert '<option value="71"' in unlinked.text
-    assert plan.week(tmp_path, day) == (plan.Slot(day, "back"),)
+    assert calendar.week(day) == (Slot(day, "back"),)
 
-    plan.link_activity(tmp_path, day, 71)
+    plan.link_activity(calendar, day, 71)
     assert client.post("/week/unlink", data=action).status_code == 409
-    assert plan.week(tmp_path, day) == (plan.Slot(day, "back", 71),)
+    assert calendar.week(day) == (Slot(day, "back", 71),)
     assert files.read_workout(tmp_path, 71) == first
     assert files.read_workout(tmp_path, 72) == second
 
 
 def test_existing_schedule_can_move_without_reloading_program_files(client, tmp_path):
-    day = plan.week_start(date.today()) + timedelta(days=7)
+    calendar = Calendar(tmp_path)
+    day = week_start(date.today()) + timedelta(days=7)
     with files.training_database(tmp_path) as db:
         db.execute("""CREATE TABLE calendar_slots (
             day TEXT PRIMARY KEY NOT NULL, program TEXT NOT NULL, title TEXT NOT NULL,
@@ -154,5 +160,5 @@ def test_existing_schedule_can_move_without_reloading_program_files(client, tmp_
     target = day + timedelta(days=7)
 
     assert client.post("/week/move", data={**action, "target": target}).status_code == 303
-    assert plan.week(tmp_path, day) == ()
-    assert plan.scheduled_workouts(tmp_path, target, target) == {target: ("Старая программа", False)}
+    assert calendar.week(day) == ()
+    assert calendar.scheduled_workouts(target, target) == {target: ("Старая программа", False)}

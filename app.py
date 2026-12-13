@@ -6,8 +6,8 @@ from pathlib import Path
 
 import click
 
-from garmin_train import handlers, training_cli
-from garmin_train.cli_locale import LocalizedGroup, select_language, show_click_error
+from garmin_train.cli import handlers, training
+from garmin_train.cli.locale import LocalizedGroup, select_language, show_click_error
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.garmin import GARMIN_ERRORS
 
@@ -15,16 +15,32 @@ from garmin_train.repositories.garmin import GARMIN_ERRORS
 @click.group(
     cls=LocalizedGroup,
     commands=[
-        handlers.list_activities, handlers.list_programs, handlers.search_catalog, handlers.edit_activity,
-        handlers.review_activity, handlers.restore_activity, handlers.export_workouts, handlers.show_progress,
-        handlers.convert_workout_program, handlers.sync_workouts,
-        training_cli.workout_plan, training_cli.coach_workout, training_cli.coach_login,
-        training_cli.open_gui,
+        handlers.list_activities,
+        handlers.list_programs,
+        handlers.search_catalog,
+        handlers.edit_activity,
+        handlers.review_activity,
+        handlers.restore_activity,
+        handlers.export_workouts,
+        handlers.show_progress,
+        handlers.convert_workout_program,
+        handlers.sync_workouts,
+        training.workout_plan,
+        training.coach_workout,
+        training.coach_login,
+        training.open_gui,
     ],
     context_settings={"help_option_names": ["-h", "--help"]},
 )
-@click.option("--lang", type=click.Choice(["en", "ru"]), default="en", is_eager=True, expose_value=False,
-              callback=select_language, help="Interface language (default: en).")
+@click.option(
+    "--lang",
+    type=click.Choice(["en", "ru"]),
+    default="en",
+    is_eager=True,
+    expose_value=False,
+    callback=select_language,
+    help="Interface language (default: en).",
+)
 @click.pass_context
 def cli(ctx):
     """Edit and export strength workouts from Garmin Connect."""

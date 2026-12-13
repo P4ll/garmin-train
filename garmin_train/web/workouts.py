@@ -1,0 +1,150 @@
+from secrets import compare_digest
+from sqlite3 import Error as SQLiteError
+
+from flask import abort, flash, redirect, render_template, request, session, url_for
+
+from garmin_train.application.edits import save_recorded_edits, save_update
+from garmin_train.application.restore import restore
+from garmin_train.domain.activity import apply_program, valid_activity_id
+from garmin_train.domain.catalog import catalog_rows, normalize
+from garmin_train.domain.plan import week_start
+from garmin_train.repositories import files
+from garmin_train.repositories.garmin import GARMIN_ERRORS
+from garmin_train.repositories.programs import user_programs
+from garmin_train.web import editor
+from garmin_train.web.common import connect_garmin
+
+
+def register(app, root, journal):
+    @app.get("/exercises/search")
+    def search_exercises():
+        query = request.args.get("q", "").strip()
+        if len(query) > 200 or not normalize(query):
+            return {"matches": [], "more": False}
+        catalog = journal.catalog()
+        rows = catalog_rows(query, None, "relevance", journal.read_aliases(), catalog)
+        limit = 12
+        return {
+            "matches": [
+                {"name": name, "code": code, "aliases": aliases, "value": editor.exercise_option(code, catalog)}
+                for code, name, *_, aliases in rows[:limit]
+            ],
+            "more": len(rows) > limit,
+        }
+
+    @app.route("/workouts/<int:activity_id>/edit", methods=["GET", "POST"])
+    def edit_activity(activity_id):
+        if not valid_activity_id(activity_id):
+            abort(404)
+        prior = journal.read(activity_id)
+        if prior is None:
+            abort(404)
+        templates = files.program_template_paths() | user_programs(root)
+        filename = request.args.get("program")
+        if filename and filename not in templates:
+            raise ValueError("Выбери программу из папки programs/.")
+        repository = connect_garmin(root)
+        try:
+            workout = repository.read_activity(activity_id)
+        except GARMIN_ERRORS:
+            return render_template("error.html", message="Не удалось прочитать подходы из Garmin."), 502
+        title, day, before = workout
+        title = prior.get("program") or title
+        program = editor.preview_program(root, templates[filename], before) if filename else None
+        edit_url = url_for("edit_activity", activity_id=activity_id, program=filename)
+        version = editor.editor_version(before, prior, program)
+        if request.method == "POST" and not compare_digest(
+            request.form.get("version", "").encode(), version.encode()
+        ):
+            message = (
+                "Тренировка или программа изменилась после открытия. Открой её заново."
+                if program
+                else "Тренировка изменилась после открытия. Открой её заново."
+            )
+            return render_template("error.html", message=message, back_url=edit_url), 409
+        catalog = journal.catalog()
+        rows = before["sets"]["exerciseSets"]
+        fields = editor.working_fields(rows, catalog, program)
+        calendar_url = url_for("index", week=week_start(day))
+
+        def render_editor(message=None):
+            review = editor.review_context(root, prior, rows, fields, program, templates)
+            return render_template(
+                "edit_workout.html",
+                title=title,
+                day=day,
+                version=version,
+                form=request.form,
+                calendar_url=calendar_url,
+                message=message,
+                edit_url=edit_url,
+                templates=templates,
+                program=program,
+                **review,
+            ), 400 if message else 200
+
+        if request.method == "GET":
+            return render_editor()
+        try:
+            edited = editor.edited_sets(root, rows, fields, request.form, program=program)
+            if program:
+                assignments = editor.submitted_assignments(program, request.form)
+                after, names = apply_program(before, edited, assignments, program.exercises)
+        except ValueError as exc:
+            return render_editor(str(exc))
+
+        reports = []
+
+        def report(message, *, error=False):
+            reports.append((message, "error" if error else "success"))
+
+        try:
+            if program:
+                save_update(
+                    repository,
+                    journal,
+                    activity_id,
+                    before,
+                    after,
+                    day=day,
+                    program=program.name,
+                    names=names,
+                    prior=prior,
+                    report=report,
+                )
+            else:
+                after = {"sets": before["sets"] | {"exerciseSets": edited}}
+                if not save_recorded_edits(
+                    repository, journal, activity_id, workout, edited, prior, report=report
+                ):
+                    report("Изменений нет.")
+        except (ValueError, OSError, SQLiteError, *GARMIN_ERRORS) as exc:
+            message = "Не удалось сохранить правки в Garmin." if isinstance(exc, GARMIN_ERRORS) else str(exc)
+            return render_template("error.html", message=message, details=reports, back_url=edit_url), 502
+        session["saved_activity"] = activity_id
+        try:
+            editor.remember_corrections(root, before, after)
+        except (OSError, ValueError, SQLiteError):
+            flash("Не удалось запомнить замену для следующих тренировок.", "error")
+        for message, category in reports:
+            flash(message, category)
+        return redirect(calendar_url, 303)
+
+    @app.route("/restore", methods=["GET", "POST"])
+    def undo_edit():
+        paths = journal.backup_paths()
+        if request.method == "POST":
+            path = paths.get(request.form.get("backup"))
+            ident = request.form.get("confirm", type=int)
+            if not path or not ident or not path.name.startswith(f"{ident}-"):
+                raise ValueError("Подтверди выбор резервной копии.")
+            try:
+                restore(connect_garmin(root), journal, path, confirmed_activity_id=ident)
+            except GARMIN_ERRORS:
+                raise ValueError(
+                    "Не удалось подтвердить восстановление. Проверь тренировку в Garmin."
+                ) from None
+            flash("Garmin подтвердил восстановление тренировки.", "success")
+            return redirect(url_for("undo_edit"), 303)
+        backups = journal.backup_summaries(paths)
+        return render_template("restore.html", backups=backups)

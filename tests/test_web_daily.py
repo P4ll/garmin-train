@@ -9,8 +9,10 @@ import pytest
 from garminconnect import GarminConnectAuthenticationError
 from web_helpers import field, make_client, submit
 
-from garmin_train import chatgpt, plan, web_settings
-from garmin_train.repositories import files
+from garmin_train.application import plan
+from garmin_train.domain.plan import week_start
+from garmin_train.repositories import chatgpt, files
+from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.garmin import TOKEN_FILE, GarminRepository
 
 
@@ -58,12 +60,12 @@ def test_display_settings_apply_to_other_pages(client):
 def test_unknown_program_path_cannot_replace_saved_schedule(client, tmp_path):
     response = submit(client, "/settings/schedule", weekday=["wed", "sat"], program=["back", "legs"])
     assert response.status_code == 200
-    saved = plan.calendar_defaults(tmp_path)
+    saved = plan.calendar_defaults(Calendar(tmp_path))
     assert saved == ([2, 5], {"back": "Спина", "legs": "Ноги"})
 
     rejected = submit(client, "/settings/schedule", weekday="sun", program="/etc/private.toml")
     assert rejected.status_code == 400
-    assert plan.calendar_defaults(tmp_path) == saved
+    assert plan.calendar_defaults(Calendar(tmp_path)) == saved
 
 
 @pytest.fixture
@@ -112,7 +114,7 @@ def login_api(monkeypatch):
     api = Mock()
     api.client.di_token = "new-token"
     api.client.dump.side_effect = lambda path: Path(path).write_text(api.client.di_token)
-    monkeypatch.setattr(web_settings, "Garmin", lambda: api)
+    monkeypatch.setattr("garmin_train.repositories.garmin.Garmin", lambda: api)
     return api
 
 
@@ -182,7 +184,7 @@ def test_chat_can_be_reopened_with_journal_access_after_restart(client, tmp_path
 ])
 def test_gym_never_pushes_an_unconfirmed_workout(client, tmp_path, garmin, upload, message, pushed):
     today = date.today()
-    plan.save_week(tmp_path, plan.week_start(today), {today: "back"})
+    plan.save_week(Calendar(tmp_path), week_start(today), {today: "back"})
     garmin.upload_workout.return_value = upload
     garmin.push_workout_to_device.side_effect = GarminConnectAuthenticationError("private")
     version = field(client.get("/gym"), "version")
@@ -201,7 +203,7 @@ def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp
     path.write_text('name="</script><script>alert(1)</script>"\n[[exercises]]\nname="Жим"\n'
                     'garmin="BENCH_PRESS/BARBELL_BENCH_PRESS"\nsets=2\nreps=[12,10]\n'
                     'weight_kg=[40,42.5]\nrest_seconds=60\n', encoding="utf-8")
-    plan.save_week(tmp_path, plan.week_start(today), {today: str(path)})
+    plan.save_week(Calendar(tmp_path), week_start(today), {today: str(path)})
     garmin.upload_workout.return_value = {"workoutId": 96}
     page = client.get("/gym")
     version = field(page, "version")

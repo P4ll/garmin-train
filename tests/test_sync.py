@@ -7,9 +7,10 @@ from garminconnect import (
 )
 from requests import HTTPError, Response
 
+from garmin_train.application.sync import SyncReport, sync
 from garmin_train.repositories import files
 from garmin_train.repositories.garmin import GarminRepository
-from garmin_train.sync import SyncReport, sync
+from garmin_train.repositories.journal import Journal
 
 START, END = date(2026, 12, 1), date(2026, 12, 3)
 
@@ -58,7 +59,7 @@ class GarminReads:
         return {"activityTypeDTO": {"typeKey": "strength_training"}} | detail
 
     def sync(self, root):
-        return sync(root, self.repository, START, END)
+        return sync(Journal(root), self.repository, START, END)
 
 
 def test_sync_filters_local_dates_and_pages_until_even_a_short_page_is_empty(tmp_path):
@@ -241,5 +242,5 @@ def test_rate_limit_stops_set_reads_and_paging(tmp_path, error):
 def test_invalid_live_date_range_never_searches(tmp_path):
     api = GarminReads({})
     with pytest.raises(ValueError, match="before the start date"):
-        sync(tmp_path, api.repository, END, START)
+        sync(Journal(tmp_path), api.repository, END, START)
     assert api.searches == []

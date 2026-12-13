@@ -9,9 +9,9 @@ from garminconnect import (
 )
 from requests import RequestException
 
+from garmin_train.domain.activity import STRENGTH
 from garmin_train.i18n import tr
 
-STRENGTH = "strength_training"
 FITNESS_EQUIPMENT = "fitness_equipment"
 TOKEN_FILE = Path("tokens/garmin_tokens.json")
 
@@ -28,6 +28,15 @@ class ExpiredSessionError(Exception):
 
 
 class GarminRepository:
+    errors = GARMIN_ERRORS
+
+    @staticmethod
+    def is_rate_limit(exc):
+        return (
+            isinstance(exc, GarminConnectTooManyRequestsError)
+            or getattr(getattr(exc, "response", None), "status_code", None) == 429
+        )
+
     def __init__(self, api):
         self._api = api
 
@@ -57,14 +66,34 @@ class GarminRepository:
             api.client.dump(cache)
         return cls(api), has_token
 
+    @staticmethod
+    def begin_login(root, email, password):
+        api = Garmin()
+        # Never resume cached credentials in place of checking the submitted password.
+        result, state = api.client.login(email, password, return_on_mfa=True)
+        if result == "needs_mfa":
+            return state
+        _save_token(root, api)
+        return None
+
+    @staticmethod
+    def finish_login(root, state, code):
+        api = Garmin()
+        api.resume_login(state, code)
+        _save_token(root, api)
+
     def strength_activities(self, limit):
         items = self._api.get_activities(limit=limit, activitytype=FITNESS_EQUIPMENT, activitysubtype=STRENGTH)
         return items["activityList"] if isinstance(items, dict) else items
 
     def strength_activity_page(self, start, end, offset):
         items = self._api.search_activities(
-            start=offset, limit=20, startDate=start.isoformat(), endDate=end.isoformat(),
-            activityType=FITNESS_EQUIPMENT, activitySubType=STRENGTH,
+            start=offset,
+            limit=20,
+            startDate=start.isoformat(),
+            endDate=end.isoformat(),
+            activityType=FITNESS_EQUIPMENT,
+            activitySubType=STRENGTH,
         )
         return items.get("activityList") if isinstance(items, dict) else items
 
@@ -90,13 +119,21 @@ class GarminRepository:
             raise ValueError(tr("Garmin did not return the workout's local start time."))
         payload = self.read_exercise_sets(activity_id)
         sets = payload.get("exerciseSets") if isinstance(payload, dict) else None
-        if (not isinstance(sets, list) or not all(isinstance(s, dict) and s.get("setType") for s in sets)
-                or not any(s["setType"] == "ACTIVE" for s in sets)):
+        if (
+            not isinstance(sets, list)
+            or not all(isinstance(s, dict) and s.get("setType") for s in sets)
+            or not any(s["setType"] == "ACTIVE" for s in sets)
+        ):
             raise ValueError(tr("Garmin did not return any recorded working sets."))
         title = activity.get("activityName") or str(activity_id)
-        return title, datetime.fromisoformat(started).date(), {
-            "sets": payload, "description": activity.get("description") or "",
-        }
+        return (
+            title,
+            datetime.fromisoformat(started).date(),
+            {
+                "sets": payload,
+                "description": activity.get("description") or "",
+            },
+        )
 
     def upload_program(self, payload):
         result = self._api.upload_workout(payload)
@@ -113,3 +150,11 @@ class GarminRepository:
 
     def save_description(self, activity_id, description):
         self._api.set_activity_description(activity_id, description)
+
+
+def _save_token(root, api):
+    if not api.client.di_token:
+        raise ValueError("Garmin не выдал токен для сохранения входа.")
+    path = root / TOKEN_FILE
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    api.client.dump(str(path))

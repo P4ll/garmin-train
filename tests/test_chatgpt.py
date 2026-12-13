@@ -14,7 +14,7 @@ import pytest
 import requests
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from garmin_train import chatgpt
+from garmin_train.repositories import chatgpt
 
 ISSUER = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"
