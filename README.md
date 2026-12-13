@@ -12,13 +12,19 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run fr
 
 ```sh
 uv sync --locked
-uv run app.py activities
-uv run app.py gui
+uv run app.py gui --open-browser
 ```
 
-`activities` lists recent strength workouts and prompts for Garmin sign-in if needed. The session token is saved locally; the password isn't. Run `activities` again when the session expires.
+Open [127.0.0.1:8765](http://127.0.0.1:8765/) and sign in to Garmin in Settings. Use one account per data directory. The session token is saved locally; the password isn't. `uv run app.py activities` also supports sign-in from a terminal. Use **Settings → Stop application** to quit.
 
-Open [127.0.0.1:8765](http://127.0.0.1:8765/) to plan your week, sync and link workouts, or edit recorded sets. Syncing and linking don't change Garmin; only saving an edit does.
+## Using the web app
+
+- Home shows the next workout and recent records. Opening it refreshes the past 14 days at most every 15 minutes. Change this or import a different period in Settings. Browser reminders are opt-in and checked on the home page.
+- Browse workouts offline in Journal. Filter by dates or exercise, open a workout, and select an exercise to see its progress. Review edits before saving them to Garmin. To undo an edit, open Settings and select its backup.
+- Create or copy a program in Programs or start from a recorded workout. Set per-set targets and rest, then schedule it in Calendar. Moving and unlinking sessions only affect the local plan.
+- Open a session for the gym view and rest timer. Download a self-contained HTML copy for your phone and transfer it privately. The file includes previous results. For full access, use SSH local forwarding as described in Settings; never expose the unauthenticated server directly to the network.
+- Sending a program creates a new Garmin Connect workout and requests delivery to the last synced device. Confirm only once and sync the watch. Check the Connect library before retrying an interrupted upload.
+- Sign in to ChatGPT from Settings. Chat history is stored locally. The SQLite download contains the journal, calendar and conversations, not tokens, program files or edit backups.
 
 ## Edit a workout
 

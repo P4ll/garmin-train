@@ -1,23 +1,27 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="{{ theme }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Моя неделя{% endblock %} · garmin-train</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='training.css') }}">
   <script defer src="{{ url_for('static', filename='training.js') }}"></script>
+  {% block head %}{% endblock %}
 </head>
-<body>
+<body{% if saved_activity %} data-saved-activity="{{ saved_activity }}"{% endif %}>
   <header class="topbar">
     <div class="shell topbar-inner">
-      <a class="wordmark" href="{{ url_for('index') }}">
+      <a class="wordmark" href="{{ url_for('home') }}">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22">
           <path d="M2 12h20M6 6v12m12-12v12M9 8v8m6-8v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
         </svg>
         garmin-train
       </a>
       <nav aria-label="Разделы">
-        <a class="topbar-link" href="{{ url_for('coach_chat') }}"{% if request.endpoint == 'coach_chat' %} aria-current="page"{% endif %}>Чат с тренером</a>
+        {% for path, title in [('/', 'Главная'), ('/calendar', 'Календарь'), ('/journal', 'Журнал'), ('/programs', 'Программы'), ('/progress', 'Прогресс'), ('/coach/chat', 'Чат с тренером'), ('/settings', 'Настройки')] %}
+          {% set active = request.path == path or path == '/journal' and request.path.startswith('/workouts/') or path == '/calendar' and request.path in ('/month', '/gym') or path == '/programs' and request.path.startswith('/programs/') %}
+          <a class="topbar-link" href="{{ path }}"{% if active %} aria-current="page"{% endif %}>{{ title }}</a>
+        {% endfor %}
       </nav>
     </div>
   </header>

@@ -1,0 +1,81 @@
+{% extends 'journal_layout.html' %}
+{% block title %}Прогресс по упражнениям{% endblock %}
+{% block content %}
+<section class="journal-screen">
+  <a class="back-link" href="{{ url_for('journal') }}">← К журналу</a>
+  <header class="page-heading editor-heading">
+    <div>
+      <p class="eyebrow">История упражнения</p>
+      <h1>Прогресс по упражнениям</h1>
+    </div>
+  </header>
+  <form class="journal-filters" method="get" action="{{ url_for('progress_view') }}">
+    <label>Упражнение <input type="search" name="exercise" value="{{ filters.exercise }}" placeholder="Точное название или код Garmin" required></label>
+    {{ dates(filters) }}
+    <button class="button primary" type="submit">Показать</button>
+    {% if filters.date_from or filters.date_to %}<a class="button secondary" href="{{ url_for('progress_view', exercise=filters.exercise) }}">Сбросить даты</a>{% endif %}
+  </form>
+  {% if error %}
+    <p class="notice error" role="alert">{{ error }}</p>
+  {% elif charts %}
+    <h2 class="journal-progress-name">{{ filters.exercise }}</h2>
+    <p class="journal-muted journal-metric-help">Значения за день. Объём — сумма веса × повторы по подходам, где известны оба значения. Пропуски не считаются нулями.</p>
+    <div class="journal-charts">
+      {% for chart in charts %}
+        <figure class="journal-chart">
+          <figcaption>{{ chart.label }}{% if chart.metric != 'reps' %}, {{ weight_unit }}{% endif %}</figcaption>
+          {% if chart.points %}
+            <svg viewBox="0 0 332 134" role="img" aria-labelledby="{{ chart.metric }}-title" aria-describedby="{{ chart.metric }}-desc">
+              <title id="{{ chart.metric }}-title">{{ chart.label }}{% if chart.metric != 'reps' %}, {{ weight_unit }}{% endif %}</title>
+              <desc id="{{ chart.metric }}-desc">С {{ chart.first.strftime('%d.%m.%Y') }} по {{ chart.last.strftime('%d.%m.%Y') }}. Точные значения приведены ниже в истории.</desc>
+              <path class="journal-chart-axis" d="M52 16V108H312 M52 16H312"/>
+              <text x="46" y="20" text-anchor="end">{{ chart.top if chart.metric == 'reps' else chart.top|display_weight }}</text>
+              <text x="46" y="112" text-anchor="end">0</text>
+              {% if chart.last == chart.first %}
+                <text x="182" y="127" text-anchor="middle">{{ chart.first.strftime('%d.%m.%y') }}</text>
+              {% else %}
+                <text x="52" y="127">{{ chart.first.strftime('%d.%m.%y') }}</text>
+                <text x="312" y="127" text-anchor="end">{{ chart.last.strftime('%d.%m.%y') }}</text>
+              {% endif %}
+              <path class="journal-chart-series" d="{{ chart.path }}"/>
+              {% for x, y in chart.points %}<circle cx="{{ x }}" cy="{{ y }}" r="3"/>{% endfor %}
+            </svg>
+          {% else %}
+            <p class="journal-muted">Нет измерений за этот период.</p>
+          {% endif %}
+        </figure>
+      {% endfor %}
+    </div>
+    <h2>История по дням</h2>
+    <ul class="journal-list journal-history">
+      {% for row in history %}
+        <li class="journal-row">
+          <div>
+            {{ day_tag(row.day) }}
+            <ul class="journal-workout-links">
+              {% for log in row.workouts %}
+                <li><a href="{{ url_for('workout_detail', activity_id=log.activity_id) }}">{{ log.program or 'Тренировка без названия' }}</a></li>
+              {% endfor %}
+            </ul>
+          </div>
+          <dl class="journal-metrics">
+            {% for metric, label in metrics %}
+              <div>
+                <dt>{{ label }}</dt>
+                <dd>
+                  {% if row[metric] is none %}—{% elif metric == 'reps' %}{{ row[metric] }}{% else %}{{ row[metric]|display_weight }} {{ weight_unit }}{% endif %}
+                  {% if metric == 'volume' and row.partial and row.volume is not none %}<small>неполный</small>{% endif %}
+                </dd>
+              </div>
+            {% endfor %}
+          </dl>
+        </li>
+      {% endfor %}
+    </ul>
+  {% elif filters.exercise %}
+    <p class="notice">В локальном журнале нет записей об этом упражнении за выбранный период.</p>
+  {% else %}
+    <p class="notice">Введи точное название упражнения или выбери его на странице тренировки в журнале.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,5 +1,9 @@
 {% extends 'base.html' %}
 
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}">
+{% endblock %}
+
 {% block content %}
 <header class="page-heading">
   <div>
@@ -31,6 +35,7 @@
         <a href="{{ url_for('index', week=previous) }}" aria-label="Предыдущая неделя">←</a>
         <a href="{{ url_for('index', week=today) }}" class="today-link">Сегодня</a>
         <a href="{{ url_for('index', week=following) }}" aria-label="Следующая неделя">→</a>
+        <a href="{{ url_for('month', month=(today if today in days else monday).strftime('%Y-%m')) }}" class="today-link">Месяц</a>
       </nav>
     </header>
     <form id="week-form" method="post" action="{{ url_for('save_week') }}">
@@ -43,7 +48,7 @@
         {% set actual = recorded.get(day, ()) %}
         {% set completed = slot and slot.activity_id is not none %}
         {% set can_link = confirmed and slot and not completed and day <= today and workouts %}
-        <li class="day{{ ' is-today' if day == today }}{{ ' is-rest' if not slot and not actual }}">
+        <li id="day-{{ day }}" class="day{{ ' is-today' if day == today }}{{ ' is-rest' if not slot and not actual }}">
           <div class="day-main">
             <div class="day-date">
               <time datetime="{{ day }}">{{ day.strftime('%d.%m') }}</time>
@@ -66,6 +71,8 @@
               {% for activity_id, name in actual %}
                 <p class="recorded-workout">
                   <span class="entry-source">Факт</span> {{ name }}
+                  <a class="recorded-edit" href="{{ url_for('workout_detail', activity_id=activity_id) }}"
+                     aria-label="Подробнее: {{ name }}">Подробнее</a>
                   <a class="recorded-edit" href="{{ url_for('edit_activity', activity_id=activity_id) }}"
                      aria-label="Исправить: {{ name }}">Исправить</a>
                 </p>
@@ -109,6 +116,33 @@
               </form>
             </details>
           {% endif %}
+          {% if confirmed and slot %}
+            <details class="activity-link calendar-slot-action">
+              {% if completed %}
+                <summary>Снять отметку</summary>
+                <form method="post" action="{{ url_for('unlink_workout') }}" class="calendar-unlink">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="day" value="{{ day }}">
+                  <input type="hidden" name="version" value="{{ slot.version }}">
+                  <input type="hidden" name="activity" value="{{ slot.activity_id }}">
+                  <p><a href="{{ url_for('workout_detail', activity_id=slot.activity_id) }}">Запись Garmin</a> останется в журнале.</p>
+                  <button class="button secondary compact" type="submit">Отвязать тренировку</button>
+                </form>
+              {% else %}
+                <summary>Перенести</summary>
+                <form method="post" action="{{ url_for('move_workout') }}" class="link-form">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="day" value="{{ day }}">
+                  <input type="hidden" name="version" value="{{ slot.version }}">
+                  <div>
+                    <label for="target-{{ day }}">Новая дата</label>
+                    <input id="target-{{ day }}" type="date" name="target" min="2000-01-01" max="9998-12-31" required>
+                  </div>
+                  <button class="button secondary compact" type="submit">Перенести тренировку</button>
+                </form>
+              {% endif %}
+            </details>
+          {% endif %}
         </li>
       {% endfor %}
     </ol>
@@ -128,6 +162,9 @@
       </div>
       <h2 id="workout-title">{{ title or ('План нагрузки' if focus else 'Нет предстоящих занятий') }}</h2>
       {% if focus_proposed %}<p>Предварительный расчёт · неделя ещё не подтверждена</p>{% endif %}
+      {% if focus and focus.activity_id is none and focus.day >= today %}
+        <a class="button secondary compact workout-gym-link" href="{{ url_for('gym', day=focus.day) }}">Открыть в зале</a>
+      {% endif %}
     </header>
     {% if coach_error %}
       <p class="empty" role="alert">{{ coach_error }}</p>
@@ -136,14 +173,20 @@
     {% else %}
       <table class="prescription">
         <caption class="sr-only">Рекомендации по упражнениям</caption>
-        <thead><tr><th scope="col">Упражнение</th><th scope="col">Подх.</th><th scope="col">Повт.</th><th scope="col">Кг</th></tr></thead>
+        <thead><tr><th scope="col">Упражнение</th><th scope="col">Подх.</th><th scope="col">Повт.</th><th scope="col">{{ weight_unit }}</th></tr></thead>
         <tbody>
           {% for exercise in recommendations %}
             <tr>
-              <th scope="row"><span>{{ exercise.name }}</span><small>{{ exercise.reason }}</small></th>
+              {% set planned = targets.get(loop.index0) %}
+              <th scope="row"><span>{{ exercise.name }}</span><small>{{ 'По подходам из программы' if planned else exercise.reason }}</small></th>
               <td>{{ exercise.sets }}</td>
-              <td>{% if exercise.rep_range %}{{ exercise.rep_range[0] }}–{{ exercise.rep_range[1] }}{% else %}—{% endif %}</td>
-              <td class="weight">{{ exercise.weight_kg|kg if exercise.weight_kg is not none else '—' }}</td>
+              {% if planned %}
+                <td>{% for reps, _ in planned %}{{ reps if reps is not none else (exercise.rep_range|join('–') if exercise.rep_range else '—') }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+                <td class="weight">{% for _, weight in planned %}{{ weight|display_weight if weight is not none else '—' }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+              {% else %}
+                <td>{% if exercise.rep_range %}{{ exercise.rep_range[0] }}–{{ exercise.rep_range[1] }}{% else %}—{% endif %}</td>
+                <td class="weight">{{ exercise.weight_kg|display_weight if exercise.weight_kg is not none else '—' }}</td>
+              {% endif %}
             </tr>
           {% endfor %}
         </tbody>

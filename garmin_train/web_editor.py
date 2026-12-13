@@ -1,6 +1,10 @@
 import json
+from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
+from datetime import date
 from hashlib import sha256
+from itertools import groupby
+from sqlite3 import Error as SQLiteError
 
 from garmin_train.activity import (
     assign_exercise,
@@ -10,6 +14,7 @@ from garmin_train.activity import (
     propose,
     recorded_name,
 )
+from garmin_train.catalog import format_code, normalize
 from garmin_train.programs import Exercise, parse_text_program, read_program_source
 from garmin_train.progress import resolve_exercise
 from garmin_train.repositories import files
@@ -102,3 +107,161 @@ def edited_sets(root, rows, fields, form, *, program=None):
             raise ValueError(f"Подход {number}: {exc}") from exc
         draft[index] = row
     return draft
+
+
+def _program_suggestion(root, templates, prior, rows, codes, catalog):
+    if not codes:
+        return None
+    title = normalize(prior.get("program") or "")
+    best, suggestion = None, None
+    for filename, path in templates.items():
+        try:
+            preview = preview_program(root, path, {"sets": {"exerciseSets": rows}})
+        except (ValueError, OSError):
+            continue
+        if None in preview.assignments.values():
+            continue
+        same_title = bool(title and title == normalize(preview.name))
+        matched = mismatched = 0
+        for index, choice in preview.assignments.items():
+            planned = preview.exercises[choice - 1].code
+            if codes[index] in catalog and planned:
+                if codes[index] == format_code(planned):
+                    matched += 1
+                else:
+                    mismatched += 1
+        counted = all(ex.count is not None for ex in preview.exercises)
+        if not (same_title or matched or counted and not mismatched):
+            continue
+        score = same_title, matched, -mismatched, counted
+        if best is None or score > best:
+            best, suggestion = score, {"filename": filename, "name": preview.name}
+        elif score == best:
+            suggestion = None
+    return suggestion
+
+
+def remember_corrections(root, before, after):
+    """Record confirmed outcomes for known Garmin codes, never for unlabeled sets."""
+    old, new = (state["sets"]["exerciseSets"] for state in (before, after))
+
+    def identity(row):
+        return tuple(row.get(key) for key in ("setType", "messageIndex", "startTime", "wktStepIndex"))
+
+    if len(old) != len(new) or any(identity(a) != identity(b) for a, b in zip(old, new)):
+        return
+    catalog = files.exercise_catalog()
+    pairs, changed = set(), set()
+    for first, second in zip(old, new, strict=True):
+        if first["setType"] != "ACTIVE":
+            continue
+        source, target = recorded_name(first), recorded_name(second)
+        if source in catalog and source != "UNKNOWN":
+            pairs.add((source, target if target in catalog else source))
+            if target in catalog and target not in (source, "UNKNOWN"):
+                changed.add(source)
+    if not changed:
+        return
+    with files.training_database(root) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS editor_corrections (
+            source TEXT NOT NULL,
+            target TEXT NOT NULL,
+            PRIMARY KEY (source, target)
+        )""")
+        db.executemany("INSERT OR IGNORE INTO editor_corrections (source, target) VALUES (?, ?)",
+                       (pair for pair in pairs if pair[0] in changed))
+
+
+def _history(root, prior, title, *, suggestions):
+    with files.training_database(root) as db:
+        previous = db.execute(
+            """SELECT activity_id, date, details FROM workouts
+               WHERE (date, activity_id) < (?, ?)
+               ORDER BY (json_extract(details, '$.program') = ?) DESC, date DESC, activity_id DESC LIMIT 1""",
+            (prior["date"], prior["activity_id"], title),
+        ).fetchone()
+        comparisons = defaultdict(list)
+        previous_day = None
+        if previous:
+            ident, day, details = previous
+            previous_day = date.fromisoformat(day)
+            details = json.loads(details)
+            keys = details.get("label_keys", ())
+            note_only = set(details.get("note_only", ()))
+            for position, payload in db.execute(
+                "SELECT position, payload FROM workout_sets WHERE activity_id = ? ORDER BY position", (ident,),
+            ):
+                number, name, reps, weight, *_ = json.loads(payload)
+                measures = _display(reps), _display(weight)
+                comparisons["name", normalize(name or "")].append(measures)
+                if number not in note_only:
+                    code = format_code(keys[position][2:]) if position < len(keys) and keys[position] else name
+                    if code:
+                        comparisons["code", code].append(measures)
+        remembered = {}
+        if suggestions and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'editor_corrections'").fetchone():
+            remembered = dict(db.execute("""SELECT source, min(target) FROM editor_corrections
+                                           GROUP BY source HAVING count(*) = 1"""))
+    return previous_day, comparisons, remembered
+
+
+def review_context(root, prior, rows, fields, program, templates):
+    catalog = files.exercise_catalog()
+    codes = {index: recorded_name(rows[index]) for index, _ in fields}
+    title = program.name if program else prior.get("program", "")
+    try:
+        previous_day, previous, remembered = _history(root, prior, title, suggestions=program is None)
+    except (ValueError, OSError, SQLiteError):
+        # Optional comparison/history should not block a valid Garmin edit.
+        previous_day, previous, remembered = None, {}, {}
+
+    def group_key(field):
+        index, _ = field
+        choice = program.assignments[index] if program else None
+        return choice if choice else codes[index]
+
+    groups, occurrences = [], Counter()
+    number = 0
+    for key, group in groupby(fields, group_key):
+        exercise = program.exercises[key - 1] if isinstance(key, int) else None
+        group_name = (exercise.name if exercise else
+                      catalog.get(key, {}).get("name_ru") or key or "Без метки Garmin")
+        reviewed = []
+        for index, displayed in group:
+            number += 1
+            row, code = rows[index], codes[index]
+            issues = []
+            if program and program.assignments[index] is None:
+                issues.append("не назначено в программе")
+            if not code:
+                issues.append("нет метки Garmin")
+            elif code not in catalog or code == "UNKNOWN":
+                issues.append("неизвестная метка Garmin")
+            elif len(row.get("exercises") or ()) > 1 or any(
+                0 <= ex.get("probability", 100) < 70
+                for ex in row.get("exercises") or () if ex.get("probability") is not None
+            ):
+                issues.append("неуверенное распознавание")
+            if row.get("repetitionCount") in (None, 0):
+                issues.append("не записаны повторы")
+            if exercise and exercise.code and code and code != format_code(exercise.code):
+                issues.append("метка отличается от программы")
+            target = remembered.get(code)
+            suggestion = exercise_option(target, catalog) if target != code and target in catalog else None
+            if suggestion:
+                issues.append("есть сохранённая замена")
+
+            match = ("name", normalize(exercise.name)) if exercise else ("code", code)
+            if exercise and match not in previous and exercise.code:
+                match = "code", format_code(exercise.code)
+            sets = previous.get(match, ())
+            occurrence = occurrences[match]
+            occurrences[match] += 1
+            reviewed.append({"number": number, "index": index, "fields": displayed, "issues": issues,
+                             "suggestion": suggestion, "previous": sets[occurrence] if occurrence < len(sets) else None,
+                             "before": {"exercise": exercise_option(code, catalog),
+                                        "reps": _display(row.get("repetitionCount")),
+                                        "weight": _display(kg(row.get("weight")))}})
+        groups.append({"name": group_name, "rows": reviewed})
+    return {"review_activity_id": prior["activity_id"], "review_groups": groups, "previous_day": previous_day,
+            "suggested_program": None if program else _program_suggestion(root, templates, prior, rows, codes, catalog)}

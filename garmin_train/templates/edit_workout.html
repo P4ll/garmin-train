@@ -1,20 +1,33 @@
 {% extends 'base.html' %}
 {% block title %}Правка тренировки{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='editor.css') }}">{% endblock %}
+{% macro program_options(program, chosen, placeholder) %}
+  <option value="">{{ placeholder }}</option>
+  <option value="0"{% if chosen == '0' %} selected{% endif %}>Оставить метку Garmin</option>
+  {% for item in program.exercises %}
+    <option value="{{ loop.index }}"{% if chosen == loop.index | string %} selected{% endif %}>{{ item.name }}{{ ' · только подпись' if not item.code }}</option>
+  {% endfor %}
+{% endmacro %}
 {% block content %}
   <a class="back-link" href="{{ calendar_url }}">← К календарю</a>
   <header class="page-heading editor-heading">
     <div>
-      <p class="eyebrow">Рабочие подходы · {{ day.strftime('%d.%m.%Y') }}</p>
+      <p class="eyebrow">Правка тренировки · {{ day.strftime('%d.%m.%Y') }}</p>
       <h1>{{ title }}</h1>
-      <p>{{ 'Проверь назначения из программы.' if program else 'Выбери упражнение из каталога.' }}
-        Пустое поле повторов или веса очищает значение.</p>
+      <p>Проверь упражнения, повторы и вес. Пустое поле повторов или веса очищает значение.</p>
     </div>
   </header>
   {% if message %}<p class="notice error" role="alert">{{ message }}</p>{% endif %}
+  {% if suggested_program %}
+    <aside class="editor-suggestion">
+      <p>Подходит программа <strong>{{ suggested_program.name }}</strong></p>
+      <a class="button secondary" href="{{ url_for('edit_activity', activity_id=review_activity_id, program=suggested_program.filename) }}">Открыть предпросмотр</a>
+    </aside>
+  {% endif %}
   {% if templates %}
     <form class="program-picker" method="get">
       <div>
-        <label for="program-template">Программа из programs/</label>
+        <label for="program-template">Программа</label>
         <select id="program-template" name="program">
           <option value="">Без программы</option>
           {% for filename in templates %}
@@ -22,14 +35,13 @@
           {% endfor %}
         </select>
       </div>
-      <button class="button secondary" type="submit">Применить к черновику</button>
-      <p>Подстановка заменяет несохранённый черновик.</p>
+      <button class="button secondary" type="submit">Показать в черновике</button>
     </form>
   {% endif %}
   {% if program %}
     <div class="notice program-preview">
       <strong>{{ program.name }} · предпросмотр</strong>
-      <p>Проверь назначения и показанные значения. В Garmin пока ничего не записано.</p>
+      <p>Данные в Garmin не изменятся, пока ты не сохранишь тренировку.</p>
       {% if none in program.assignments.values() %}
         <p>Подходы не совпали однозначно. Для пустых строк выбери упражнение или оставь метку Garmin.</p>
       {% endif %}
@@ -39,76 +51,130 @@
     </div>
   {% endif %}
 
-  <form method="post" action="{{ edit_url }}" class="editor" data-edit-workout data-loading="Сохранение…">
+  <form method="post" action="{{ edit_url }}" class="editor" data-edit-workout="{{ review_activity_id }}"
+        data-program="{{ program.filename if program else '' }}" data-loading="Сохранение…"{% if form %} data-submitted{% endif %}>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="version" value="{{ version }}">
-    {% if not program %}
-    <div class="bulk-editor" data-bulk-editor hidden>
-      <div>
-        <label for="bulk-exercise">Упражнение для выбранных подходов</label>
-        <input id="bulk-exercise" data-exercise-search autocomplete="off" placeholder="Например: жим сидя на хаммере">
+    {% if review_groups %}
+      <div class="editor-toolbar">
+        <h2>Рабочие подходы</h2>
+        {% if previous_day %}
+          <p>Сравнение с тренировкой от <time datetime="{{ previous_day.isoformat() }}">{{ previous_day.strftime('%d.%m.%Y') }}</time>. Показаны совпавшие упражнения.</p>
+        {% endif %}
+        <div class="editor-tools" data-editor-tools hidden>
+          <label><input type="checkbox" data-doubt-filter> Только сомнительные <span data-doubt-count></span></label>
+          <p role="status" data-draft-status></p>
+        </div>
       </div>
-      <button type="button" data-apply-exercise class="button secondary compact">Применить</button>
-      <p role="status" data-bulk-message></p>
-    </div>
-    {% endif %}
-    <ol class="edit-sets">
-      {% for index, row in fields %}
-        {% set number = loop.index %}
-        {% set exercise = 'exercise-' ~ number %}
-        {% set reps = 'reps-' ~ number %}
-        {% set weight = 'weight-' ~ number %}
-        <li class="edit-row">
-          <div class="edit-number">
-            {% if not program %}
-            <label data-row-check hidden>
-              <input type="checkbox" aria-label="Выбрать подход {{ number }}" data-select-set>
-            </label>
-            {% endif %}
-            <span>{{ number }}</span>
-          </div>
-          <div class="edit-exercise">
-            <label for="{{ exercise }}">Упражнение</label>
+      <details class="bulk-editor" data-bulk-editor hidden>
+        <summary>Изменить несколько подходов</summary>
+        <div class="editor-bulk-fields">
+          <div>
+            <label for="bulk-exercise">Упражнение</label>
             {% if program %}
-              {% set chosen = form.get(exercise, program.assignments[index]) | string %}
-              <select id="{{ exercise }}" name="{{ exercise }}" required>
-                <option value="">Выбери упражнение</option>
-                <option value="0"{% if chosen == '0' %} selected{% endif %}>Оставить метку Garmin</option>
-                {% for item in program.exercises %}
-                  <option value="{{ loop.index }}"{% if chosen == loop.index | string %} selected{% endif %}>
-                    {{ item.name }}{{ ' · только подпись' if not item.code }}
-                  </option>
-                {% endfor %}
-              </select>
-              {% if row.exercise %}<small class="current-exercise">Сейчас: {{ row.exercise }}</small>{% endif %}
+              <select id="bulk-exercise">{{ program_options(program, '', 'Не менять') }}</select>
             {% else %}
-              <input id="{{ exercise }}" name="{{ exercise }}" autocomplete="off" data-exercise-search
-                     value="{{ form.get(exercise, row.exercise) }}" placeholder="Название, синоним или код Garmin">
+              <input id="bulk-exercise" data-exercise-search autocomplete="off" placeholder="Не менять">
             {% endif %}
           </div>
           <div>
-            <label for="{{ reps }}">Повторы</label>
-            <input id="{{ reps }}" name="{{ reps }}" inputmode="numeric" value="{{ form.get(reps, row.reps) }}">
+            <label for="bulk-reps">Повторы</label>
+            <input id="bulk-reps" inputmode="numeric" placeholder="Не менять">
           </div>
           <div>
-            <label for="{{ weight }}">Вес, кг</label>
-            <input id="{{ weight }}" name="{{ weight }}" inputmode="decimal" value="{{ form.get(weight, row.weight) }}">
+            <label for="bulk-weight">Вес, кг</label>
+            <input id="bulk-weight" inputmode="decimal" placeholder="Не менять">
           </div>
-        </li>
+          <button type="button" data-apply-bulk class="button secondary">Применить к выбранным</button>
+        </div>
+        <p>Отметь подходы ниже. Чтобы очистить повторы или вес, введи «-».</p>
+        <p role="status" data-bulk-message></p>
+      </details>
+      <p class="editor-empty" role="status" data-filter-empty hidden>Сомнительных подходов нет.</p>
+      {% for group in review_groups %}
+        <section class="editor-group" aria-labelledby="editor-group-{{ loop.index }}">
+          <header>
+            <h3 id="editor-group-{{ loop.index }}">{{ group.name }}</h3>
+            <button type="button" class="editor-text-button" data-select-group hidden>Выбрать группу</button>
+          </header>
+          <ol class="edit-sets" start="{{ group.rows[0].number }}">
+            {% for item in group.rows %}
+              {% set number = item.number %}
+              {% set row = item.fields %}
+              {% set exercise = 'exercise-' ~ number %}
+              {% set reps = 'reps-' ~ number %}
+              {% set weight = 'weight-' ~ number %}
+              {% set default = (program.assignments[item.index] or '') | string if program else row.exercise %}
+              <li class="edit-row" data-set="{{ number }}"{% if item.issues %} data-doubtful{% endif %}>
+                <div class="edit-number">
+                  <label data-row-check hidden><input type="checkbox" aria-label="Выбрать подход {{ number }}" data-select-set></label>
+                  <span aria-label="Подход {{ number }}">№ {{ number }}</span>
+                </div>
+                <div class="edit-exercise">
+                  <label for="{{ exercise }}">Упражнение</label>
+                  {% if program %}
+                    <select id="{{ exercise }}" name="{{ exercise }}" data-default="{{ default }}" data-before="{{ item.before.exercise }}" required>
+                      {{ program_options(program, form.get(exercise, default), 'Выбери упражнение') }}
+                    </select>
+                    {% if row.exercise %}<small class="current-exercise">Сейчас: {{ row.exercise }}</small>{% endif %}
+                  {% else %}
+                    <input id="{{ exercise }}" name="{{ exercise }}" autocomplete="off" data-exercise-search
+                           value="{{ form.get(exercise, row.exercise) }}" data-default="{{ default }}"
+                           data-before="{{ item.before.exercise }}" placeholder="Название, синоним или код Garmin">
+                  {% endif %}
+                </div>
+                <div class="editor-reps">
+                  <label for="{{ reps }}">Повторы</label>
+                  <input id="{{ reps }}" name="{{ reps }}" inputmode="numeric" value="{{ form.get(reps, row.reps) }}" data-default="{{ row.reps }}" data-before="{{ item.before.reps }}">
+                </div>
+                <div>
+                  <label for="{{ weight }}">Вес, кг</label>
+                  <input id="{{ weight }}" name="{{ weight }}" inputmode="decimal" value="{{ form.get(weight, row.weight) }}" data-default="{{ row.weight }}" data-before="{{ item.before.weight }}">
+                </div>
+                {% if item.issues or item.previous or item.suggestion or number > 1 %}
+                <div class="editor-row-notes">
+                  {% if item.issues %}<p class="editor-doubt"><strong>Проверь:</strong> {{ item.issues | join(', ') }}</p>{% endif %}
+                  {% if item.previous %}
+                    <p>В прошлый раз: {{ item.previous[0] or '—' }} повт. · {{ item.previous[1] or '—' }} кг</p>
+                  {% endif %}
+                  {% if item.suggestion %}
+                    <button class="editor-text-button" type="button" data-use-suggestion="{{ item.suggestion }}" hidden>Подставить: {{ item.suggestion }}</button>
+                  {% endif %}
+                  {% if number > 1 %}
+                    <button class="editor-text-button" type="button" data-copy-set hidden>Повторить подход № {{ number - 1 }}</button>
+                  {% endif %}
+                </div>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ol>
+        </section>
       {% endfor %}
-    </ol>
+    {% else %}
+      <p class="editor-empty">Garmin не записал рабочие подходы.</p>
+    {% endif %}
     {% if not program %}
-    <div class="exercise-results" data-exercise-results="{{ url_for('search_exercises') }}" hidden>
-      <div role="status" data-search-status></div>
-      <div data-search-options></div>
-    </div>
+      <div class="exercise-results" data-exercise-results="{{ url_for('search_exercises') }}" hidden>
+        <div role="status" data-search-status></div>
+        <div data-search-options></div>
+      </div>
     {% endif %}
     <div class="calendar-actions edit-actions">
       <p>Перед записью создаётся резервная копия. Паузы и время подходов не меняются.</p>
       <div>
         <a class="button secondary" href="{{ calendar_url }}">Отмена</a>
-        <button class="button primary" type="submit"><span>Сохранить в Garmin</span></button>
+        <button class="button primary" type="submit"{% if not review_groups %} disabled{% endif %}><span>Сохранить в Garmin</span></button>
       </div>
     </div>
   </form>
+  <dialog class="editor-preview" aria-labelledby="editor-preview-title" data-review-dialog>
+    <h2 id="editor-preview-title">Проверка перед записью</h2>
+    {% if program %}<p>В журнале будет указана программа «{{ program.name }}».</p>{% endif %}
+    <p data-no-changes hidden>В полях подходов нет изменений.</p>
+    <ol data-change-list></ol>
+    <div>
+      <button class="button secondary" type="button" data-close-review autofocus>Вернуться к правкам</button>
+      <button class="button primary" type="button" data-confirm-review>Записать в Garmin</button>
+    </div>
+  </dialog>
 {% endblock %}

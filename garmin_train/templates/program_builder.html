@@ -1,0 +1,118 @@
+{% extends 'base.html' %}
+{% set title = 'Редактировать программу' if filename else 'Новая программа' %}
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='programs.css') }}">
+  <script defer src="{{ url_for('static', filename='programs.js') }}"></script>
+{% endblock %}
+{% macro set_row(reps='', weight='') %}
+  <li class="programs-set">
+    <span class="programs-set-number" data-set-number aria-hidden="true"></span>
+    <label>
+      <span>Повторы</span>
+      <input type="text" inputmode="numeric" maxlength="40" data-reps value="{{ reps }}">
+    </label>
+    <label>
+      <span>Вес, кг</span>
+      <input type="text" inputmode="decimal" maxlength="40" data-weight value="{{ weight }}">
+    </label>
+  </li>
+{% endmacro %}
+{% macro exercise(row) %}
+  <li class="programs-exercise" data-exercise>
+    <div class="programs-exercise-top">
+      <span class="programs-position" data-position aria-hidden="true"></span>
+      <label>
+        <span>Упражнение</span>
+        <input type="text" data-exercise-name maxlength="200" value="{{ row.name }}" required>
+      </label>
+      <span class="programs-grip" draggable="true" title="Перетащить упражнение" aria-hidden="true">
+        <svg viewBox="0 0 16 20" width="13" height="17" fill="currentColor"><circle cx="5" cy="4" r="1.5"/><circle cx="11" cy="4" r="1.5"/><circle cx="5" cy="10" r="1.5"/><circle cx="11" cy="10" r="1.5"/><circle cx="5" cy="16" r="1.5"/><circle cx="11" cy="16" r="1.5"/></svg>
+      </span>
+    </div>
+    <p class="programs-exercise-code" data-code="{{ row.code }}">{{ 'Только название, без кода Garmin' if row.code == '-' else row.code }}</p>
+    <div class="programs-actions programs-exercise-actions">
+      <button class="button secondary" type="button" data-replace>Заменить</button>
+      <button class="button secondary" type="button" data-move="up" aria-label="Переместить выше">↑</button>
+      <button class="button secondary" type="button" data-move="down" aria-label="Переместить ниже">↓</button>
+      <button class="button secondary" type="button" data-remove>Удалить</button>
+    </div>
+    <div class="programs-exercise-settings">
+      <label>
+        <span>Подходы</span>
+        <input type="number" inputmode="numeric" min="1" max="{{ max_sets }}" step="1" data-set-count value="{{ row.sets|length }}" required>
+      </label>
+      <label>
+        <span>Отдых, с</span>
+        <input type="number" inputmode="numeric" min="0" max="9999999999999999" step="1" data-rest value="{{ row.rest }}">
+      </label>
+    </div>
+    <ol class="programs-sets" data-sets>
+      {% for reps, weight in row.sets %}{{ set_row(reps, weight) }}{% endfor %}
+    </ol>
+  </li>
+{% endmacro %}
+{% block content %}
+<section class="programs-screen">
+  <a class="back-link" href="{{ url_for('programs_list') }}">← К программам</a>
+  <header class="page-heading editor-heading programs-heading">
+    <div>
+      <p class="eyebrow">{{ source or 'Конструктор программ' }}</p>
+      <h1>{{ title }}</h1>
+      <p>Упражнения и план подходов сохраняются только на этом устройстве.</p>
+    </div>
+  </header>
+  {% if error %}
+    <div class="notice error" role="alert">
+      {{ error }}
+      {% if filename and status == 409 %}
+        <a href="{{ url_for('program_edit', filename=filename) }}" target="_blank" rel="noopener">Открыть актуальную версию</a>
+      {% endif %}
+    </div>
+  {% endif %}
+  <noscript><p class="notice error">Чтобы пользоваться конструктором, включи JavaScript.</p></noscript>
+  <form class="programs-editor" method="post"
+        action="{{ url_for('program_edit', filename=filename) if filename else url_for('program_new') }}"
+        data-program-builder data-max-exercises="{{ max_exercises }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="version" value="{{ version }}">
+    <input type="hidden" name="exercises" data-payload>
+    <label class="programs-name">
+      <span>Название программы</span>
+      <input type="text" name="name" value="{{ name }}" maxlength="160" required placeholder="Например, Спина и плечи">
+    </label>
+    <section class="programs-section" aria-labelledby="program-exercises">
+      <div class="programs-editor-heading">
+        <h2 id="program-exercises">Упражнения</h2>
+        <button class="button secondary" type="button" data-add hidden>Добавить упражнение</button>
+      </div>
+      <p class="programs-muted">Отдых указан между подходами. Пустые повторы и вес не подставляются; знак «-» очищает значение при применении к записи.</p>
+      <p class="programs-empty" data-empty{% if rows %} hidden{% endif %}>Здесь появятся упражнения в порядке выполнения.</p>
+      <ol class="programs-exercises" data-exercises>
+        {% for row in rows %}{{ exercise(row) }}{% endfor %}
+      </ol>
+      <p class="sr-only" role="status" data-order-status></p>
+    </section>
+    <div class="programs-actions programs-save">
+      <button class="button primary" type="submit" data-save hidden>Сохранить программу</button>
+      <a class="button secondary" href="{{ url_for('programs_list') }}">Отмена</a>
+    </div>
+  </form>
+  <template data-exercise-template>{{ exercise(dict(name='', code='-', rest='', sets=[('', '')])) }}</template>
+  <template data-set-template>{{ set_row() }}</template>
+  <dialog class="programs-dialog" aria-labelledby="program-search-title" data-search-dialog
+          data-search-url="{{ url_for('search_exercises') }}">
+    <div class="programs-editor-heading">
+      <h2 id="program-search-title" data-search-title>Добавить упражнение</h2>
+      <button class="button secondary" type="button" data-close-search>Закрыть</button>
+    </div>
+    <label>
+      <span>Название, синоним или код Garmin</span>
+      <input type="search" autocomplete="off" maxlength="200" data-query autofocus>
+    </label>
+    <p class="programs-muted" role="status" data-search-status>Начни вводить название.</p>
+    <ul class="programs-search-results" data-search-results></ul>
+    <button class="button secondary" type="button" data-custom hidden>Использовать только название</button>
+  </dialog>
+</section>
+{% endblock %}

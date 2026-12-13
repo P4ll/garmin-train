@@ -10,11 +10,12 @@ from garmin_train.programs import load_counted_program
 
 @click.command("gui", cls=LocalizedCommand, help="Open the local browser interface for your training week.")
 @click.option("--port", type=click.IntRange(min=1, max=65535), default=8765, show_default=True)
+@click.option("--open-browser", is_flag=True, help="Launch the default browser after starting the server.")
 @click.pass_obj
-def open_gui(root, port):
+def open_gui(root, port, open_browser):
     from garmin_train.web import serve
 
-    serve(root, port)
+    serve(root, port, open_browser=open_browser)
 
 
 _WEEK_HELP = "Any date in the week to display or change."

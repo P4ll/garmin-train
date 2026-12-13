@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+{% block title %}Программы{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='programs.css') }}">{% endblock %}
+{% macro listing(programs, editable) %}
+  <ul class="programs-index">
+    {% for filename, name, size in programs %}
+      <li class="programs-index-row">
+        <div>
+          <strong>{{ name }}</strong>
+          <p class="programs-muted">{{ 'Упражнений: ' ~ size if size is not none else 'Не удалось прочитать программу' }}</p>
+        </div>
+        {% if size is not none %}
+          <div class="programs-actions">
+            {% if editable %}
+              <a class="button secondary" href="{{ url_for('program_edit', filename=filename) }}"
+                 aria-label="Редактировать: {{ name }}">Редактировать</a>
+            {% endif %}
+            <a class="button secondary" href="{{ url_for('program_duplicate', filename=filename) }}"
+               aria-label="Дублировать: {{ name }}">Дублировать</a>
+          </div>
+        {% endif %}
+      </li>
+    {% else %}
+      <li class="programs-empty">Пока нет программ. Создай свою или возьми за основу готовый шаблон.</li>
+    {% endfor %}
+  </ul>
+{% endmacro %}
+{% block content %}
+<section class="programs-screen">
+  <header class="page-heading programs-heading">
+    <div>
+      <p class="eyebrow">План тренировок</p>
+      <h1>Программы</h1>
+      <p class="programs-muted">Собери тренировку и выбери её в календаре.</p>
+    </div>
+    <a class="button primary" href="{{ url_for('program_new') }}">Создать программу</a>
+  </header>
+  <section class="programs-section" aria-labelledby="personal-programs">
+    <h2 id="personal-programs">Мои программы</h2>
+    {{ listing(user, true) }}
+  </section>
+  <section class="programs-section" aria-labelledby="builtin-programs">
+    <h2 id="builtin-programs">Встроенные программы</h2>
+    <p class="programs-muted">Дублируй шаблон, чтобы изменить свою копию.</p>
+    {{ listing(builtins, false) }}
+  </section>
+</section>
+{% endblock %}

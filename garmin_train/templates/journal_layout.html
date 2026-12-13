@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block head %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ url_for('static', filename='journal.css') }}">
+{% endblock %}
+
+{% macro day_tag(day) -%}
+  {%- set parts = (day|string).split('-') -%}
+  <time datetime="{{ day }}">{{ parts[2] }}.{{ parts[1] }}.{{ parts[0] }}</time>
+{%- endmacro %}
+
+{% macro dates(filters) %}
+  <div class="journal-dates">
+    <label>С даты <input type="date" name="date_from" value="{{ filters.date_from }}"></label>
+    <label>По дату <input type="date" name="date_to" value="{{ filters.date_to }}"></label>
+  </div>
+{% endmacro %}

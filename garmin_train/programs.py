@@ -1,6 +1,7 @@
 import json
 import re
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from pathlib import Path
 
 from garmin_train.activity import NOTE_END, NOTE_START, parse_measurements
@@ -24,6 +25,7 @@ class Exercise:
     count: int | None
     code: tuple[str, str | None] | None
     measurements: tuple[dict[str, int | None], ...] | None = None
+    rest_seconds: int | None = None
 
 
 def _matching_codes(keys, aliases):
@@ -120,7 +122,7 @@ def _planned_measurements(entry, count, exercise):
         try:
             if type(rep) is not int and rep not in (".", "-"):
                 raise ValueError(tr("Reps must be an integer."))
-            if type(weight) not in (int, float) and weight not in (".", "-"):
+            if type(weight) not in (int, float, Decimal) and weight not in (".", "-"):
                 raise ValueError(tr("Weight must be a number in kg."))
             changes.append(parse_measurements((str(rep), str(weight))))
         except (ValueError, ArithmeticError) as exc:
@@ -130,7 +132,10 @@ def _planned_measurements(entry, count, exercise):
 
 
 def load_program(path, root):
-    data = files.read_toml(path)
+    return parse_program(files.read_toml(path), root)
+
+
+def parse_program(data, root):
     name, entries = data.get("name"), data.get("exercises")
     if not isinstance(name, str) or not name.strip() or not isinstance(entries, list) or not entries:
         raise ValueError(tr("The program requires a name and at least one [[exercises]] block."))
@@ -138,7 +143,7 @@ def load_program(path, root):
     for number, entry in enumerate(entries, 1):
         if not isinstance(entry, dict):
             raise ValueError(tr("Exercise {number}: an [[exercises]] block is required.", number=number))
-        if unknown := entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg"}:
+        if unknown := entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg", "rest_seconds"}:
             raise ValueError(tr("Exercise {number}: unknown TOML fields: {fields}.",
                                 number=number, fields=", ".join(sorted(unknown))))
         label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")
@@ -148,6 +153,9 @@ def load_program(path, root):
         if type(count) is not int or count < 1:
             raise ValueError(tr("Exercise {number}: sets must be a positive integer.", number=number))
         exercise = tr("Exercise {number}", number=number)
+        rest = entry.get("rest_seconds")
+        if rest is not None and (type(rest) is not int or rest < 0):
+            raise ValueError(tr("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise))
         code = parse_code(raw, exercise) if raw not in (None, "-") else None
         if label is None:
             if code is None:
@@ -156,11 +164,10 @@ def load_program(path, root):
             label = files.exercise_catalog()[identifier]["garmin_en"] or identifier
         label = label.strip()
         key = (normalize(label) or None) if raw is None else None
-        parsed.append((label, count, code, key, _planned_measurements(entry, count, exercise)))
-    keys = {key for _, _, _, key, _ in parsed if key is not None}
+        parsed.append((Exercise(label, count, code, _planned_measurements(entry, count, exercise), rest), key))
+    keys = {key for _, key in parsed if key is not None}
     codes = _matching_codes(keys, files.read_aliases(root)) if keys else {}
-    return name.strip(), [Exercise(label, count, code or codes.get(key), changes)
-                         for label, count, code, key, changes in parsed]
+    return name.strip(), [replace(exercise, code=codes[key]) if key in codes else exercise for exercise, key in parsed]
 
 
 def read_program_source(root, reference):
@@ -218,11 +225,23 @@ def _toml_string(value):
     return json.dumps(value, ensure_ascii=False).replace("\x7f", r"\u007f")
 
 
-def _format_toml(name, exercises):
+def format_toml(name, exercises):
     lines = [f"name = {_toml_string(name)}"]
     for exercise in exercises:
         lines.extend(("", "[[exercises]]", f"name = {_toml_string(exercise.name)}", f"sets = {exercise.count}"))
         lines.append(f"garmin = {_toml_string(format_code(exercise.code) if exercise.code else '-')}")
+        if exercise.rest_seconds is not None:
+            lines.append(f"rest_seconds = {exercise.rest_seconds}")
+        if measurements := exercise.measurements:
+            for field, key, cleared in (("reps", "repetitionCount", None), ("weight_kg", "weight", -1)):
+                if not any(key in row for row in measurements):
+                    continue
+                values = (
+                    '"."' if key not in row else '"-"' if row[key] == cleared
+                    else str(row[key] / 1000 if key == "weight" else row[key])
+                    for row in measurements
+                )
+                lines.append(f"{field} = [{', '.join(values)}]")
     return "\n".join(lines) + "\n"
 
 
@@ -231,6 +250,8 @@ def _format_text(name, exercises):
         raise ValueError(tr("The program name must be a single line for TXT output."))
     if any(exercise.measurements is not None for exercise in exercises):
         raise ValueError(tr("TXT cannot store per-set reps or weight. Remove those fields in a copy before converting."))
+    if any(exercise.rest_seconds is not None for exercise in exercises):
+        raise ValueError(tr("TXT cannot store rest_seconds. Remove that field in a copy before converting."))
     return f"# {name}\n" + "".join(
         f"{exercise.name} — {exercise.count} [garmin={format_code(exercise.code) if exercise.code else '-'}]\n"
         for exercise in exercises
@@ -242,7 +263,7 @@ def convert_program(root, source, destination):
         case ".txt", ".toml":
             text = files.read_text_program(source)
             name, exercises, numbered = parse_text_program(text, source.stem, files.read_aliases(root))
-            output = _format_toml(name, _ordered_exercises(exercises, numbered))
+            output = format_toml(name, _ordered_exercises(exercises, numbered))
         case ".toml", ".txt":
             output = _format_text(*load_program(source, root))
         case _:

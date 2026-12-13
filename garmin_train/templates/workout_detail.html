@@ -1,0 +1,51 @@
+{% extends 'journal_layout.html' %}
+{% block title %}{{ log.program or 'Тренировка без названия' }}{% endblock %}
+{% block content %}
+<article class="journal-screen">
+  <a class="back-link" href="{{ url_for('journal') }}">← К журналу</a>
+  <header class="page-heading editor-heading">
+    <div>
+      <p class="eyebrow">Тренировка · {{ day_tag(log.date) }}</p>
+      <h1>{{ log.program or 'Тренировка без названия' }}</h1>
+    </div>
+  </header>
+  <div class="journal-actions">
+    <a class="button secondary" href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">Править в Garmin</a>
+    <a class="button secondary" href="{{ request.script_root }}/programs/new?activity_id={{ log.activity_id }}">Создать программу</a>
+  </div>
+  {% if previous %}
+    <p class="journal-compare">
+      Предыдущая по этой программе:
+      <a href="{{ url_for('workout_detail', activity_id=previous[0]) }}">{{ day_tag(previous[1]) }}</a>.
+      Подходов: {{ previous[2] }} тогда, {{ log.sets|length }} сейчас.
+    </p>
+  {% endif %}
+  {% if groups %}
+    <div class="journal-groups">
+      {% for name, rows in groups %}
+        <section class="journal-group" aria-labelledby="group-{{ loop.index }}">
+          <header>
+            <h2 id="group-{{ loop.index }}">{{ name or 'Упражнение без названия' }}</h2>
+            {% if name %}<a href="{{ url_for('progress_view', exercise=name) }}" aria-label="Прогресс: {{ name }}">Прогресс →</a>{% endif %}
+          </header>
+          <table class="journal-sets" aria-labelledby="group-{{ loop.index }}">
+            <thead><tr><th scope="col">Подход</th><th scope="col">Повторы</th><th scope="col">Вес, {{ weight_unit }}</th><th scope="col">Время, с</th></tr></thead>
+            <tbody>
+              {% for number, _, reps, weight, duration in rows %}
+                <tr>
+                  <th scope="row">{{ number }}</th>
+                  <td>{{ reps if reps is not none else '—' }}</td>
+                  <td>{{ weight|display_weight if weight is not none else '—' }}</td>
+                  <td>{{ '%g'|format(duration) if duration is not none else '—' }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </section>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="notice">В локальной записи нет подходов.</p>
+  {% endif %}
+</article>
+{% endblock %}

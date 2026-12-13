@@ -7,6 +7,7 @@
       <p class="eyebrow">Тренировочный журнал</p>
       <h1 id="chat-title">Чат с тренером</h1>
     </div>
+    <a class="back-link" href="{{ url_for('chat_history') }}">История чатов</a>
     {% if messages %}
       <form method="post">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -32,6 +33,7 @@
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
   <form class="chat-compose" method="post" data-loading="Тренер отвечает…">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="chat" value="{{ chat }}">
     <label for="chat-question">Вопрос тренеру</label>
     <textarea id="chat-question" name="message" maxlength="{{ limit }}" rows="3" required>{{ draft }}</textarea>
     <label class="chat-context">
@@ -41,7 +43,7 @@
     <p id="chat-privacy">ChatGPT получает вопрос и недавние реплики. С галочкой он также получает ближайший план и может запросить подходы из локального журнала за нужные даты.
       Доступ только на чтение; галочку можно снять, новый чат её сбрасывает.</p>
     <div class="chat-actions">
-      <p>Для входа в ChatGPT: <code>uv run app.py coach-login</code></p>
+      <p>Чат сохраняется на этом компьютере. <a href="/settings#chatgpt">Войти в ChatGPT</a></p>
       <button class="button primary" type="submit"><span>Отправить</span></button>
     </div>
   </form>

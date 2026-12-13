@@ -1,0 +1,48 @@
+.month-heading { align-items: end; }
+.month-nav { display: flex; flex-wrap: wrap; gap: 6px; }
+.month-nav .button { min-height: 44px; }
+.month-legend, .month-entries { list-style: none; margin: 0; padding: 0; }
+.month-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.month-legend li { display: flex; align-items: center; gap: 5px; }
+.month-mark {
+  display: inline-grid; place-items: center;
+  inline-size: 18px; block-size: 18px; border-radius: 3px;
+  font-size: 11px; font-weight: 700; line-height: 1;
+}
+.month-mark.plan { background: var(--soft); color: var(--accent); }
+.month-mark.done { background: var(--accent); color: var(--surface); }
+.month-mark.fact { border: 1px solid var(--line); color: var(--ink); }
+.month-grid { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.month-grid th, .month-grid td { border: 1px solid var(--line); }
+.month-grid th { padding: 8px 5px; color: var(--muted); font-size: 13px; text-align: center; }
+.month-grid td { height: 88px; padding: 0; vertical-align: top; background: var(--surface); }
+.month-grid .month-padding { background: transparent; }
+.month-grid .month-today { background: var(--soft); }
+.month-day {
+  display: flex; justify-content: space-between; align-items: center; gap: 2px;
+  min-height: 44px; padding: 5px clamp(4px, 1.2vw, 12px);
+  color: var(--ink); font-weight: 680; font-variant-numeric: tabular-nums; text-decoration: none;
+}
+.month-day:hover { background: var(--soft); }
+.month-day:hover time { text-decoration: underline; }
+.month-day[aria-current] time { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+.month-day:focus-visible { outline-offset: -3px; }
+.month-markers { display: flex; gap: 2px; }
+.month-entries { display: grid; gap: 3px; padding: 0 8px 8px; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.month-note { margin-top: 12px; color: var(--muted); font-size: 14px; }
+.calendar-slot-action .button { white-space: normal; }
+.calendar-unlink { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.calendar-unlink p { margin-bottom: 7px; }
+.workout-gym-link { margin-top: 9px; }
+.week-list .day:target { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+@media (max-width: 700px) {
+  .month-grid td { height: 60px; }
+  .month-day { gap: 2px; min-height: 60px; flex-direction: column; justify-content: flex-start; }
+  .month-entries { display: none; }
+}
+
+@media (max-width: 560px) {
+  .month-heading { align-items: start; }
+  .month-nav .button { padding-inline: 9px; }
+}

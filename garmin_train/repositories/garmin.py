@@ -98,6 +98,16 @@ class GarminRepository:
             "sets": payload, "description": activity.get("description") or "",
         }
 
+    def upload_program(self, payload):
+        result = self._api.upload_workout(payload)
+        ident = result.get("workoutId") if isinstance(result, dict) else None
+        if type(ident) is not int or ident <= 0:
+            raise ValueError("Missing Garmin workout ID")
+        return ident
+
+    def push_program(self, workout_id):
+        self._api.push_workout_to_device(workout_id)
+
     def save_sets(self, activity_id, sets):
         self._api.set_activity_exercise_sets(activity_id, sets | {"activityId": activity_id})
 

@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}Сегодня{% endblock %}
+{% block head %}<script defer src="{{ url_for('static', filename='home.js') }}"></script>{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><p class="eyebrow">{{ day_names[today.weekday()] }} · {{ today.strftime('%d.%m.%Y') }}</p><h1>Сегодня</h1></div>
+  <form action="{{ url_for('sync_garmin') }}" method="post"{% if connected %} data-loading="Синхронизация…"{% if g.settings.get('auto', true) %} data-auto-sync{% endif %}{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if connected %}<button class="button secondary" type="submit"><span>Обновить из Garmin</span></button>
+    {% else %}<a class="button secondary" href="/settings#garmin">Подключить Garmin</a>{% endif %}
+  </form>
+</header>
+{% if status.error %}<p class="notice error" role="alert">{{ status.error }} <a href="/settings#garmin">Подключение</a></p>{% endif %}
+<div class="overview">
+  <section class="workout">
+    {% if focus %}
+      <p class="eyebrow"{% if confirmed and focus.day == today %} data-due{% endif %}>{{ 'По плану' if confirmed else 'Предложение' }} · {{ 'сегодня' if focus.day == today else focus.day.strftime('%d.%m') }}</p>
+      <h2>{{ title }}</h2>
+      <p>Упражнений: {{ exercises|length }} · Подходов: {{ exercises|sum(attribute='count') }}</p>
+      <div class="overview-actions">
+        <a class="button primary" href="/gym?day={{ focus.day }}">Открыть тренировку</a>
+        <a class="button secondary" href="{{ url_for('index', week=focus.day, day=focus.day) }}">{{ 'Изменить план' if confirmed else 'К расписанию' }}</a>
+      </div>
+    {% else %}
+      <p class="eyebrow">Расписание</p><h2>Свободный день</h2>
+      <a class="button secondary" href="{{ url_for('index') }}">Запланировать занятие</a>
+    {% endif %}
+  </section>
+  <section class="calendar">
+    <p class="eyebrow">Эта неделя · с {{ monday.strftime('%d.%m') }}</p>
+    <dl>
+      <div><dt>В журнале</dt><dd>{{ sessions }}</dd></div>
+      <div><dt>По плану</dt><dd>{% if scheduled %}{{ completed }} из {{ scheduled|length }}{% else %}<a href="/calendar">Составить план</a>{% endif %}</dd></div>
+      <div><dt>Записанный объём</dt><dd>{{ volume|display_weight }} {{ weight_unit }}</dd></div>
+    </dl>
+  </section>
+</div>
+<section aria-labelledby="recent-title">
+  <header class="recent-heading"><h2 id="recent-title">Последние тренировки</h2><a href="/journal">Весь журнал →</a></header>
+  <p class="sync-status" role="status">{% if status.success %}Последняя синхронизация: {{ status.success }} · {{ status.period }}{% else %}{{ 'Ещё не синхронизировано' if connected else 'Локальный журнал · Garmin не подключён' }}{% endif %}</p>
+  <button type="button" class="button secondary compact" id="notify" hidden>Включить напоминания</button>
+  {% for log in recent %}
+    {% set unknown = log.sets|rejectattr('1')|list|length %}
+    <div class="recent-row"{% if unknown %} data-review{% endif %}>
+      <time datetime="{{ log.date }}">{{ log.date.split('-')|reverse|join('.') }}</time>
+      <a href="/workouts/{{ log.activity_id }}">{{ log.program }}</a>
+      <small>Подходов: {{ log.sets|length }}</small>
+      {% if log.sets %}<a href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">{{ 'Проверить: ' ~ unknown if unknown else 'Исправить' }}</a>{% endif %}
+    </div>
+  {% else %}
+    <p class="notice">Здесь появятся силовые тренировки. <a href="/settings#garmin">Импортировать за нужный период</a></p>
+  {% endfor %}
+</section>
+{% endblock %}

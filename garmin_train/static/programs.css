@@ -1,0 +1,100 @@
+.programs-screen { max-width: 780px; overflow-wrap: anywhere; }
+.programs-heading { align-items: center; flex-wrap: wrap; }
+.programs-heading h1 { margin-bottom: 8px; }
+.programs-muted, .programs-exercise-code { color: var(--muted); font-size: 14px; }
+.programs-section { margin-block: 28px; }
+.programs-section > .programs-muted { margin-top: 6px; }
+.programs-editor-heading, .programs-index-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.programs-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.programs-screen .button, .programs-screen input:not([type="hidden"]) { min-height: 44px; }
+.programs-screen [hidden] { display: none; }
+.programs-index, .programs-exercises, .programs-sets, .programs-search-results {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.programs-index-row { padding-block: 14px; border-top: 1px solid var(--line); }
+.programs-empty {
+  margin-top: 12px;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+}
+.programs-editor label, .programs-dialog label { display: grid; gap: 4px; min-width: 0; }
+.programs-editor label span, .programs-dialog label span { font-weight: 650; font-size: 13px; }
+.programs-name { max-width: 470px; }
+.programs-editor input:not([type="hidden"]), .programs-dialog input { width: 100%; min-width: 0; font-size: 16px; }
+.programs-exercise {
+  margin-bottom: 10px;
+  padding: clamp(12px, 3vw, 20px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.programs-exercise-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.programs-position, .programs-set-number, .programs-grip {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  min-width: 24px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.programs-grip { width: 36px; cursor: grab; }
+.programs-grip:active { cursor: grabbing; }
+.programs-exercise.is-dragging { opacity: .45; }
+.programs-exercise.is-drop-before { box-shadow: 0 -3px var(--accent); }
+.programs-exercise.is-drop-after { box-shadow: 0 3px var(--accent); }
+.programs-exercise-code { margin: 6px 0 10px; font-size: 12px; }
+.programs-exercise-actions button[data-move] { min-width: 44px; padding-inline: 0; }
+.programs-exercise-actions [aria-disabled="true"] { color: var(--muted); cursor: default; }
+.programs-exercise-settings, .programs-set {
+  display: grid;
+  align-items: end;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 340px;
+  margin-top: 12px;
+}
+.programs-set { grid-template-columns: auto repeat(2, minmax(0, 1fr)); margin-top: 8px; }
+.programs-save { padding-top: 14px; border-top: 1px solid var(--line); }
+.programs-dialog {
+  width: min(540px, calc(100% - 20px));
+  max-height: calc(100dvh - 24px);
+  padding: clamp(12px, 4vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.programs-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.programs-dialog label { margin-block: 12px 8px; }
+.programs-search-results { max-height: min(38dvh, 360px); overflow: auto; }
+.programs-search-results button {
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+}
+.programs-search-results button:hover, .programs-search-results button:focus-visible { background: var(--soft); }
+.programs-search-results button:focus-visible { outline-offset: -2px; }
+.programs-search-results small { display: block; color: var(--muted); }
+.programs-dialog [data-custom] { margin-top: 8px; }
+@media (pointer: coarse) {
+  .programs-grip { display: none; }
+  .programs-exercise-top { grid-template-columns: auto minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .programs-actions .button { padding-inline: 9px; }
+  .programs-exercise-actions button[data-remove] { margin-inline-start: auto; }
+}

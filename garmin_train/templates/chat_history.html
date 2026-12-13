@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}История чатов{% endblock %}
+{% block content %}
+<section class="coach-chat">
+  <header class="page-heading"><h1>История чатов</h1><a href="{{ url_for('coach_chat') }}">К тренеру</a></header>
+  <ol class="chat-history">
+    {% for key, question, created in chats %}
+      <li class="chat-message"><time class="eyebrow">{{ created }}</time>
+        <p><a href="{{ url_for('coach_chat', chat=key, _anchor='chat-latest') }}">{{ question }}</a></p></li>
+    {% else %}<li>Сохранённых диалогов пока нет.</li>{% endfor %}
+  </ol>
+</section>
+{% endblock %}

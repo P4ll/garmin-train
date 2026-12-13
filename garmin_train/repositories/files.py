@@ -250,6 +250,49 @@ def workout_page(root, start, end, *, limit, offset):
         return [_read_workouts(db, ident)[ident] for (ident,) in ids[:limit]], len(ids) > limit
 
 
+def journal_workouts(root, start, end, *, search="", limit=-1, offset=0):
+    with training_database(root) as db:
+        clause = ""
+        params = [start.isoformat(), end.isoformat()]
+        if search:
+            def fold(text):
+                return str(text or "").casefold().replace("ё", "е")
+
+            db.create_function("journal_fold", 1, fold, deterministic=True)
+            clause = """AND (instr(journal_fold(json_extract(details, '$.program')), ?) OR EXISTS (
+                SELECT 1 FROM workout_sets
+                WHERE activity_id = workouts.activity_id AND instr(journal_fold(json_extract(payload, '$[1]')), ?)
+            ))"""
+            params.extend((fold(search), fold(search)))
+        rows = db.execute(
+            f"""SELECT page.activity_id, page.date, page.details, sets.payload
+                FROM (SELECT activity_id, date, details FROM workouts WHERE date BETWEEN ? AND ? {clause}
+                      ORDER BY date DESC, activity_id DESC LIMIT ? OFFSET ?) AS page
+                LEFT JOIN workout_sets AS sets ON sets.activity_id = page.activity_id
+                ORDER BY page.date DESC, page.activity_id DESC, sets.position""",
+            (*params, limit, offset),
+        )
+        logs = {}
+        for ident, day, details, payload in rows:
+            if ident not in logs:
+                logs[ident] = {"activity_id": ident, "date": day, "sets": []} | json.loads(details)
+            if payload is not None:
+                logs[ident]["sets"].append(json.loads(payload))
+        return list(logs.values())
+
+
+def previous_workout(root, log):
+    if not (program := log.get("program")):
+        return None
+    with training_database(root) as db:
+        return db.execute(
+            """SELECT activity_id, date, (SELECT count(*) FROM workout_sets WHERE activity_id = workouts.activity_id)
+               FROM workouts WHERE (date, activity_id) < (?, ?) AND json_extract(details, '$.program') = ?
+               ORDER BY date DESC, activity_id DESC LIMIT 1""",
+            (log["date"], log["activity_id"], program),
+        ).fetchone()
+
+
 @contextmanager
 def _new_file(path, encoding):
     temporary = None

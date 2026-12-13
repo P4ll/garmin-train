@@ -1,0 +1,32 @@
+<section class="coach-chat" data-player>
+  <header class="page-heading"><div><p class="eyebrow">{{ day.strftime('%d.%m') }} · {{ 'План' if confirmed else 'Предложение' }}</p><h1>{{ title }}</h1></div></header>
+  {% for block in blocks %}
+    {% set ex = block.exercise %}
+    <article class="workout settings-panel" data-exercise data-rest="{{ ex.rest_seconds if ex.rest_seconds is not none else 90 }}">
+      <p class="eyebrow">Упражнение {{ loop.index }} из {{ blocks|length }}</p>
+      <h2>{{ ex.name }}</h2>
+      <div data-original>
+        <table class="prescription"><thead><tr><th>Подход</th><th>Повторы</th><th>{{ weight_unit }}</th></tr></thead>
+          <tbody>{% for reps, weight in block.targets %}
+            <tr><th>{{ loop.index }}</th><td>{{ reps if reps is not none else (block.rec.rep_range|join('–') if block.rec.rep_range else '—') }}</td><td class="weight">{{ weight|display_weight if weight is not none else '—' }}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+        {% if block.last %}<p>В прошлый раз · {{ block.last.day.strftime('%d.%m') }}<br>
+          {% for reps, weight in block.last.measurements %}{{ reps or '—' }} × {{ weight|display_weight if weight is not none else '—' }} {{ weight_unit }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
+        <p>{{ 'Цели заданы в программе.' if ex.measurements else block.rec.reason }}</p>
+      </div>
+      <p data-substitute hidden>Временная замена. Подбери комфортную нагрузку заново.</p>
+      <details><summary>Заменить на сегодня</summary>
+        <label>Другое упражнение<input type="text" maxlength="160" data-alternative placeholder="Очисти, чтобы вернуть план"></label>
+      </details>
+      {% if not loop.last %}<p>Далее: <strong>{{ blocks[loop.index].exercise.name }}</strong></p>{% endif %}
+    </article>
+  {% endfor %}
+  <div data-gym-controls hidden>
+    <div class="recent-heading"><button type="button" class="button secondary" data-back>Назад</button><button type="button" class="button primary" data-next>Далее</button></div>
+    <div class="calendar settings-panel">
+      <h2><output data-time>Отдых</output></h2>
+      <div class="settings-row"><label>Секунды<input type="number" min="1" required data-seconds></label><button class="button secondary" type="button" data-timer>Начать отдых</button></div>
+    </div>
+  </div>
+</section>

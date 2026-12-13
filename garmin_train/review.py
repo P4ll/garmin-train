@@ -366,8 +366,10 @@ def _restore_state(current, before, after, conflict):
     return {"sets": sets | {"exerciseSets": rows}, "description": before["description"]}
 
 
-def restore(repository, root, backup_path):
+def restore(repository, root, backup_path, *, confirmed_activity_id=None):
     activity_id, before, after, prior, revision, before_values, after_values = _read_backup(backup_path)
+    if confirmed_activity_id is not None and activity_id != confirmed_activity_id:
+        raise ValueError(tr("Invalid activity ID in the backup."))
     title, day, current = repository.read_activity(activity_id)
     conflict = "The workout changed after this update. Restoring could overwrite those changes."
     if (snapshot_values(current) not in (before_values, after_values)
@@ -378,10 +380,11 @@ def restore(repository, root, backup_path):
     log_error = "The local workout log does not match this backup. Restoring could overwrite newer changes."
     if journal != prior and (revision is None or journal is None or journal.get("revision") != revision):
         raise ValueError(tr(log_error))
-    prompt = tr("{day} · {title} ({activity_id}). Type restore to continue: ",
-                day=day, title=terminal_text(title), activity_id=activity_id)
-    if input(prompt).strip() != "restore":
-        return
+    if confirmed_activity_id is None:
+        prompt = tr("{day} · {title} ({activity_id}). Type restore to continue: ",
+                    day=day, title=terminal_text(title), activity_id=activity_id)
+        if input(prompt).strip() != "restore":
+            return
     with files.lock_workout(root, activity_id):
         if files.read_workout(root, activity_id) != journal:
             raise ValueError(tr(log_error))
@@ -391,4 +394,5 @@ def restore(repository, root, backup_path):
         _, _, saved = repository.read_activity(activity_id)
         _check_saved(saved, restored)
         files.save_workout(root, activity_id, prior)
-    print(tr("Garmin confirmed the original sets and note."))
+    if confirmed_activity_id is None:
+        print(tr("Garmin confirmed the original sets and note."))

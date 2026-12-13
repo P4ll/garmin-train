@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Отмена правок{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Отмена правок</h1><a href="/settings">Настройки</a></header>
+<p class="notice">Восстановление изменит подходы и заметку в Garmin и запись в локальном журнале. При конфликте операция остановится.</p>
+{% for backup, changed, ident, title in backups %}
+  <details class="calendar settings-panel">
+    <summary>{{ changed.strftime('%d.%m.%Y %H:%M:%S') }} · {{ title }} · Garmin {{ ident }}</summary>
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="backup" value="{{ backup }}">
+      <label><input type="checkbox" name="confirm" value="{{ ident }}" required> Вернуть состояние до этой правки в Garmin</label>
+      <button type="submit" class="button primary">Восстановить</button>
+    </form>
+  </details>
+{% else %}<p>Резервных копий тренировок пока нет.</p>{% endfor %}
+{% endblock %}

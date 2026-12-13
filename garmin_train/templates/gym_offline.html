@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ru" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>{{ title }} · {{ day }}</title>
+  <style>{{ css|safe }}</style>
+</head>
+<body><main class="shell main-content">{% include 'gym_player.html' %}</main><script>{{ script|safe }}</script></body>
+</html>

@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}">
+{% endblock %}
+
+{% block content %}
+<header class="page-heading month-heading">
+  <div>
+    <p class="eyebrow">Тренировочный календарь · Месяц</p>
+    <h1 id="month-title">{{ title }}</h1>
+  </div>
+  <nav class="month-nav" aria-label="Навигация по месяцам">
+    {% if previous %}<a class="button secondary" href="{{ url_for('month', month=previous) }}" aria-label="Предыдущий месяц">←</a>{% endif %}
+    <a class="button secondary" href="{{ url_for('month') }}">Текущий месяц</a>
+    {% if following %}<a class="button secondary" href="{{ url_for('month', month=following) }}" aria-label="Следующий месяц">→</a>{% endif %}
+    <a class="button secondary" href="{{ url_for('index', week=week) }}">Неделя</a>
+  </nav>
+</header>
+<ul class="month-legend" aria-label="Обозначения">
+  <li><span class="month-mark plan" aria-hidden="true">П</span> План</li>
+  <li><span class="month-mark done" aria-hidden="true">✓</span> Выполнено</li>
+  <li><span class="month-mark fact" aria-hidden="true">Ф</span> Факт</li>
+</ul>
+<table class="month-grid" aria-labelledby="month-title">
+  <thead>
+    <tr>
+      {% for weekday in weekdays %}<th scope="col" aria-label="{{ day_names[loop.index0] }}">{{ weekday }}</th>{% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for week_days in weeks %}
+      <tr>
+        {% for day in week_days %}
+          {% if day %}
+            {% set slot = scheduled.get(day) %}
+            {% set facts = recorded.get(day, ()) %}
+            <td{% if day == today %} class="month-today"{% endif %}>
+              <a class="month-day" href="{{ url_for('index', week=day, day=day, _anchor='day-' ~ day) }}"
+                 {% if day == today %}aria-current="date"{% endif %}>
+                <time datetime="{{ day }}"><span aria-hidden="true">{{ day.day }}</span><span class="sr-only">{{ day.strftime('%d.%m.%Y') }}: открыть неделю</span></time>
+                <span class="month-markers">
+                  {% if slot %}
+                    <span class="month-mark {{ 'done' if slot[1] else 'plan' }}">
+                      <span aria-hidden="true">{{ '✓' if slot[1] else 'П' }}</span>
+                      <span class="sr-only">{{ 'Выполнено' if slot[1] else 'План' }}: {{ slot[0] }}</span>
+                    </span>
+                  {% endif %}
+                  {% if facts %}
+                    <span class="month-mark fact"><span aria-hidden="true">Ф</span><span class="sr-only">Факт: {{ facts|length }}</span></span>
+                  {% endif %}
+                </span>
+              </a>
+              {% if slot or facts %}
+                <ul class="month-entries">
+                  {% if slot %}<li>{{ slot[0] }}</li>{% endif %}
+                  {% for activity_id, name in facts %}
+                    <li><a href="{{ url_for('workout_detail', activity_id=activity_id) }}">{{ name }}</a></li>
+                  {% endfor %}
+                </ul>
+              {% endif %}
+            </td>
+          {% else %}
+            <td class="month-padding"></td>
+          {% endif %}
+        {% endfor %}
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="month-note">
+  {% if not scheduled and not recorded %}На этот месяц пока нет подтверждённого плана и записей Garmin. {% endif %}
+  Выбери день, чтобы открыть его неделю и изменить план.
+</p>
+{% endblock %}

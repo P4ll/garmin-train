@@ -1,41 +1,14 @@
-const busyForm = document.querySelector('form[data-loading]');
-if (busyForm) {
-  const button = busyForm.querySelector('button[type=submit]');
-  const label = button.querySelector('span');
-  const idle = label.textContent;
-  busyForm.addEventListener('submit', () => {
-    button.disabled = true;
-    busyForm.setAttribute('aria-busy', 'true');
-    label.textContent = busyForm.dataset.loading;
-  });
-  window.addEventListener('pageshow', () => {
-    button.disabled = false;
-    busyForm.removeAttribute('aria-busy');
-    label.textContent = idle;
-  });
+const draftPrefix = (activity) => `garmin-train:editor:${activity}:`;
+const savedActivity = document.querySelector('[data-saved-activity]')?.dataset.savedActivity;
+if (savedActivity) {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(draftPrefix(savedActivity))) localStorage.removeItem(key);
+    }
+  } catch { /* Local drafts are optional. */ }
 }
 
 const editor = document.querySelector('[data-edit-workout]');
-const bulk = editor?.querySelector('[data-bulk-editor]');
-if (bulk) {
-  bulk.hidden = false;
-  for (const label of editor.querySelectorAll('[data-row-check]')) label.hidden = false;
-  editor.querySelector('[data-apply-exercise]').addEventListener('click', () => {
-    const exercise = editor.querySelector('#bulk-exercise').value.trim();
-    const checked = editor.querySelectorAll('[data-select-set]:checked');
-    const message = editor.querySelector('[data-bulk-message]');
-    if (!exercise || !checked.length) {
-      message.textContent = 'Выбери подходы и укажи упражнение.';
-      return;
-    }
-    for (const checkbox of checked) {
-      checkbox.closest('.edit-row').querySelector('[data-exercise-search]').value = exercise;
-      checkbox.checked = false;
-    }
-    message.textContent = `Подходов изменено: ${checked.length}. Сохрани, чтобы отправить правки в Garmin.`;
-  });
-}
-
 const results = editor?.querySelector('[data-exercise-results]');
 if (results) {
   const status = results.querySelector('[data-search-status]');
@@ -95,9 +68,11 @@ if (results) {
   results.addEventListener('click', (event) => {
     const button = event.target.closest('button');
     if (!button || !input) return;
-    input.value = button.value;
-    input.focus();
+    const chosen = input;
+    chosen.value = button.value;
+    chosen.focus();
     closeResults();
+    chosen.dispatchEvent(new Event('change', { bubbles: true }));
   });
   editor.addEventListener('keydown', (event) => {
     const { key, target, isComposing } = event;
@@ -113,5 +88,209 @@ if (results) {
       return;
     }
     event.preventDefault();
+  });
+}
+
+if (editor?.querySelector('[data-editor-tools]')) setupEditor(editor);
+
+function setupEditor(form) {
+  const groups = [...form.querySelectorAll('.editor-group')];
+  const rows = [...form.querySelectorAll('[data-set]')];
+  const fields = [...form.querySelectorAll('[data-default]')];
+  const filter = form.querySelector('[data-doubt-filter]');
+  const bulk = form.querySelector('[data-bulk-editor]');
+  const bulkMessage = bulk.querySelector('[data-bulk-message]');
+  const draftStatus = form.querySelector('[data-draft-status]');
+  const key = `${draftPrefix(form.dataset.editWorkout)}${form.dataset.program}`;
+  const version = form.elements.version.value;
+  const program = Boolean(form.dataset.program);
+  const tellDraft = (message) => {
+    if (draftStatus.textContent !== message) draftStatus.textContent = message;
+  };
+  const setFields = (row) => row.querySelectorAll('[data-default]');
+
+  for (const control of form.querySelectorAll('[data-editor-tools], [data-bulk-editor], [data-row-check], [data-select-group], [data-use-suggestion], [data-copy-set]')) {
+    control.hidden = false;
+  }
+  function isDoubtful(row) {
+    return row.hasAttribute('data-doubtful') || (program && !setFields(row)[0].value);
+  }
+  function filterRows() {
+    let doubtful = 0;
+    for (const group of groups) {
+      let visible = false;
+      for (const row of group.querySelectorAll('[data-set]')) {
+        const doubt = isDoubtful(row);
+        if (doubt) doubtful++;
+        row.hidden = filter.checked && !doubt;
+        if (row.hidden) row.querySelector('[data-select-set]').checked = false;
+        else visible = true;
+      }
+      group.hidden = !visible;
+    }
+    form.querySelector('[data-doubt-count]').textContent = `(${doubtful})`;
+    form.querySelector('[data-filter-empty]').hidden = !filter.checked || doubtful > 0;
+  }
+
+  function storeDraft() {
+    const values = Object.fromEntries(fields.filter((field) => field.value !== field.dataset.default)
+      .map((field) => [field.name, field.value]));
+    try {
+      if (Object.keys(values).length) {
+        localStorage.setItem(key, JSON.stringify({ version, values }));
+        tellDraft('Черновик сохранён в этом браузере.');
+      } else {
+        localStorage.removeItem(key);
+        tellDraft('');
+      }
+    } catch {
+      tellDraft('Браузер не смог сохранить черновик.');
+    }
+  }
+  if (form.hasAttribute('data-submitted')) {
+    storeDraft();
+  } else {
+    try {
+      const draft = JSON.parse(localStorage.getItem(key));
+      if (draft?.version === version && draft.values) {
+        for (const field of fields) {
+          const value = draft.values[field.name];
+          if (typeof value === 'string' && (!field.options || [...field.options].some((option) => option.value === value))) {
+            field.value = value;
+          }
+        }
+        tellDraft('Восстановлен черновик из этого браузера.');
+      } else if (draft) {
+        tellDraft('Старый черновик не восстановлен: тренировка или программа изменилась.');
+      }
+    } catch {
+      tellDraft('Не удалось загрузить черновик из этого браузера.');
+    }
+  }
+  filterRows();
+  filter.addEventListener('change', filterRows);
+  form.addEventListener('input', ({ target, isComposing }) => {
+    if (target.matches('[data-default]') && !isComposing && !target.options) storeDraft();
+  });
+  form.addEventListener('change', ({ target }) => {
+    if (target.matches('[data-default]')) {
+      storeDraft();
+      if (target.options) filterRows();
+    }
+  });
+
+  form.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.matches('[data-select-group]')) {
+      const checks = [...button.closest('.editor-group').querySelectorAll('[data-set]:not([hidden]) [data-select-set]')];
+      const select = checks.some((check) => !check.checked);
+      for (const check of checks) check.checked = select;
+    } else if (button.matches('[data-apply-bulk]')) {
+      const values = ['exercise', 'reps', 'weight'].map((name) => form.querySelector(`#bulk-${name}`).value.trim());
+      const checked = form.querySelectorAll('[data-select-set]:checked');
+      if (!values.some(Boolean) || !checked.length) {
+        bulkMessage.textContent = 'Отметь подходы и заполни хотя бы одно поле.';
+        return;
+      }
+      for (const check of checked) {
+        setFields(check.closest('[data-set]')).forEach((field, i) => {
+          if (values[i]) field.value = values[i] === '-' && i ? '' : values[i];
+        });
+        check.checked = false;
+      }
+      bulkMessage.textContent = `Подходов обновлено в черновике: ${checked.length}.`;
+    } else if (button.matches('[data-copy-set]')) {
+      const row = button.closest('[data-set]');
+      const previous = setFields(rows[Number(row.dataset.set) - 2]);
+      setFields(row).forEach((field, i) => {
+        const source = previous[i];
+        field.value = i && source.value.trim() === '.' ? source.dataset.before :
+          !i && !program && !source.value.trim() ? source.dataset.before : source.value;
+      });
+    } else if (button.matches('[data-use-suggestion]')) {
+      setFields(button.closest('[data-set]'))[0].value = button.dataset.useSuggestion;
+    } else {
+      return;
+    }
+    storeDraft();
+    filterRows();
+  });
+
+  const dialog = document.querySelector('[data-review-dialog]');
+  const changes = dialog.querySelector('[data-change-list]');
+  let confirmed = false;
+  let submitter;
+  form.addEventListener('submit', (event) => {
+    if (confirmed || form.getAttribute('aria-busy') === 'true') return;
+    event.preventDefault();
+    submitter = event.submitter;
+    changes.replaceChildren();
+    const labels = ['Упражнение', 'Повторы', 'Вес, кг'];
+    for (const row of rows) {
+      const edits = [];
+      setFields(row).forEach((field, i) => {
+        const before = field.dataset.before;
+        let after = field.value.trim();
+        if (i === 0) {
+          after = program ? (after === '0' ? before : field.selectedOptions[0].textContent.trim()) : after || before;
+          if (after === before || (!program && before.endsWith(` · ${after.toUpperCase()}`))) return;
+        } else {
+          if (after === '.') return;
+          if (after === '-') after = '';
+          const numeric = i === 1 ? /^\d+$/ : /^\d+(?:[.,]\d+)?$/;
+          if (after === before || (before && numeric.test(after) &&
+              Number(after.replace(',', '.')) === Number(before))) return;
+        }
+        const line = document.createElement('li');
+        line.textContent = `${labels[i]}: ${before || '—'} → ${after || '—'}`;
+        edits.push(line);
+      });
+      if (edits.length) {
+        const entry = document.createElement('li');
+        const heading = document.createElement('strong');
+        const list = document.createElement('ul');
+        heading.textContent = `Подход № ${row.dataset.set}`;
+        list.append(...edits);
+        entry.append(heading, list);
+        changes.append(entry);
+      }
+    }
+    dialog.querySelector('[data-no-changes]').hidden = Boolean(changes.childElementCount);
+    dialog.showModal();
+  });
+  dialog.querySelector('[data-close-review]').addEventListener('click', () => dialog.close());
+  dialog.querySelector('[data-confirm-review]').addEventListener('click', () => {
+    dialog.close();
+    storeDraft();
+    confirmed = true;
+    try {
+      form.requestSubmit(submitter ?? undefined);
+    } finally {
+      confirmed = false;
+    }
+  });
+}
+
+for (const form of document.querySelectorAll('form[data-loading]')) {
+  const button = form.querySelector('button[type=submit]');
+  const label = button?.querySelector('span') ?? button;
+  if (!label) continue;
+  const idle = label.textContent;
+  form.addEventListener('submit', (event) => {
+    if (event.defaultPrevented) return;
+    if (form.getAttribute('aria-busy') === 'true') {
+      event.preventDefault();
+      return;
+    }
+    button.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    label.textContent = form.dataset.loading;
+  });
+  window.addEventListener('pageshow', () => {
+    if (form.getAttribute('aria-busy') !== 'true') return;
+    button.disabled = false;
+    form.removeAttribute('aria-busy');
+    label.textContent = idle;
   });
 }

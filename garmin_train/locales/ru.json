@@ -252,5 +252,6 @@
   "This platform does not support the ChatGPT credential store.": "На этой платформе хранилище учётных данных ChatGPT недоступно.",
   "Another command is using the ChatGPT session. Try again when it finishes.": "Другая команда использует сессию ChatGPT. Повтори после её завершения.",
   "Open the local browser interface for your training week.": "Открыть локальный браузерный календарь тренировок.",
+  "Launch the default browser after starting the server.": "Открыть браузер по умолчанию после запуска сервера.",
   "Open {url} in your browser. Press Ctrl+C to stop.": "Открой {url} в браузере. Ctrl+C останавливает приложение."
 }

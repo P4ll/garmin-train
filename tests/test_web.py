@@ -228,6 +228,25 @@ def test_browser_edits_an_imported_workout_and_keeps_rest_and_notes(browser, tmp
     assert saved["program"] == "Ноги и пресс" and saved["sets"][0][2:4] == [11, 22.5]
 
 
+def test_restore_requires_exact_backup_and_refuses_modified_remote(browser, tmp_path, recorded_session):
+    _, path, repository = recorded_session
+    original = deepcopy(repository.state)
+    fields = editor_form(browser, path)
+    assert browser.post(path, data=fields | {"reps-1": "15"}).status_code == 303
+    backup, = (tmp_path / "backups").glob("*.json")
+    assert backup.name in browser.get("/restore").text
+    assert submit(browser, "/restore", {"backup": "../" + backup.name, "confirm": "71"}).status_code == 400
+    assert submit(browser, "/restore", {"backup": backup.name, "confirm": "7"}).status_code == 400
+    repository.state["sets"]["exerciseSets"][0]["repetitionCount"] = 20
+    confirmed = {"backup": backup.name, "confirm": "71"}
+    assert submit(browser, "/restore", confirmed).status_code == 400
+    assert repository.writes == ["sets"]
+    repository.state["sets"]["exerciseSets"][0]["repetitionCount"] = 15
+    assert submit(browser, "/restore", confirmed).status_code == 200
+    assert repository.state == original
+    assert files.read_workout(tmp_path, 71)["sets"][0][2] == 8
+
+
 @pytest.mark.parametrize("source", ["garmin", "journal"])
 def test_browser_refuses_to_overwrite_a_stale_workout(browser, tmp_path, recorded_session, source):
     _, path, repository = recorded_session
