@@ -4,11 +4,9 @@ import sqlite3
 import stat
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
-from unittest.mock import Mock
 
 import pytest
 
-from garmin_train import handlers
 from garmin_train.repositories import files, garmin
 
 
@@ -60,29 +58,40 @@ def test_failed_migration_rolls_back_and_can_retry(tmp_path):
     assert list(files.workout_logs(tmp_path)) == [repaired]
 
 
-@pytest.mark.parametrize("has_revision", [False, True])
-def test_preexisting_json_backup_restores_prior_after_migration(tmp_path, monkeypatch, run_cli, has_revision):
+@pytest.mark.parametrize(("current", "metadata"), [
+    pytest.param(_log(42), {}, id="legacy"),
+    pytest.param(_log(42, revision="original-edit", label_keys=[None, None], program="New title"),
+                 {"revision": "original-edit"}, id="matching-revision"),
+])
+def test_preexisting_json_backup_restores_prior_after_migration(tmp_path, monkeypatch, run_cli, current, metadata):
     prior = _log(42)
-    current = prior
-    if has_revision:
-        current = prior | {"revision": "original-edit", "label_keys": [None, None], "program": "New title"}
     legacy = _legacy_log(tmp_path, current)
     before = {"sets": {"exerciseSets": [{"setType": "ACTIVE", "repetitionCount": 8}]}, "description": "Before"}
     after = before | {"description": "After"}
     backup = tmp_path / "restore.json"
-    contents = {"activity_id": 42, "before": before, "after": after, "prior": prior}
-    if has_revision:
-        contents["revision"] = "original-edit"
+    contents = {"activity_id": 42, "before": before, "after": after, "prior": prior} | metadata
     backup.write_text(json.dumps(contents), encoding="utf-8")
     backup_bytes = backup.read_bytes()
-    repository = Mock(spec=garmin.GarminRepository)
-    repository.read_activity.side_effect = [(prior["date"], "Workout", state) for state in (after, after, before)]
-    monkeypatch.setattr(handlers, "_connect", lambda _: repository)
+    notes = {42: [after["description"]]}
+
+    class GarminActivity:
+        def get_activity(self, activity_id):
+            return {"activityTypeDTO": {"typeKey": "strength_training"}, "startTimeLocal": prior["date"],
+                    "description": notes[activity_id][-1]}
+
+        def get_activity_exercise_sets(self, activity_id):
+            return after["sets"]
+
+        def set_activity_description(self, activity_id, description):
+            notes[activity_id].append(description)
+
+    repository = garmin.GarminRepository(GarminActivity())
+    monkeypatch.setattr(garmin.GarminRepository, "resume", lambda _: repository)
 
     code, _, err = run_cli("restore", backup, answers="restore\n")
 
     assert code == 0, err
-    repository.save_description.assert_called_once_with(42, "Before")
+    assert notes == {42: ["After", "Before"]}
     assert files.read_workout(tmp_path, 42) == prior
     assert files.read_json(legacy) == current
     assert backup.read_bytes() == backup_bytes

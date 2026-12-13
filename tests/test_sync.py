@@ -27,9 +27,11 @@ def active_set(index=0, variant="GOBLET_SQUAT"):
 
 
 class GarminReads:
-    def __init__(self, pages, **payloads):
+    def __init__(self, payloads, *, pages=None):
+        if pages is None:
+            pages = {0: [activity(key) for key in payloads], len(payloads): []}
         self.pages = pages
-        self.payloads = {int(key[1:]): value for key, value in payloads.items()}
+        self.payloads = payloads
         self.searches = []
         self.fetched = []
         self.details = {}
@@ -61,12 +63,14 @@ class GarminReads:
 
 def test_sync_filters_local_dates_and_pages_until_even_a_short_page_is_empty(tmp_path):
     api = GarminReads({
+        11: {"exerciseSets": [active_set(), {"setType": "REST"}]},
+        15: {"exerciseSets": [active_set() | {"weight": -1}]},
+    }, pages={
         0: [activity(11, "2026-12-03 23:59:59-08:00"), activity(12, "2026-12-04 00:00:00"),
             activity(13, kind="indoor_cardio"), activity(14, "2026-11-30 23:59:59")],
         4: {"activityList": [activity(15, "2026-12-01 00:00:00")]},
         5: {"activityList": []},
-    }, a11={"exerciseSets": [active_set(), {"setType": "REST"}]},
-        a15={"exerciseSets": [active_set() | {"weight": -1}]})
+    })
 
     assert api.sync(tmp_path) == SyncReport(total=2, with_sets=2)
     assert api.searches == [
@@ -86,7 +90,7 @@ def test_sync_filters_local_dates_and_pages_until_even_a_short_page_is_empty(tmp
 
 def test_sync_preserves_names_only_for_same_set_and_code_and_keeps_unchanged_revision(tmp_path):
     rows = [active_set(index) for index in range(3)]
-    api = GarminReads({0: [activity(11)], 1: []}, a11={"exerciseSets": rows})
+    api = GarminReads({11: {"exerciseSets": rows}})
     assert api.sync(tmp_path).with_sets == 1
     prior = files.read_workout(tmp_path, 11) | {
         "revision": "backup-revision", "program": "My leg day", "note_only": [1, 2],
@@ -113,7 +117,7 @@ def test_sync_preserves_names_only_for_same_set_and_code_and_keeps_unchanged_rev
 
 def test_sync_refreshes_garmin_titles_without_renaming_reviewed_programs(tmp_path):
     workouts = [activity(11), activity(12)]
-    api = GarminReads({0: workouts, 2: []}, a11={"exerciseSets": []}, a12={"exerciseSets": []})
+    api = GarminReads({11: {"exerciseSets": []}, 12: {"exerciseSets": []}}, pages={0: workouts, 2: []})
     assert api.sync(tmp_path).no_sets == 2
     reviewed = files.read_workout(tmp_path, 12) | {"program": "My program"}
     del reviewed["program_from_garmin"]
@@ -129,24 +133,26 @@ def test_sync_refreshes_garmin_titles_without_renaming_reviewed_programs(tmp_pat
 
 def test_sync_uses_stable_set_identity_when_note_positions_are_outdated(tmp_path):
     rows = [active_set(0), active_set(1)]
-    api = GarminReads({0: [activity(11)], 1: []}, a11={"exerciseSets": rows})
+    api = GarminReads({11: {"exerciseSets": rows}})
     api.details[11] = {"description": "[garmin-train]\nMachine squat — подходы 1\n[/garmin-train]"}
     assert api.sync(tmp_path).with_sets == 1
 
     rows.reverse()
     assert api.sync(tmp_path).with_sets == 1
-    assert api.sync(tmp_path).with_sets == 1
     latest = files.read_workout(tmp_path, 11)
     assert latest["note_only"] == [2]
     assert [row[1] for row in latest["sets"]] == ["SQUAT/GOBLET_SQUAT", "Machine squat"]
 
+    assert api.sync(tmp_path).with_sets == 1
+    assert files.read_workout(tmp_path, 11) == latest
+
 
 @pytest.mark.parametrize("detail", [
-    GarminConnectConnectionError("https://example.com/?token=private"),
-    {"description": "[garmin-train]\nMachine squat — sets 1"},
+    pytest.param(GarminConnectConnectionError("https://example.com/?token=private"), id="connection-error"),
+    pytest.param({"description": "[garmin-train]\nMachine squat — sets 1"}, id="unclosed-block"),
 ])
 def test_unreadable_notes_do_not_create_unlabelled_history(tmp_path, detail):
-    api = GarminReads({0: [activity(11)], 1: []}, a11={"exerciseSets": [active_set()]})
+    api = GarminReads({11: {"exerciseSets": [active_set()]}})
     api.details[11] = detail
     report = api.sync(tmp_path)
     assert report.failures.keys() == {11}
@@ -154,31 +160,44 @@ def test_unreadable_notes_do_not_create_unlabelled_history(tmp_path, detail):
     assert files.read_workout(tmp_path, 11) is None
 
 
-@pytest.mark.parametrize("empty_rows", [[], [{"setType": "REST"}]])
-def test_true_empty_sets_record_workout_but_malformed_or_failed_reads_keep_previous(tmp_path, empty_rows):
-    api = GarminReads({0: [activity(11), activity(12), activity(13), activity(14)], 4: []},
-                      a11={"exerciseSets": empty_rows}, a12={"unexpected": []},
-                      a13={"exerciseSets": [active_set(), active_set(1) | {"weight": "bad"}]},
-                      a14=GarminConnectConnectionError("https://example.com/?token=private"))
-    prior = {"program": "Existing program", "date": "2026-12-02", "revision": "backup-revision",
+@pytest.fixture
+def previous_workout(tmp_path):
+    prior = {"activity_id": 11, "program": "Existing program", "date": "2026-12-02", "revision": "backup-revision",
              "sets": [[1, "A lift", 10, 5, 12]], "label_keys": [None]}
-    for activity_id in (11, 12, 13, 14):
-        files.save_workout(tmp_path, activity_id, prior | {"activity_id": activity_id})
+    files.save_workout(tmp_path, 11, prior)
+    return prior
 
-    report = api.sync(tmp_path)
-    assert (report.total, report.with_sets, report.no_sets) == (4, 0, 1)
-    assert report.failures.keys() == {12, 13, 14}
-    assert report.failures[14].startswith("GarminConnectConnectionError:")
-    assert "private" not in report.failures[14]
-    for activity_id in (12, 13, 14):
-        assert files.read_workout(tmp_path, activity_id) == prior | {"activity_id": activity_id}
+
+@pytest.mark.parametrize("rows", [[], [{"setType": "REST"}]], ids=["empty", "rest-only"])
+def test_sync_clears_prior_sets_when_no_active_sets_remain(tmp_path, previous_workout, rows):
+    api = GarminReads({11: {"exerciseSets": rows}})
+    assert api.sync(tmp_path) == SyncReport(total=1, no_sets=1)
     assert files.read_workout(tmp_path, 11) == {"program": "Existing program", "date": "2026-12-02",
                                                "activity_id": 11, "sets": [], "label_keys": []}
 
 
-@pytest.mark.parametrize("second_page", [[activity(11)], [activity(11), activity(12)]])
+@pytest.mark.parametrize(("payload", "error"), [
+    pytest.param({"unexpected": []}, "ValueError:", id="missing-sets"),
+    pytest.param({"exerciseSets": [active_set(), active_set(1) | {"weight": "bad"}]},
+                 "ValueError:", id="invalid-second-set"),
+    pytest.param(GarminConnectConnectionError("https://example.com/?token=private"),
+                 "GarminConnectConnectionError:", id="connection-error"),
+])
+def test_failed_set_read_preserves_prior_and_sync_continues(tmp_path, previous_workout, payload, error):
+    api = GarminReads({11: payload, 12: {"exerciseSets": []}, 13: {"exerciseSets": None}})
+    report = api.sync(tmp_path)
+    assert (report.total, report.with_sets, report.no_sets) == (3, 0, 1)
+    assert report.failures.keys() == {11, 13}
+    assert report.failures[11].startswith(error)
+    assert "private" not in report.failures[11]
+    assert files.read_workout(tmp_path, 11) == previous_workout
+    assert files.read_workout(tmp_path, 12)["sets"] == []
+    assert files.read_workout(tmp_path, 13) is None
+
+
+@pytest.mark.parametrize("second_page", [[activity(11)], [activity(11), activity(12)]], ids=["repeat", "overlap"])
 def test_repeat_or_overlapping_page_reports_partial_search(tmp_path, second_page):
-    api = GarminReads({0: [activity(11)], 1: second_page}, a11={"exerciseSets": [active_set()]})
+    api = GarminReads({11: {"exerciseSets": [active_set()]}}, pages={0: [activity(11)], 1: second_page})
     report = api.sync(tmp_path)
     assert report.with_sets == 1
     assert "duplicate" in report.search_error
@@ -187,27 +206,36 @@ def test_repeat_or_overlapping_page_reports_partial_search(tmp_path, second_page
 
 
 def test_search_failure_returns_partial_report(tmp_path):
-    api = GarminReads({0: [activity(11)], 1: GarminConnectTooManyRequestsError("private")},
-                      a11={"exerciseSets": [active_set()]})
+    api = GarminReads({11: {"exerciseSets": [active_set()]}},
+                      pages={0: [activity(11)], 1: GarminConnectTooManyRequestsError("private")})
     report = api.sync(tmp_path)
     assert report.with_sets == 1
     assert report.search_error.startswith("GarminConnectTooManyRequestsError:")
     assert "private" not in report.search_error
 
 
-@pytest.mark.parametrize("raw_http_error", [False, True])
-def test_rate_limit_stops_set_reads_and_paging(tmp_path, raw_http_error):
+def http_rate_limit():
     response = Response()
     response.status_code = 429
-    error = HTTPError("private", response=response) if raw_http_error else GarminConnectTooManyRequestsError("private")
-    api = GarminReads({0: [activity(11), activity(12), activity(13)]},
-                      a11={"exerciseSets": [active_set()]}, a12=error)
+    return HTTPError("private", response=response)
+
+
+@pytest.mark.parametrize("error", [
+    pytest.param(GarminConnectTooManyRequestsError("private"), id="garmin"),
+    pytest.param(http_rate_limit(), id="http-429"),
+])
+def test_rate_limit_stops_set_reads_and_paging(tmp_path, error):
+    api = GarminReads({11: {"exerciseSets": [active_set()]}, 12: error},
+                      pages={0: [activity(11), activity(12), activity(13)]})
     report = api.sync(tmp_path)
     assert (report.total, report.with_sets, report.no_sets) == (2, 1, 0)
     assert report.failures.keys() == {12}
     assert "private" not in report.failures[12]
     assert api.fetched == [11, 12]
     assert len(api.searches) == 1
+    assert files.read_workout(tmp_path, 11)["sets"] == [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
+    assert files.read_workout(tmp_path, 12) is None
+    assert files.read_workout(tmp_path, 13) is None
 
 
 def test_invalid_live_date_range_never_searches(tmp_path):

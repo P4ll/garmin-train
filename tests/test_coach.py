@@ -36,18 +36,18 @@ def test_repeated_success_uses_only_supplied_step_for_correct_exercise(tmp_path)
 
 
 @pytest.mark.parametrize(("prior", "prior_age", "latest", "weight"), [
-    (None, 0, TOP, 50),
-    (TOP, 30, TOP, 50),
-    (TOP, -1, TOP, 50),
-    (TOP, 2, TOP, None),
-    ([(12, 49)] * 3, 9, TOP, None),
-    ([(12, 50), (12, 50), (11, 50)], 9, TOP, 50),
-    ([(12, 50), (None, 50), (12, 50)], 9, TOP, 50),
-    (TOP, 9, [(12, 50), (12, 49), (12, 50)], None),
-    (TOP, 9, [(12, 50), (12, None), (12, 50)], None),
-    (TOP, 9, [(12, 50), (None, 50), (12, 50)], None),
-    (TOP, 9, [(12, 50)] * 2, None),
-    (TOP, 9, [(12, 50)] * 4, None),
+    pytest.param(None, 0, TOP, 50, id="only-one-session"),
+    pytest.param(TOP, 30, TOP, 50, id="stale-session"),
+    pytest.param(TOP, -1, TOP, 50, id="future-session"),
+    pytest.param(TOP, 2, TOP, None, id="same-day"),
+    pytest.param([(12, 49)] * 3, 9, TOP, None, id="different-loads"),
+    pytest.param([(12, 50), (12, 50), (11, 50)], 9, TOP, 50, id="prior-below-target"),
+    pytest.param([(12, 50), (None, 50), (12, 50)], 9, TOP, 50, id="prior-missing-reps"),
+    pytest.param(TOP, 9, [(12, 50), (12, 49), (12, 50)], None, id="latest-mixed-loads"),
+    pytest.param(TOP, 9, [(12, 50), (12, None), (12, 50)], None, id="latest-missing-weight"),
+    pytest.param(TOP, 9, [(12, 50), (None, 50), (12, 50)], None, id="latest-missing-reps"),
+    pytest.param(TOP, 9, [(12, 50)] * 2, None, id="too-few-sets"),
+    pytest.param(TOP, 9, [(12, 50)] * 4, None, id="too-many-sets"),
 ])
 def test_no_increase_without_two_comparable_recent_sessions(tmp_path, prior, prior_age, latest, weight):
     if prior is not None:

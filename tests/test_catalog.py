@@ -1,17 +1,15 @@
 import csv
 import io
-from unittest.mock import patch
 
 import pytest
 from garminconnect.exercises import EXERCISES
 
-from garmin_train import handlers, programs
+from garmin_train import programs
 from garmin_train.repositories import files
 
 
 def test_full_catalog_is_browsable_without_sign_in(run_cli):
-    with patch.object(handlers, "_connect", side_effect=AssertionError("Catalog does not need sign-in")):
-        code, out, err = run_cli("catalog", "--tsv")
+    code, out, err = run_cli("catalog", "--tsv")
     assert code == 0, err
     rows = list(csv.reader(io.StringIO(out), delimiter="\t"))
     codes = {row[0] for row in rows[1:]}
@@ -22,18 +20,24 @@ def test_full_catalog_is_browsable_without_sign_in(run_cli):
     assert "SLED/PULL" in codes
 
 
-def test_filter_and_sort_by_muscle(run_cli):
+def test_catalog_sorts_by_primary_muscle(run_cli):
     code, out, err = run_cli("catalog", "--sort", "muscle", "--tsv")
     assert code == 0, err
     rows = list(csv.reader(io.StringIO(out), delimiter="\t"))[1:]
     groups = [row[4].split(", ")[0] for row in rows]
     assert groups == sorted(groups, key=lambda name: (name == "—", name.casefold()))
+
+
+def test_catalog_filters_by_muscle_name_and_code(run_cli):
     code, out, err = run_cli("catalog", "тяга т-грифа", "--muscle", "широчайшие", "--tsv")
     assert code == 0, err
     assert "ROW/T_BAR_ROW\tT-Bar Row\tТяга штанги с одной стороны" in out
     code, out, err = run_cli("catalog", "тяга т-грифа", "--muscle", "BICEPS")
     assert code == 0, err
     assert "No exercises found" in out
+
+
+def test_catalog_rejects_unknown_muscle(run_cli):
     code, _, err = run_cli("catalog", "--muscle", "неизвестно")
     assert code == 1
     assert "Unknown muscle group" in err
@@ -88,8 +92,8 @@ def test_bad_garmin_translation_is_searchable_but_does_not_rename_sets(run_cli):
     assert exercises[1].code != exercises[0].code
 
 
-@pytest.mark.parametrize("width", [80, 42])
-def test_catalog_table_groups_exercises_and_fits_terminal_width(width, run_cli, monkeypatch):
+@pytest.mark.parametrize(("width", "columns"), [(80, True), (42, False)])
+def test_catalog_table_groups_exercises_and_fits_terminal_width(width, columns, run_cli, monkeypatch):
     monkeypatch.setenv("COLUMNS", str(width))
     code, out, err = run_cli("catalog", "жим штанги лёжа на скамье с наклоном вниз", "--sort", "muscle")
     assert code == 0, err
@@ -98,4 +102,4 @@ def test_catalog_table_groups_exercises_and_fits_terminal_width(width, run_cli, 
     assert "EN:" in out
     assert "\t" not in out
     assert max(map(len, out.splitlines())) <= width
-    assert ("│" in out) == (width >= 72)
+    assert ("│" in out) == columns

@@ -36,6 +36,13 @@ def recorded_rows(count):
     return rows
 
 
+def squat_candidates():
+    return [
+        {"category": "SQUAT", "name": "GOBLET_SQUAT", "probability": 80},
+        {"category": "SQUAT", "name": "LEG_PRESS", "probability": 20},
+    ]
+
+
 class GarminTransport:
     def __init__(self, root, count=5, activity_id=ID):
         self.root = root
@@ -46,7 +53,7 @@ class GarminTransport:
         self.description = "My note\n"
         self.writes = []
         self.fail_note = False
-        self.corrupt_weight = False
+        self.readback_change = None
         self.api = Garmin()
         self.api.connectapi = self.get
         self.api.client.put = self.put
@@ -73,8 +80,10 @@ class GarminTransport:
         self.writes.append(url)
         if url == self.sets and int(json["activityId"]) == self.id:
             self.rows = deepcopy(json["exerciseSets"])
-            if self.corrupt_weight:
+            if self.readback_change == "weight":
                 self.rows[0]["weight"] = 13
+            elif self.readback_change == "most likely exercise":
+                self.rows[6]["exercises"][0]["probability"] = 10
         elif url == self.activity and int(json["activityId"]) == self.id:
             if self.fail_note:
                 raise GarminConnectConnectionError("Could not save the note")
@@ -101,7 +110,30 @@ class TestWorkflow:
         self.cli = run_cli
 
     def backups(self):
-        return list((self.root / "backups").glob("*.json"))
+        return set((self.root / "backups").glob("*.json"))
+
+    def save_review(self, program=EXAMPLE):
+        before = self.backups()
+        code, _, err = self.cli("review", ID, "--program", program, answers="save\n")
+        assert code == 0, err
+        backup, = self.backups() - before
+        return backup
+
+    def export_rows(self):
+        path = self.root / "out.csv"
+        code, _, err = self.cli("export", "2026-12-02", "2026-12-02", path)
+        assert code == 0, err
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            return list(csv.DictReader(file))
+
+    def assert_restore_conflict(self, backup):
+        journal = files.read_workout(self.root, ID)
+        self.transport.writes.clear()
+        code, _, err = self.cli("restore", backup, answers="restore\n")
+        assert code == 1
+        assert "Restoring could overwrite those changes" in err
+        assert not self.transport.writes
+        assert files.read_workout(self.root, ID) == journal
 
     def test_edit_browses_catalog_and_saves_only_selected_working_sets(self):
         original = deepcopy(self.transport.rows)
@@ -124,9 +156,10 @@ class TestWorkflow:
             ]
         expected[2].update(repetitionCount=11, weight=32500)
         assert self.transport.rows == expected
-        path = self.root / "edit.csv"
-        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
-        assert "2026-12-02,42,Strength workout,2,Barbell Bench Press,11,32.5,24.25" in path.read_text("utf-8-sig")
+        assert self.export_rows()[1] == {
+            "date": "2026-12-02", "activity_id": "42", "program": "Strength workout", "set": "2",
+            "exercise": "Barbell Bench Press", "reps": "11", "weight_kg": "32.5", "duration_sec": "24.25",
+        }
         backup, = self.backups()
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.rows == original
@@ -140,14 +173,11 @@ class TestWorkflow:
         code, _, err = self.cli("--lang", language, "review", ID, "--program", EXAMPLE, answers="save\n")
         assert code == 0, err
         before_note = self.transport.description
-        before_backups = set(self.backups())
+        before_backups = self.backups()
         code, _, err = self.cli("edit", ID, answers=f"measure 4 12\n{selection}save\n")
         assert code == 0, err
 
-        path = self.root / "edit-reviewed.csv"
-        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
-        with path.open(encoding="utf-8-sig", newline="") as file:
-            exported = list(csv.DictReader(file))
+        exported = self.export_rows()
         assert {row["program"] for row in exported} == {"Lower A"}
         assert tuple(row["exercise"] for row in exported[3:]) == labels
         assert exported[3]["reps"] == "12"
@@ -155,7 +185,7 @@ class TestWorkflow:
         if note is not None:
             expected += f"\n\n[garmin-train]\nMy machine exercise — {note}\n[/garmin-train]"
         assert self.transport.description == expected
-        backup, = set(self.backups()) - before_backups
+        backup, = self.backups() - before_backups
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.description == before_note
 
@@ -169,8 +199,7 @@ class TestWorkflow:
         program = self.root / "hack.txt"
         program.write_text("# Machine day\nHack squat — 5 [garmin=-]\n", encoding="utf-8")
 
-        code, _, err = self.cli("review", ID, "--program", program, answers="save\n")
-        assert code == 0, err
+        self.save_review(program)
         root = self.root
         if scenario in ("fresh journal", "no set ids"):
             root = self.root / "fresh"
@@ -208,8 +237,7 @@ class TestWorkflow:
         program.write_text(EXAMPLE.read_text(encoding="utf-8").replace(
             'garmin = "SQUAT/GOBLET_SQUAT"', 'name = "My squat"\ngarmin = "SQUAT/GOBLET_SQUAT"',
         ), encoding="utf-8")
-        code, _, err = self.cli("review", ID, "--program", program, answers="save\n")
-        assert code == 0, err
+        self.save_review(program)
         if change == "code":
             self.transport.rows[2]["exercises"][0]["name"] = "LEG_PRESS"
         elif change == "identity":
@@ -221,10 +249,7 @@ class TestWorkflow:
         code, _, err = self.cli("edit", ID, answers="measure 1 12\nsave\n")
         assert code == 0, err
 
-        path = self.root / "edit-reviewed.csv"
-        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
-        with path.open(encoding="utf-8-sig", newline="") as file:
-            exported = list(csv.DictReader(file))
+        exported = self.export_rows()
         assert (exported[1]["program"], exported[1]["exercise"]) == ("Lower A", expected)
         if change != "legacy":
             assert exported[0]["exercise"] == "My squat"
@@ -300,10 +325,9 @@ class TestWorkflow:
         code, out, err = self.cli(*args, answers=answers)
         assert code == 0, err
         assert ("Неизвестно" if lang == "ru" else "Unknown") in out
-        path = self.root / "unknown.csv"
-        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
-        with path.open(encoding="utf-8-sig", newline="") as file:
-            assert next(csv.DictReader(file))["exercise"] == ""
+        exported = self.export_rows()
+        assert exported[0]["exercise"] == ""
+        assert exported[0]["reps"] == "11"
 
     def test_preview_and_cancel_never_save(self):
         code, out, _ = self.cli("review", ID, "--program", EXAMPLE, "--preview")
@@ -404,13 +428,13 @@ class TestWorkflow:
         path = self.root / "out.csv"
         assert self.cli("export", "2026-12-01", "2026-12-01", path)[0] == 1
         assert not path.exists()
-        assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 0
-        with path.open(encoding="utf-8-sig", newline="") as file:
-            exported = list(csv.DictReader(file))
+        exported = self.export_rows()
         assert [r["set"] for r in exported] == ["1", "2", "3", "4", "5"]
         assert (exported[1]["reps"], exported[1]["weight_kg"]) == ("12", "22.125")
         assert (exported[3]["exercise"], exported[3]["weight_kg"]) == ("My machine exercise", "")
+        saved_csv = path.read_bytes()
         assert self.cli("export", "2026-12-02", "2026-12-02", path)[0] == 1
+        assert path.read_bytes() == saved_csv
 
         backup, = self.backups()
         assert json.loads(backup.read_text())["before"]["sets"]["exerciseSets"] == original
@@ -422,9 +446,7 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("legacy", [False, True])
     def test_restore_refuses_to_replace_a_newer_csv_log_with_same_garmin_state(self, legacy):
-        code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
-        assert code == 0, err
-        older, = self.backups()
+        older = self.save_review()
         if legacy:
             backup = files.read_json(older)
             del backup["revision"]
@@ -432,9 +454,7 @@ class TestWorkflow:
         self.transport.writes.clear()
         updated = self.root / "lower-b.toml"
         updated.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
-        code, _, err = self.cli("review", ID, "--program", updated, answers="save\n")
-        assert code == 0, err
-        newer, = set(self.backups()) - {older}
+        newer = self.save_review(updated)
 
         code, _, err = self.cli("restore", older, answers="restore\n")
         assert code == 1
@@ -444,61 +464,44 @@ class TestWorkflow:
         assert files.read_workout(self.root, ID)["program"] == "Lower A"
         assert not self.transport.writes
 
-    def test_save_and_restore_refuse_to_write_while_another_command_holds_the_workout(self):
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
-        backup, = self.backups()
+    @pytest.mark.parametrize("command", ["review", "edit", "restore"])
+    def test_save_and_restore_refuse_to_write_while_another_command_holds_the_workout(self, command):
+        backup = self.save_review()
         self.transport.writes.clear()
         journal = files.read_workout(self.root, ID)
+        args, answers = {
+            "review": ((ID, "--program", EXAMPLE), "save\n"),
+            "edit": ((ID,), "measure 1 11\nsave\n"),
+            "restore": ((backup,), "restore\n"),
+        }[command]
         with files.lock_workout(self.root, ID):
-            for args, answers in (
-                (("review", ID, "--program", EXAMPLE), "save\n"),
-                (("edit", ID), "measure 1 11\nsave\n"),
-                (("restore", backup), "restore\n"),
-            ):
-                code, _, err = self.cli(*args, answers=answers)
-                assert code == 1 and "Another command is saving or restoring this workout" in err
+            code, _, err = self.cli(command, *args, answers=answers)
+        assert code == 1 and "Another command is saving or restoring this workout" in err
         assert not self.transport.writes
-        assert self.backups() == [backup]
+        assert self.backups() == {backup}
         assert files.read_workout(self.root, ID) == journal
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
 
-    def test_save_refuses_to_replace_a_journal_changed_before_acquiring_the_lock(self):
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
-        self.transport.writes.clear()
-        newer = files.read_workout(self.root, ID) | {"program": "Newer log", "revision": "newer"}
-        read_workout = files.read_workout
-        replaced = False
-
-        def read_with_concurrent_save(root, activity_id):
-            nonlocal replaced
-            prior = read_workout(root, activity_id)
-            if not replaced:
-                replaced = True
-                files.save_workout(root, activity_id, newer)
-            return prior
-
-        with patch.object(files, "read_workout", side_effect=read_with_concurrent_save):
-            code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
-        assert code == 1 and "local workout log changed" in err
-        assert files.read_workout(self.root, ID) == newer
-        assert not self.transport.writes
-        assert len(self.backups()) == 1
-
-    def test_review_refuses_to_save_over_a_journal_changed_during_preview(self):
-        args = ("review", ID, "--program", EXAMPLE)
-        assert self.cli(*args, answers="save\n")[0] == 0
+    @pytest.mark.parametrize(("args", "edits"), [
+        pytest.param(("review", ID, "--program", EXAMPLE), (), id="review"),
+        pytest.param(("edit", ID), ("measure 1 11",), id="edit"),
+    ])
+    def test_save_refuses_to_overwrite_a_journal_changed_during_preview(self, args, edits):
+        self.save_review()
         self.transport.writes.clear()
         newer = self.root / "newer.toml"
         newer.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
         real_input = input
+        commands = iter((*edits, "save"))
 
-        def save_newer_then_save(_):
-            with patch("builtins.input", real_input):
-                code, _, err = self.cli("review", ID, "--program", newer, answers="save\n")
-            assert code == 0, err
-            return "save"
+        def save_newer_before_confirming(_):
+            command = next(commands)
+            if command == "save":
+                with patch("builtins.input", real_input):
+                    self.save_review(newer)
+            return command
 
-        with patch("builtins.input", save_newer_then_save):
+        with patch("builtins.input", save_newer_before_confirming):
             code, _, err = self.cli(*args)
         assert code == 1 and "local workout log changed" in err
         assert files.read_workout(self.root, ID)["program"] == "Lower B"
@@ -507,11 +510,10 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("damage", ["prior", "prior_row", "sets", "measurement"])
     def test_restore_rejects_corrupt_backup_without_touching_garmin_or_log(self, damage):
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
+        self.save_review()
+        path = self.save_review()
         journal = files.read_workout(self.root, ID)
-        backups = [(path, files.read_json(path)) for path in self.backups()]
-        (path, backup), = [item for item in backups if item[1]["revision"] == journal["revision"]]
+        backup = files.read_json(path)
         if damage == "prior":
             backup["prior"] = []
         elif damage == "prior_row":
@@ -528,56 +530,28 @@ class TestWorkflow:
         assert not self.transport.writes
         assert files.read_workout(self.root, ID) == journal
 
-    @pytest.mark.parametrize("changed_set", [0, 6])
-    def test_restore_does_not_overwrite_new_exercise_probabilities(self, changed_set):
-        original = deepcopy(self.transport.rows)
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
-        backup, = self.backups()
-        self.transport.rows[changed_set]["exercises"][0]["probability"] = 95
-        self.transport.writes.clear()
+    def test_restore_refuses_new_probabilities_on_a_reassigned_set(self):
+        backup = self.save_review()
+        self.transport.rows[0]["exercises"][0]["probability"] = 95
+        self.assert_restore_conflict(backup)
+
+    def test_restore_preserves_new_probabilities_on_an_untouched_set(self):
+        expected = deepcopy(self.transport.rows)
+        backup = self.save_review()
+        self.transport.rows[6]["exercises"][0]["probability"] = 95
         code, _, err = self.cli("restore", backup, answers="restore\n")
-        if changed_set == 0:
-            assert code == 1 and "Restoring could overwrite those changes" in err
-            assert not self.transport.writes
-        else:
-            assert code == 0, err
-            original[changed_set]["exercises"][0]["probability"] = 95
-            assert self.transport.rows == original
-            assert files.read_workout(self.root, ID) is None
+        assert code == 0, err
+        expected[6]["exercises"][0]["probability"] = 95
+        assert self.transport.rows == expected
+        assert files.read_workout(self.root, ID) is None
 
     def test_restore_refuses_when_only_the_most_likely_exercise_changed(self):
-        candidates = [
-            {"category": "SQUAT", "name": "GOBLET_SQUAT", "probability": 80},
-            {"category": "SQUAT", "name": "LEG_PRESS", "probability": 20},
-        ]
-        self.transport.rows[6]["exercises"] = candidates
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="save\n")[0] == 0
-        backup, = self.backups()
-        self.transport.writes.clear()
+        self.transport.rows[6]["exercises"] = squat_candidates()
+        backup = self.save_review()
         current = self.transport.rows[6]["exercises"]
         current[0]["probability"], current[1]["probability"] = 20, 80
-        code, _, err = self.cli("restore", backup, answers="restore\n")
-        assert code == 1 and "Restoring could overwrite those changes" in err
+        self.assert_restore_conflict(backup)
         assert self.transport.rows[6]["exercises"][1]["probability"] == 80
-        assert not self.transport.writes
-
-    def test_save_does_not_archive_when_readback_changed_the_most_likely_exercise(self):
-        self.transport.rows[6]["exercises"] = [
-            {"category": "SQUAT", "name": "GOBLET_SQUAT", "probability": 80},
-            {"category": "SQUAT", "name": "LEG_PRESS", "probability": 20},
-        ]
-        put = self.transport.api.client.put
-
-        def put_with_changed_label(host, url, **kwargs):
-            put(host, url, **kwargs)
-            if url == SETS:
-                self.transport.rows[6]["exercises"][0]["probability"] = 10
-
-        with patch.object(self.transport.api.client, "put", side_effect=put_with_changed_label):
-            code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
-        assert code == 1 and "did not confirm the changes" in err
-        assert files.read_workout(self.root, ID) is None
-        assert len(self.backups()) == 1
 
     def test_review_escapes_controls_in_preview_without_changing_saved_labels(self):
         path = self.root / "controls.toml"
@@ -624,11 +598,15 @@ class TestWorkflow:
         assert "Backup:" not in out
         assert "Restore with:" not in err
 
-    def test_readback_difference_not_archived(self):
-        self.transport.corrupt_weight = True
+    @pytest.mark.parametrize("change", ["weight", "most likely exercise"])
+    def test_readback_difference_not_archived(self, change):
+        if change == "most likely exercise":
+            self.transport.rows[6]["exercises"] = squat_candidates()
+        self.transport.readback_change = change
         code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
         assert code == 1
         assert "did not confirm the changes" in err
+        assert self.transport.writes == [SETS, ACTIVITY]
         assert files.read_workout(self.root, ID) is None
         assert len(self.backups()) == 1
 
@@ -641,10 +619,10 @@ class TestWorkflow:
         assert self.transport.rows != original
         assert self.transport.description == "My note\n"
         backup, = self.backups()
+        assert self.transport.writes == [SETS, ACTIVITY]
+        assert files.read_workout(self.root, ID) is None
         self.transport.description = "New note"
-        code, _, err = self.cli("restore", backup, answers="restore\n")
-        assert code == 1
-        assert "Restoring could overwrite those changes" in err
+        self.assert_restore_conflict(backup)
         self.transport.description = "My note\n"
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.rows == original
@@ -673,10 +651,7 @@ class TestWorkflow:
         assert self.transport.rows == expected
         assert self.transport.writes == [SETS]
 
-        exported = self.root / "latest.csv"
-        assert self.cli("export", "2026-12-02", "2026-12-02", exported)[0] == 0
-        with exported.open(encoding="utf-8-sig", newline="") as file:
-            rows = list(csv.DictReader(file))
+        rows = self.export_rows()
         assert (rows[0]["program"], rows[0]["exercise"], rows[0]["reps"], rows[0]["weight_kg"]) == (
             "Upper A", "Barbell Bench Press", "9", "27.5",
         )

@@ -4,28 +4,15 @@ import re
 import stat
 
 import pytest
+from web_helpers import field
 
 from garmin_train.programs import convert_program, load_program
 from garmin_train.repositories import files
-from garmin_train.web import GarminRepository, create_app
 from garmin_train.web_programs import user_programs
 
+pytestmark = pytest.mark.usefixtures("no_garmin")
+
 _BENCH = "BENCH_PRESS/BARBELL_BENCH_PRESS"
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    def forbid_garmin(*_args):
-        pytest.fail("Managing local programs must not open a Garmin session")
-
-    monkeypatch.setattr(GarminRepository, "resume", forbid_garmin)
-    app = create_app(tmp_path)
-    app.config.update(TESTING=True, SERVER_NAME="127.0.0.1")
-    return app.test_client()
-
-
-def _field(response, name):
-    return re.search(rf'name="{name}" value="([^"]*)"', response.text)[1]
 
 
 def _row(name="Жим", *, code=_BENCH, rest="", pairs=(("", ""),)):
@@ -34,7 +21,7 @@ def _row(name="Жим", *, code=_BENCH, rest="", pairs=(("", ""),)):
 
 def _save(client, page, rows, *, name="Жим и тяга", target="/programs/new"):
     return client.post(target, data={
-        "csrf": _field(page, "csrf"), "version": _field(page, "version"),
+        "csrf": field(page, "csrf"), "version": field(page, "version"),
         "name": name, "exercises": json.dumps(rows, ensure_ascii=False),
     })
 
@@ -75,10 +62,15 @@ def test_create_and_edit_private_program_preserves_order_and_planned_values(clie
     assert "Новый порядок" in client.get("/programs").text
 
 
-def test_edit_refuses_stale_form_and_keeps_existing_file_when_fsync_fails(client, tmp_path, monkeypatch):
+@pytest.fixture
+def saved_program(client, tmp_path):
     assert _save(client, client.get("/programs/new"), [_row()]).status_code == 303
     (filename, path), = user_programs(tmp_path).items()
-    edit_url = f"/programs/{filename}/edit"
+    return f"/programs/{filename}/edit", path
+
+
+def test_stale_edit_keeps_newer_program_and_shows_draft(client, saved_program):
+    edit_url, path = saved_program
     old = client.get(edit_url)
     assert _save(client, old, [_row("Свежая версия")], target=edit_url).status_code == 303
     current = path.read_bytes()
@@ -87,14 +79,20 @@ def test_edit_refuses_stale_form_and_keeps_existing_file_when_fsync_fails(client
     assert "Мой черновик" in stale.text and "Открыть актуальную версию" in stale.text
     assert path.read_bytes() == current
 
+
+def test_failed_sync_keeps_original_program_without_partial_files(client, saved_program, monkeypatch):
+    edit_url, path = saved_program
+    current = path.read_bytes()
+    latest = client.get(edit_url)
+
     def fail_sync(_):
         raise OSError("disk full")
 
-    with monkeypatch.context() as context:
-        context.setattr(os, "fsync", fail_sync)
-        latest = client.get(edit_url)
-        assert _save(client, latest, [_row("Новая версия")], target=edit_url).status_code == 503
-    assert path.read_bytes() == current and list(path.parent.iterdir()) == [path]
+    monkeypatch.setattr(os, "fsync", fail_sync)
+    response = _save(client, latest, [_row("Новая версия")], target=edit_url)
+    assert response.status_code == 503
+    assert path.read_bytes() == current
+    assert list(path.parent.iterdir()) == [path]
 
 
 def test_duplicate_builtin_and_personal_without_conflicting_filenames(client, tmp_path):
@@ -138,12 +136,19 @@ def test_journal_import_uses_contiguous_runs_and_does_not_copy_active_duration_a
 
 
 @pytest.mark.parametrize("rows", [
-    [], [_row(pairs=())], [_row(code="INVENTED")], [_row(rest="-1")], [_row(rest="1.5")],
-    [_row(pairs=(("1.5", "20"),))], [_row(pairs=(("12", "20,0001"),))], [_row(pairs=(("12", "NaN"),))],
+    pytest.param([], id="no-exercises"),
+    pytest.param([_row(pairs=())], id="no-sets"),
+    pytest.param([_row(code="INVENTED")], id="unknown-code"),
+    pytest.param([_row(rest="-1")], id="negative-rest"),
+    pytest.param([_row(rest="1.5")], id="fractional-rest"),
+    pytest.param([_row(pairs=(("1.5", "20"),))], id="fractional-reps"),
+    pytest.param([_row(pairs=(("12", "20,0001"),))], id="sub-gram-weight"),
+    pytest.param([_row(pairs=(("12", "NaN"),))], id="non-finite-weight"),
 ])
 def test_invalid_drafts_do_not_publish_programs(client, tmp_path, rows):
     response = _save(client, client.get("/programs/new"), rows)
-    assert response.status_code == 400 and not (tmp_path / "programs").exists()
+    assert response.status_code == 400
+    assert not user_programs(tmp_path)
 
 
 def test_non_program_paths_and_symlinks_are_never_loaded(client, tmp_path):

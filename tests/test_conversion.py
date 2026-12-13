@@ -23,7 +23,7 @@ def test_convert_toml_round_trip_preserves_explicit_codes_and_note_only(run_cli,
 def test_convert_text_uses_set_counts_saved_codes_and_catalog(run_cli, tmp_path):
     source = tmp_path / "Upper.txt"
     source.write_text("Barbell Bench Press — 3×8 at 60 kg\nМой присед — 2 подхода\n", encoding="utf-8")
-    (tmp_path / "aliases.json").write_text('{"мой присед": "SQUAT"}', encoding="utf-8")
+    files.save_aliases(tmp_path, {"мой присед": "SQUAT"})
     target = source.with_suffix(".toml")
     code, _, err = run_cli("convert", source, target)
     assert code == 0, err
@@ -85,14 +85,19 @@ def test_convert_refuses_to_drop_per_set_measurements(run_cli, tmp_path, field, 
     assert not target.exists()
 
 
-def test_convert_rejects_unsupported_destination_and_does_not_overwrite(run_cli, tmp_path):
-    source, target = tmp_path / "program.txt", tmp_path / "program.toml"
+def test_convert_rejects_unsupported_destination(run_cli, tmp_path):
+    source = tmp_path / "program.txt"
     source.write_text("Goblet Squat — 3 sets\n", encoding="utf-8")
-    target.write_text("do not overwrite", encoding="utf-8")
     invalid = tmp_path / "other.txt"
     code, _, err = run_cli("convert", source, invalid)
     assert code == 1 and "or vice versa" in err
     assert not invalid.exists()
+
+
+def test_convert_does_not_overwrite_existing_program(run_cli, tmp_path):
+    source, target = tmp_path / "program.txt", tmp_path / "program.toml"
+    source.write_text("Goblet Squat — 3 sets\n", encoding="utf-8")
+    target.write_text("do not overwrite", encoding="utf-8")
     code, _, err = run_cli("convert", source, target)
     assert code == 1 and str(target) in err
     assert target.read_text(encoding="utf-8") == "do not overwrite"

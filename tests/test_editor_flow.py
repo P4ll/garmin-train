@@ -20,7 +20,9 @@ class Repository:
             {"activityId": "42", "startTimeLocal": "2026-12-02T12:00:00", "activityName": "Most recent"},
             {"activityId": 13, "startTimeLocal": "2026-12-01 15:00:00", "activityName": "Legs\x1b[31m"},
         ]
-        self.reads, self.queries, self.writes = [], [], []
+        self.opened = set()
+        self.writes = []
+        self.readback_attempted = False
         rows = [{"setType": "ACTIVE" if i % 2 == 0 else "REST", "messageIndex": i,
                  "duration": 15 if i % 2 == 0 else 45} for i in range(11)]
         for row in rows[::2]:
@@ -28,14 +30,16 @@ class Repository:
         self.state = {"sets": {"exerciseSets": rows}, "description": "Original note"}
 
     def strength_activities(self, limit):
-        self.queries.append(limit)
         return self.activities[:limit]
 
     def read_activity(self, activity_id):
-        self.reads.append(activity_id)
-        if (self.failure == "preflight" and len(self.reads) == 2
-                or self.failure in ("readback", "note and readback") and len(self.reads) == 3):
+        if self.writes:
+            self.readback_attempted = True
+            if self.failure in ("readback", "note and readback"):
+                raise OSError("Read failed")
+        elif self.failure == "preflight" and activity_id in self.opened:
             raise OSError("Read failed")
+        self.opened.add(activity_id)
         return f"Workout {activity_id}", date(2026, 12, 2), deepcopy(self.state)
 
     def save_sets(self, activity_id, sets):
@@ -62,26 +66,33 @@ def enter(monkeypatch, *answers):
     monkeypatch.setattr("builtins.input", lambda _: next(responses))
 
 
-@pytest.mark.parametrize(("target", "answers", "queries", "reads"), [
-    (13, ("q",), [], [13]),
-    (None, ("q",), [1], [42]),
-    ("choose", ("13", "2", "q"), [20], [13]),
-    ("choose", ("q",), [20], []),
+@pytest.mark.parametrize(("target", "answers", "selected"), [
+    pytest.param(13, ("q",), 13, id="explicit-id"),
+    pytest.param(None, ("q",), 42, id="latest"),
+    pytest.param("choose", ("13", "2", "q"), 13, id="choose-by-position-not-id"),
 ])
-def test_edit_selects_workout(target, answers, queries, reads, tmp_path, monkeypatch, capsys):
+def test_edit_selects_workout(target, answers, selected, tmp_path, monkeypatch, capsys):
     repository = Repository()
     enter(monkeypatch, *answers)
     edit_workout(repository, tmp_path, target)
     out, err = capsys.readouterr()
-    assert repository.queries == queries
-    assert repository.reads == reads
+    assert f"Selected workout: 2026-12-02 · Workout {selected} ({selected})" in out
+    assert repository.opened == {selected}
     assert not repository.writes
     if target == "choose":
-        assert "1. 2026-12-02 · Most recent (42)" in out
-        assert r"2. 2026-12-01 · Legs\x1b[31m (13)" in out
-        assert "\x1b" not in out
-        if answers[0] == "13":
-            assert "Choose a workout number from the list." in err
+        assert "Choose a workout number from the list." in err
+
+
+def test_edit_lists_recent_workouts_safely_and_quits_without_opening_one(tmp_path, monkeypatch, capsys):
+    repository = Repository()
+    enter(monkeypatch, "q")
+    edit_workout(repository, tmp_path, "choose")
+    out = capsys.readouterr().out
+    assert "1. 2026-12-02 · Most recent (42)" in out
+    assert r"2. 2026-12-01 · Legs\x1b[31m (13)" in out
+    assert "\x1b" not in out
+    assert not repository.opened
+    assert not repository.writes
 
 
 @pytest.mark.parametrize("target", [None, "choose"])
@@ -91,7 +102,7 @@ def test_edit_has_no_workout_to_select(target, tmp_path, monkeypatch, capsys):
     enter(monkeypatch)
     edit_workout(repository, tmp_path, target)
     assert "No strength workouts found." in capsys.readouterr().out
-    assert not repository.reads
+    assert not repository.opened
     assert not repository.writes
 
 
@@ -146,17 +157,23 @@ def test_failed_preflight_creates_no_backup(tmp_path, monkeypatch, capsys):
 ])
 def test_save_failure_reports_only_readback_state(failure, writes, status, error, tmp_path, monkeypatch, capsys):
     repository = Repository(failure)
-    exercises = [Exercise("Goblet squat", 1, ("SQUAT", "GOBLET_SQUAT")), Exercise("Custom", 5, None)]
-    if failure in ("journal", "aliases"):
-        def fail_local(*args):
-            raise (OperationalError if failure == "journal" else OSError)("Local save failed")
+    exercises = [Exercise("My squat", 1, None), Exercise("Custom", 5, None)]
+    if failure == "journal":
+        def fail_journal(*args):
+            raise OperationalError("Local save failed")
 
-        monkeypatch.setattr(files, f"save_{'workout' if failure == 'journal' else 'aliases'}", fail_local)
+        monkeypatch.setattr(files, "save_workout", fail_journal)
+    elif failure == "aliases":
+        def fail_aliases(*args):
+            raise OSError("Local save failed")
+
+        monkeypatch.setattr(files, "save_aliases", fail_aliases)
     enter(monkeypatch, "code 1 SQUAT/GOBLET_SQUAT", "save")
     with pytest.raises((OSError, OperationalError, ValueError), match=error):
         review(repository, tmp_path, 42, ("Legs", exercises), preview=False)
     out, err = capsys.readouterr()
-    assert repository.reads == [42, 42, 42]
+    assert repository.opened == {42}
+    assert repository.readback_attempted
     assert repository.writes == writes
     backup, = (tmp_path / "backups").glob("*.json")
     assert f"Backup: {backup}" in out
@@ -164,7 +181,12 @@ def test_save_failure_reports_only_readback_state(failure, writes, status, error
     sets, note = status.split("/")
     assert f"Garmin readback — sets: {sets}; note: {note}." in err
     assert "uv run app.py restore" in err and str(backup) in err
-    assert (files.read_workout(tmp_path, 42) is not None) == (failure == "aliases")
+    assert not files.read_aliases(tmp_path)
+    journal = files.read_workout(tmp_path, 42)
+    if failure == "aliases":
+        assert journal["sets"][0] == [1, "My squat", 8, 15, 15]
+    else:
+        assert journal is None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell recovery command")

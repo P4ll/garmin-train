@@ -2,8 +2,6 @@ from datetime import date
 
 import pytest
 
-from garmin_train.activity import assign_exercise
-from garmin_train.catalog import parse_code
 from garmin_train.repositories import files
 from garmin_train.web_editor import (
     preview_program,
@@ -20,8 +18,8 @@ BENCH = "BENCH_PRESS/BARBELL_BENCH_PRESS"
 def active(index, code=None, *, reps=8, weight=25000, confidence=100):
     row = {"setType": "ACTIVE", "messageIndex": index, "repetitionCount": reps, "weight": weight}
     if code is not None:
-        row = assign_exercise(row, parse_code(code, "fixture"))
-        row["exercises"][0]["probability"] = confidence
+        category, name = code.split("/")
+        row["exercises"] = [{"category": category, "name": name, "probability": confidence}]
     return row
 
 
@@ -33,8 +31,8 @@ def log(number, day, title, sets):
     return {"activity_id": number, "date": day, "program": title, "sets": sets}
 
 
-def review(root, rows, *, prior=None, program=None, templates=None):
-    prior = prior or log(42, "2025-07-07", "Силовая", [])
+def review(root, rows, *, program=None, templates=None):
+    prior = log(42, "2025-07-07", "Силовая", [])
     fields = working_fields(rows, files.exercise_catalog(), program)
     return review_context(root, prior, rows, fields, program, templates or {})
 
@@ -125,12 +123,13 @@ def test_remembers_one_correction_but_suppresses_conflicting_targets(tmp_path):
     assert review(tmp_path, rows)["review_groups"][0]["rows"][0]["suggestion"] is None
 
 
-@pytest.mark.parametrize("after", ["moved", "unchanged_copy"])
-def test_does_not_suggest_unpaired_or_contextually_ambiguous_corrections(tmp_path, after):
-    original = [active(0, BACK_SQUAT), active(1, BACK_SQUAT)]
-    corrected = [active(1 if after == "moved" else 0, GOBLET), original[1]]
+@pytest.mark.parametrize(("original", "corrected"), [
+    pytest.param([active(0, BACK_SQUAT)], [active(1, GOBLET)], id="different-set"),
+    pytest.param([active(0, BACK_SQUAT), active(1, BACK_SQUAT)],
+                 [active(0, GOBLET), active(1, BACK_SQUAT)], id="only-one-copy-corrected"),
+])
+def test_does_not_suggest_unpaired_or_contextually_ambiguous_corrections(tmp_path, original, corrected):
     remember_corrections(tmp_path, state(original), state(corrected))
 
-    result = review(tmp_path, original)
-
-    assert all(row["suggestion"] is None for row in result["review_groups"][0]["rows"])
+    group, = review(tmp_path, original)["review_groups"]
+    assert [row["suggestion"] for row in group["rows"]] == [None] * len(original)

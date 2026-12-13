@@ -108,24 +108,39 @@ def test_invalid_config_cannot_persist_a_week(tmp_path, config, error):
     assert plan.week(tmp_path, MONDAY) == ()
 
 
-def test_invalid_assignments_leave_preexisting_week_untouched(tmp_path):
+@pytest.mark.parametrize(("assignments", "error", "message"), [
+    pytest.param({TUESDAY: "back", NEXT_WEEK: "legs"}, ValueError, "within the selected week", id="wrong-week"),
+    pytest.param({TUESDAY: "back", FRIDAY: "not-a-program"}, ValueError, "not found", id="unknown-program"),
+    pytest.param({TUESDAY: "missing.txt"}, FileNotFoundError, None, id="missing-template"),
+])
+def test_invalid_assignments_leave_preexisting_week_untouched(tmp_path, assignments, error, message):
     plan.save_week(tmp_path, MONDAY, {SUNDAY: "legs"})
-    with pytest.raises(ValueError, match="within the selected week"):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: "back", NEXT_WEEK: "legs"})
-    with pytest.raises(ValueError, match="not found"):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: "back", FRIDAY: "not-a-program"})
-    with pytest.raises(FileNotFoundError):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: "missing.txt"})
-    broken = tmp_path / "broken.toml"
-    broken.write_text('name = "Missing exercises"\n', encoding="utf-8")
-    with pytest.raises(ValueError, match="exercises"):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: str(broken)})
-    uncounted = tmp_path / "uncounted.txt"
-    uncounted.write_text("Goblet Squat\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="fixed set counts"):
-        plan.save_week(tmp_path, MONDAY, {TUESDAY: str(uncounted)})
+    with pytest.raises(error, match=message):
+        plan.save_week(tmp_path, MONDAY, assignments)
     assert plan.week(tmp_path, MONDAY) == (Slot(SUNDAY, "legs"),)
     assert plan.week(tmp_path, NEXT_WEEK) == ()
+
+
+@pytest.mark.parametrize(("name", "contents", "error"), [
+    ("broken.toml", 'name = "Missing exercises"\n', "exercises"),
+    ("uncounted.txt", "Goblet Squat\n", "fixed set counts"),
+])
+def test_invalid_template_leaves_preexisting_week_untouched(tmp_path, name, contents, error):
+    plan.save_week(tmp_path, MONDAY, {SUNDAY: "legs"})
+    template = tmp_path / name
+    template.write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        plan.save_week(tmp_path, MONDAY, {TUESDAY: str(template)})
+    assert plan.week(tmp_path, MONDAY) == (Slot(SUNDAY, "legs"),)
+    assert plan.week(tmp_path, NEXT_WEEK) == ()
+
+
+@pytest.mark.parametrize("invalid", [0, -5, True, 2**63])
+def test_invalid_activity_id_leaves_slot_unlinked(tmp_path, invalid):
+    plan.save_week(tmp_path, MONDAY, {WEDNESDAY: "legs"})
+    with pytest.raises(ValueError, match="Invalid Garmin activity ID"):
+        plan.link_activity(tmp_path, WEDNESDAY, invalid)
+    assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs"),)
 
 
 def test_off_day_link_and_invalid_or_duplicate_links(tmp_path):
@@ -140,9 +155,7 @@ def test_off_day_link_and_invalid_or_duplicate_links(tmp_path):
         plan.link_activity(tmp_path, THURSDAY, 44)
     with pytest.raises(ValueError, match="No local strength workout"):
         plan.link_activity(tmp_path, WEDNESDAY, 999)
-    for invalid in (0, -5, True, 2**63):
-        with pytest.raises(ValueError, match="Invalid Garmin activity ID"):
-            plan.link_activity(tmp_path, WEDNESDAY, invalid)
+    assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
 
     plan.link_activity(tmp_path, WEDNESDAY, 44)
     with pytest.raises(ValueError, match="already linked"):
@@ -152,6 +165,7 @@ def test_off_day_link_and_invalid_or_duplicate_links(tmp_path):
     assert plan.week(tmp_path, MONDAY) == (Slot(WEDNESDAY, "legs", 44), Slot(FRIDAY, "back"))
     assert plan.next_slot(tmp_path, WEDNESDAY) == Slot(FRIDAY, "back")
     assert plan.next_slot(tmp_path, SATURDAY) == Slot(NEXT_WEEK, "legs")
+    assert plan.week(tmp_path, NEXT_WEEK) == (Slot(NEXT_WEEK, "legs"),)
 
 
 def test_overrides_preserve_completed_slots_and_fail_atomically(tmp_path):

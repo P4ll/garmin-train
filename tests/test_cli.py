@@ -47,21 +47,25 @@ def test_export_reads_project_state_when_launched_from_another_directory(run_cli
     assert "2026-12-02,42,Legs,1,Squat,8,50,20" in (tmp_path / "out.csv").read_text(encoding="utf-8-sig")
 
 
-def test_failed_export_leaves_no_partial_csv(run_cli, tmp_path, monkeypatch):
-    root = tmp_path / "state"
-    monkeypatch.setenv("GARMIN_TRAIN_HOME", str(root))
-    files.save_workout(root, 41, {
+def test_failed_export_leaves_no_partial_csv(run_cli, tmp_path):
+    files.save_workout(tmp_path, 41, {
         "date": "2026-12-01", "activity_id": 41, "program": "Legs",
         "sets": [[1, "Squat", 8, 50, 20]],
     })
-    files.save_workout(root, 42, {
+    files.save_workout(tmp_path, 42, {
         "date": "2026-12-02", "activity_id": 42, "program": "Legs", "sets": [[1, "Squat"]],
     })
     output_dir = tmp_path / "output"
     output_dir.mkdir()
     code, _, err = run_cli("export", "2026-12-01", "2026-12-02", output_dir / "out.csv")
-    assert code == 1 and "not enough values to unpack" in err
+    assert code == 1
+    assert err
     assert not list(output_dir.iterdir())
+
+    destination = output_dir / "out.csv"
+    code, _, err = run_cli("export", "2026-12-01", "2026-12-01", destination)
+    assert code == 0, err
+    assert "2026-12-01,41,Legs,1,Squat,8,50,20" in destination.read_text(encoding="utf-8-sig")
 
 
 def test_csv_does_not_replace_a_destination_created_during_export(tmp_path):

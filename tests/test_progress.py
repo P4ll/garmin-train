@@ -44,18 +44,26 @@ def test_same_display_name_is_not_enough_to_merge_different_exercises():
         exercise_sessions(workouts, "bench press", start=DAY, end=DAY)
 
 
-def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp_path):
-    rec = workout(1, date.today().isoformat(), [
+def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp_path, monkeypatch):
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return DAY
+
+    monkeypatch.setattr("garmin_train.handlers.date", Today)
+    rec = workout(1, DAY.isoformat(), [
         ("Жим лёжа", 8, 60, CODE),
         ("Жим лёжа", 7, None, CODE),
         ("Bench press", 10, 30, OTHER_CODE),
     ]) | {"program": "Грудь"}
     files.save_workout(tmp_path, 1, rec)
+    files.save_workout(tmp_path, 2, workout(2, "2026-12-01", [("Жим лёжа", 10, 70, CODE)]))
 
     code, out, err = run_cli("--lang", "ru", "progress", "/".join(CODE), "--days", 1)
 
     assert code == 0, err
-    assert "60 kg × 8 | 480 (неполный)" in out
+    assert "2026-12-02 | 60 kg × 8 | 480 (неполный)" in out
+    assert "2026-12-01" not in out
 
 
 def test_generic_bench_code_keeps_distinct_press_variants_separate():
