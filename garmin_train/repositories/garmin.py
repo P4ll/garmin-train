@@ -1,25 +1,17 @@
 from datetime import datetime
-from pathlib import Path
 
 from garminconnect import (
     Garmin,
     GarminConnectAuthenticationError,
-    GarminConnectConnectionError,
     GarminConnectTooManyRequestsError,
 )
-from requests import RequestException
 
-from garmin_train.domain.activity import STRENGTH
+from garmin_train.domain.constants.activity import ACTIVE_SET, STRENGTH
 from garmin_train.i18n import tr
-
-FITNESS_EQUIPMENT = "fitness_equipment"
-TOKEN_FILE = Path("tokens/garmin_tokens.json")
-
-GARMIN_ERRORS = (
-    GarminConnectAuthenticationError,
-    GarminConnectConnectionError,
-    GarminConnectTooManyRequestsError,
-    RequestException,
+from garmin_train.repositories.constants.garmin import (
+    FITNESS_EQUIPMENT,
+    GARMIN_ERRORS,
+    TOKEN_FILE,
 )
 
 
@@ -122,7 +114,7 @@ class GarminRepository:
         if (
             not isinstance(sets, list)
             or not all(isinstance(s, dict) and s.get("setType") for s in sets)
-            or not any(s["setType"] == "ACTIVE" for s in sets)
+            or not any(s["setType"] == ACTIVE_SET for s in sets)
         ):
             raise ValueError(tr("Garmin did not return any recorded working sets."))
         title = activity.get("activityName") or str(activity_id)

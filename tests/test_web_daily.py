@@ -13,7 +13,8 @@ from garmin_train.application import plan
 from garmin_train.domain.plan import week_start
 from garmin_train.repositories import chatgpt, files
 from garmin_train.repositories.calendar import Calendar
-from garmin_train.repositories.garmin import TOKEN_FILE, GarminRepository
+from garmin_train.repositories.constants.garmin import TOKEN_FILE
+from garmin_train.repositories.garmin import GarminRepository
 
 
 def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path):

@@ -4,18 +4,11 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import PurePath
 
-from garmin_train.domain.activity import NOTE_END, NOTE_START, parse_measurements
+from garmin_train.domain.activity import parse_measurements
 from garmin_train.domain.catalog import format_code, normalize, parse_code
+from garmin_train.domain.constants.activity import NOTE_END, NOTE_START
+from garmin_train.domain.constants.programs import SET_COUNT, SET_INDEX, TAGGED_SET
 from garmin_train.i18n import tr
-
-SET_COUNT = re.compile(
-    r"(?:\s*[:—–|]\s*|\s+-\s+)(?P<bare>\d+)\s*$|"
-    r"(?:\s*[:—–|]\s*|\s+-\s+|\s+)(?P<count>\d+)\s*"
-    r"(?:[xх×]\s*\d|подход(?:а|ов)?\b|sets?\b).*$",
-    re.IGNORECASE,
-)
-SET_INDEX = re.compile(r"^(?:(?P<group>\d+(?:\s*[,–—-]\s*\d+)+)[.):]?|(?P<single>\d+)[.):])\s+")
-TAGGED_SET = re.compile(r"(.+) — (\d+) \[garmin=(.*)\]")
 
 
 @dataclass(frozen=True)

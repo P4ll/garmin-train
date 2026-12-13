@@ -4,27 +4,8 @@ from itertools import chain
 
 from rapidfuzz.distance import DamerauLevenshtein
 
+from garmin_train.domain.constants.catalog import MUSCLES
 from garmin_train.i18n import language, tr
-
-MUSCLES = {
-    "ABDUCTORS": "Abductors",
-    "ABS": "Abs",
-    "ADDUCTORS": "Adductors",
-    "BICEPS": "Biceps",
-    "CALVES": "Calves",
-    "CHEST": "Chest",
-    "FOREARM": "Forearms",
-    "GLUTES": "Glutes",
-    "HAMSTRINGS": "Hamstrings",
-    "HIPS": "Hips",
-    "LATS": "Lats",
-    "LOWER_BACK": "Lower back",
-    "OBLIQUES": "Obliques",
-    "QUADS": "Quads",
-    "SHOULDERS": "Shoulders",
-    "TRAPS": "Traps",
-    "TRICEPS": "Triceps",
-}
 
 
 def normalize(name):

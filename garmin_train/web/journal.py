@@ -9,13 +9,7 @@ from garmin_train.domain import progress
 from garmin_train.domain.activity import valid_activity_id
 from garmin_train.repositories import files
 from garmin_train.repositories.journal import Journal
-
-_PAGE_SIZE = 20
-_METRICS = (
-    ("weight", "Максимальный вес"),
-    ("reps", "Максимум повторов"),
-    ("volume", "Объём"),
-)
+from garmin_train.web.constants.journal import METRICS, PAGE_SIZE
 
 
 def _dates(date_from, date_to):
@@ -34,7 +28,7 @@ def _dates(date_from, date_to):
 def _page():
     try:
         page = int(request.args.get("page", 1))
-        if 1 <= page <= (2**63 - 1) // _PAGE_SIZE + 1:
+        if 1 <= page <= (2**63 - 1) // PAGE_SIZE + 1:
             return page
     except ValueError:
         pass
@@ -131,13 +125,13 @@ def register(app, root):
         except ValueError as error:
             return render_template("journal.html", filters=filters, error=str(error)), 400
         logs = files.journal_workouts(
-            root, start, end, search=filters["q"], limit=_PAGE_SIZE + 1, offset=(page - 1) * _PAGE_SIZE
+            root, start, end, search=filters["q"], limit=PAGE_SIZE + 1, offset=(page - 1) * PAGE_SIZE
         )
         entries = [
-            (log, list(dict.fromkeys(row[1] for row in log["sets"] if row[1]))[:3]) for log in logs[:_PAGE_SIZE]
+            (log, list(dict.fromkeys(row[1] for row in log["sets"] if row[1]))[:3]) for log in logs[:PAGE_SIZE]
         ]
         return render_template(
-            "journal.html", filters=filters, entries=entries, page=page, has_more=len(logs) > _PAGE_SIZE
+            "journal.html", filters=filters, entries=entries, page=page, has_more=len(logs) > PAGE_SIZE
         )
 
     @app.get("/workouts/<int:activity_id>")
@@ -157,7 +151,7 @@ def register(app, root):
             history = _history(root, filters["exercise"], start, end) if filters["exercise"] else []
         except ValueError as error:
             return render_template("progress.html", filters=filters, error=str(error)), 400
-        charts = [_chart(history, metric, label) for metric, label in _METRICS] if history else []
+        charts = [_chart(history, metric, label) for metric, label in METRICS] if history else []
         return render_template(
-            "progress.html", filters=filters, history=reversed(history), charts=charts, metrics=_METRICS
+            "progress.html", filters=filters, history=reversed(history), charts=charts, metrics=METRICS
         )

@@ -1,14 +1,14 @@
-import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 
+from garmin_train.domain.constants.activity import (
+    ACTIVE_SET,
+    NOTE_END,
+    NOTE_SET_LINE,
+    NOTE_START,
+)
 from garmin_train.i18n import tr
-
-STRENGTH = "strength_training"
-NOTE_START = "[garmin-train]"
-NOTE_END = "[/garmin-train]"
-_NOTE_SET_LINE = re.compile(r"(.+)( — (?:sets|подходы) )([1-9][0-9]*(?:, [1-9][0-9]*)*)")
 
 
 def number_or_none(value):
@@ -47,7 +47,7 @@ def kg(weight):
 
 
 def propose(before, exercises, numbered=None):
-    active = [i for i, row in enumerate(before["sets"]["exerciseSets"]) if row["setType"] == "ACTIVE"]
+    active = [i for i, row in enumerate(before["sets"]["exerciseSets"]) if row["setType"] == ACTIVE_SET]
     if numbered is not None:
         assignments = dict.fromkeys(active)
         for choice, ranges in enumerate(numbered, 1):
@@ -159,7 +159,7 @@ def note_set_names(description):
     return {
         number: match[1]
         for line in lines
-        if (match := _NOTE_SET_LINE.fullmatch(line))
+        if (match := NOTE_SET_LINE.fullmatch(line))
         for number in match[3].split(", ")
     }
 
@@ -171,7 +171,7 @@ def without_note_sets(description, numbers):
     removed = {str(number) for number in numbers}
     kept = []
     for line in lines:
-        match = _NOTE_SET_LINE.fullmatch(line)
+        match = NOTE_SET_LINE.fullmatch(line)
         if match is None:
             kept.append(line)
         elif remaining := [number for number in match[3].split(", ") if number not in removed]:

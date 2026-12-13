@@ -1,21 +1,21 @@
 import sys
 
 from garmin_train.application.edits import recorded_label, save_recorded_edits
+from garmin_train.cli.constants import CATALOG_PAGE_SIZE
 from garmin_train.cli.editor_input import latest_activity_id, report_save, set_selection
 from garmin_train.domain.activity import assign_exercise, kg, parse_measurements
 from garmin_train.domain.catalog import catalog_rows, parse_code
+from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.files import read_aliases
 from garmin_train.repositories.journal import Journal
-
-PAGE_SIZE = 10
 
 
 def _pick_exercise(target, query, aliases, catalog):
     matches = catalog_rows(query, None, "relevance", aliases, catalog)
     start = 0
     while True:
-        end = min(start + PAGE_SIZE, len(matches))
+        end = min(start + CATALOG_PAGE_SIZE, len(matches))
         print(
             tr(
                 "Catalog for sets {target}: {first}–{last} of {total}",
@@ -42,7 +42,7 @@ def _pick_exercise(target, query, aliases, catalog):
             if end < len(matches):
                 start = end
         elif command == "p":
-            start = max(0, start - PAGE_SIZE)
+            start = max(0, start - CATALOG_PAGE_SIZE)
         elif command.isdecimal() and len(command) <= len(str(end)) and start < (number := int(command)) <= end:
             return parse_code(matches[number - 1][0], tr("Exercise {number}", number=number), catalog)
         else:
@@ -89,7 +89,7 @@ def edit_workout(repository, root, activity_id):
     aliases = read_aliases(root)
     catalog = journal.catalog()
     original = before["sets"]["exerciseSets"]
-    active = [i for i, row in enumerate(original) if row["setType"] == "ACTIVE"]
+    active = [i for i, row in enumerate(original) if row["setType"] == ACTIVE_SET]
     rows = original.copy()
     name_key = "name_ru" if language.get() == "ru" else "garmin_en"
 

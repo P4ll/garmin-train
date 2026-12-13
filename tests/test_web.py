@@ -10,6 +10,7 @@ from garmin_train.application import plan
 from garmin_train.domain.plan import Slot, week_start
 from garmin_train.repositories import chatgpt, files
 from garmin_train.repositories.calendar import Calendar
+from garmin_train.repositories.constants import storage
 from garmin_train.repositories.garmin import GarminRepository
 
 
@@ -284,7 +285,7 @@ def test_browser_keeps_invalid_draft_and_reports_partial_garmin_write(client, tm
 def saved_templates(tmp_path, monkeypatch):
     root = tmp_path / "programs"
     root.mkdir()
-    monkeypatch.setattr(files, "PROGRAMS_DIR", root)
+    monkeypatch.setattr(storage, "PROGRAMS_DIR", root)
     return root
 
 

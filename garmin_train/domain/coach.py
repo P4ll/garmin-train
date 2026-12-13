@@ -6,13 +6,14 @@ from math import isfinite
 
 from garmin_train.domain.activity import kg
 from garmin_train.domain.catalog import normalize
+from garmin_train.domain.constants.coach import (
+    AMBIGUOUS_EXERCISE_REASON,
+    RECENT_DAYS,
+    STARTING_LOAD_REASON,
+)
 from garmin_train.domain.programs import Exercise, require_set_counts
 from garmin_train.domain.progress import exercise_sessions
 from garmin_train.i18n import tr
-
-_RECENT_DAYS = 28
-_START = "No clear recent working load. Start with a comfortable load and log each set."
-_AMBIGUOUS = "Exercise identity is ambiguous. Confirm the exercise before using its history."
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,7 @@ def recommend(
             continue
         weight = None
         if label_counts[label] > 1 or variant_counts[exercise.code] > 1:
-            reason = tr(_AMBIGUOUS)
+            reason = tr(AMBIGUOUS_EXERCISE_REASON)
         else:
             try:
                 sessions = exercise_sessions(
@@ -89,31 +90,31 @@ def _working_load(session, count):
 
 def _prescribe(sessions, count, today, rep_range, step):
     if not sessions:
-        return None, tr(_START)
+        return None, tr(STARTING_LOAD_REASON)
     latest = sessions[-1]
-    if (today - latest.day).days > _RECENT_DAYS:
+    if (today - latest.day).days > RECENT_DAYS:
         return None, tr(
             "After a long break from this exercise, start lighter and aim for the bottom of the rep range."
         )
     # Same-day activities are not separate evidence, and their set order is unknown.
     prior = sessions[-2] if len(sessions) > 1 else None
     if prior is not None and prior.day == latest.day:
-        return None, tr(_START)
+        return None, tr(STARTING_LOAD_REASON)
     current = _working_load(latest, count)
     if current is None:
-        return None, tr(_START)
+        return None, tr(STARTING_LOAD_REASON)
     weight, lowest = current
     previous = None
     if (
         prior is not None
-        and (today - prior.day).days <= _RECENT_DAYS
+        and (today - prior.day).days <= RECENT_DAYS
         and (len(sessions) < 3 or sessions[-3].day != prior.day)
     ):
         previous = _working_load(prior, count)
     if previous is not None:
         previous_weight, previous_lowest = previous
         if previous_weight != weight:
-            return None, tr(_START)
+            return None, tr(STARTING_LOAD_REASON)
         if lowest < rep_range[0] and previous_lowest < rep_range[0]:
             return None, tr(
                 "The last two comparable sessions missed the rep minimum. Use a lighter load you can control."

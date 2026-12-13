@@ -9,7 +9,7 @@ from garmin_train.domain.activity import apply_program, valid_activity_id
 from garmin_train.domain.catalog import catalog_rows, normalize
 from garmin_train.domain.plan import week_start
 from garmin_train.repositories import files
-from garmin_train.repositories.garmin import GARMIN_ERRORS
+from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 from garmin_train.repositories.programs import user_programs
 from garmin_train.web import editor
 from garmin_train.web.common import connect_garmin

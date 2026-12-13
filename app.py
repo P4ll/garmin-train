@@ -9,7 +9,7 @@ import click
 from garmin_train.cli import handlers, training
 from garmin_train.cli.locale import LocalizedGroup, select_language, show_click_error
 from garmin_train.i18n import language, terminal_text, tr
-from garmin_train.repositories.garmin import GARMIN_ERRORS
+from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 
 
 @click.group(

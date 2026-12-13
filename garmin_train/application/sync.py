@@ -3,7 +3,6 @@ from datetime import date, datetime, timedelta
 
 from garmin_train.application.ports import ActivityHistory, WorkoutStore
 from garmin_train.domain.activity import (
-    STRENGTH,
     kg,
     note_set_names,
     number_or_none,
@@ -11,6 +10,7 @@ from garmin_train.domain.activity import (
     set_label_key,
 )
 from garmin_train.domain.catalog import format_code
+from garmin_train.domain.constants.activity import ACTIVE_SET, REST_SET, STRENGTH
 from garmin_train.i18n import tr
 
 
@@ -58,7 +58,7 @@ def _active_sets(payload, activity_id):
         raise _invalid_sets()
     seen = set()
     for row in rows:
-        if not isinstance(row, dict) or row.get("setType") not in ("ACTIVE", "REST"):
+        if not isinstance(row, dict) or row.get("setType") not in (ACTIVE_SET, REST_SET):
             raise _invalid_sets()
         if (
             not all(number_or_none(row.get(key)) for key in ("repetitionCount", "weight", "duration"))
@@ -78,7 +78,7 @@ def _active_sets(payload, activity_id):
         ):
             raise _invalid_sets()
         key = set_label_key(row)
-        if row["setType"] == "REST":
+        if row["setType"] == REST_SET:
             continue
         if key is not None:
             if key in seen:

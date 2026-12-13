@@ -15,6 +15,7 @@ from garmin_train.domain.activity import (
     recorded_name,
 )
 from garmin_train.domain.catalog import format_code, normalize
+from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.domain.programs import Exercise, parse_text_program
 from garmin_train.domain.progress import resolve_exercise
 from garmin_train.repositories import files
@@ -74,7 +75,7 @@ def exercise_option(code, catalog):
 def working_fields(rows, catalog, program=None):
     fields = []
     for index, row in enumerate(rows):
-        if row["setType"] != "ACTIVE":
+        if row["setType"] != ACTIVE_SET:
             continue
         projected = row | program.measurements[index] if program and index in program.measurements else row
         fields.append(
@@ -168,7 +169,7 @@ def remember_corrections(root, before, after):
     catalog = files.exercise_catalog()
     pairs, changed = set(), set()
     for first, second in zip(old, new, strict=True):
-        if first["setType"] != "ACTIVE":
+        if first["setType"] != ACTIVE_SET:
             continue
         source, target = recorded_name(first), recorded_name(second)
         if source in catalog and source != "UNKNOWN":

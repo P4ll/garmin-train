@@ -10,7 +10,7 @@ from garmin_train.domain.coach import set_targets
 from garmin_train.domain.plan import Slot, week_start
 from garmin_train.domain.programs import program_name
 from garmin_train.repositories import files, preferences
-from garmin_train.repositories.garmin import TOKEN_FILE
+from garmin_train.repositories.constants.garmin import TOKEN_FILE
 from garmin_train.repositories.programs import user_programs
 from garmin_train.web.common import parse_day
 

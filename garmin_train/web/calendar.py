@@ -6,22 +6,7 @@ from flask import flash, redirect, render_template, request, url_for
 
 from garmin_train.application import plan
 from garmin_train.domain.plan import CalendarConflict
-
-_MONTHS = (
-    "Январь",
-    "Февраль",
-    "Март",
-    "Апрель",
-    "Май",
-    "Июнь",
-    "Июль",
-    "Август",
-    "Сентябрь",
-    "Октябрь",
-    "Ноябрь",
-    "Декабрь",
-)
-_WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+from garmin_train.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
 
 
 def _date(value):
@@ -55,8 +40,8 @@ def register(app, calendar):
         ]
         return render_template(
             "month.html",
-            title=f"{_MONTHS[first.month - 1]} {first.year}",
-            weekdays=_WEEKDAYS,
+            title=f"{MONTHS[first.month - 1]} {first.year}",
+            weekdays=SHORT_DAY_NAMES,
             weeks=weeks,
             scheduled=scheduled,
             recorded=recorded,

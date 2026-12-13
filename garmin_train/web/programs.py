@@ -15,9 +15,7 @@ from garmin_train.repositories.programs import (
     save_program,
     user_programs,
 )
-
-_MAX_EXERCISES = 100
-_MAX_SETS = 100
+from garmin_train.web.constants.programs import MAX_EXERCISES, MAX_SETS
 
 
 def _measurements(row):
@@ -87,7 +85,7 @@ def _read_draft(raw):
     except (ValueError, RecursionError):
         rows = None
     error = "Не удалось прочитать черновик упражнений."
-    if not isinstance(rows, list) or len(rows) > _MAX_EXERCISES:
+    if not isinstance(rows, list) or len(rows) > MAX_EXERCISES:
         raise ValueError(error)
     for row in rows:
         if (
@@ -98,7 +96,7 @@ def _read_draft(raw):
         ):
             raise ValueError(error)
         sets = row.get("sets")
-        if not isinstance(sets, list) or not 1 <= len(sets) <= _MAX_SETS:
+        if not isinstance(sets, list) or not 1 <= len(sets) <= MAX_SETS:
             raise ValueError(error)
         for pair in sets:
             if not isinstance(pair, list) or len(pair) != 2 or not all(_text(value, 40) for value in pair):
@@ -130,7 +128,7 @@ def _entry(row, number):
 
 def register(app, root):
     def builder(name="", rows=(), *, filename=None, version="", error=None, source=None, status=200):
-        if len(rows) > _MAX_EXERCISES or any(len(row["sets"]) > _MAX_SETS for row in rows):
+        if len(rows) > MAX_EXERCISES or any(len(row["sets"]) > MAX_SETS for row in rows):
             raise ValueError("В конструкторе доступно до 100 упражнений и до 100 подходов на упражнение.")
         return render_template(
             "program_builder.html",
@@ -141,8 +139,8 @@ def register(app, root):
             error=error,
             source=source,
             status=status,
-            max_sets=_MAX_SETS,
-            max_exercises=_MAX_EXERCISES,
+            max_sets=MAX_SETS,
+            max_exercises=MAX_EXERCISES,
         ), status
 
     def save(filename=None):

@@ -1,15 +1,17 @@
 import time
-from datetime import date, timedelta
+from datetime import date
 from secrets import token_urlsafe
 from threading import Lock
 
 from flask import flash, redirect, render_template, request, send_file, session, url_for
 
 from garmin_train.application import plan
-from garmin_train.domain.plan import WEEKDAYS
+from garmin_train.domain.constants.plan import WEEKDAYS
 from garmin_train.repositories import chatgpt, files, preferences
-from garmin_train.repositories.garmin import GARMIN_ERRORS, TOKEN_FILE, GarminRepository
+from garmin_train.repositories.constants.garmin import GARMIN_ERRORS, TOKEN_FILE
+from garmin_train.repositories.garmin import GarminRepository
 from garmin_train.repositories.programs import user_programs
+from garmin_train.web.constants.sync import DEFAULT_LOOKBACK
 
 
 def _schedule(root, calendar):
@@ -40,7 +42,7 @@ def register(app, root, calendar):
             selected=selected,
             choices=choices,
             today=today,
-            start=today - timedelta(days=13),
+            start=today - DEFAULT_LOOKBACK,
             status=preferences.sync_status(root),
             connected=(root / TOKEN_FILE).is_file(),
             chat_connected=chatgpt.connected(root),

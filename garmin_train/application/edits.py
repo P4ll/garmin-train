@@ -10,6 +10,7 @@ from garmin_train.domain.activity import (
     snapshot_values,
     without_note_sets,
 )
+from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.i18n import terminal_text, tr
 
 
@@ -86,7 +87,7 @@ def _report_recovery(journal, backup, actual, before, after, report):
 
 
 def _workout_log(activity_id, actual, revision, day, program, names, program_from_garmin, retained_note_only):
-    rows = (row for row in actual["sets"]["exerciseSets"] if row["setType"] == "ACTIVE")
+    rows = (row for row in actual["sets"]["exerciseSets"] if row["setType"] == ACTIVE_SET)
     note_names = note_set_names(actual["description"])
     sets, label_keys, note_only = [], [], []
     for number, (name, row) in enumerate(zip(names, rows, strict=True), 1):
@@ -175,7 +176,7 @@ def save_recorded_edits(
     original = before["sets"]["exerciseSets"]
     if rows == original:
         return False
-    active = [i for i, row in enumerate(original) if row["setType"] == "ACTIVE"]
+    active = [i for i, row in enumerate(original) if row["setType"] == ACTIVE_SET]
     relabelled = {
         number
         for number, i in enumerate(active, 1)

@@ -4,12 +4,9 @@ from datetime import date, timedelta
 
 from garmin_train.domain.activity import valid_activity_id
 from garmin_train.domain.catalog import normalize
+from garmin_train.domain.constants.plan import DEFAULT_DAYS, DEFAULT_PROGRAMS, WEEKDAYS
 from garmin_train.domain.programs import program_name
 from garmin_train.i18n import tr
-
-WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-_DEFAULT_DAYS = ["mon", "wed", "fri"]
-_DEFAULT_PROGRAMS = ["back", "legs2", "chest-arm", "legs"]
 
 
 @dataclass(frozen=True)
@@ -37,7 +34,7 @@ def week_bounds(monday: date) -> tuple[date, date]:
 def schedule_defaults(config):
     if unknown := config.keys() - {"weekdays", "programs"}:
         raise ValueError(tr("Unknown plan.toml fields: {fields}.", fields=", ".join(sorted(unknown))))
-    days = config.get("weekdays", _DEFAULT_DAYS)
+    days = config.get("weekdays", DEFAULT_DAYS)
     if (
         not isinstance(days, list)
         or not days
@@ -45,7 +42,7 @@ def schedule_defaults(config):
         or len(set(days)) != len(days)
     ):
         raise ValueError(tr("plan.toml weekdays must be a non-empty list of unique days from mon to sun."))
-    programs = config.get("programs", _DEFAULT_PROGRAMS)
+    programs = config.get("programs", DEFAULT_PROGRAMS)
     if not isinstance(programs, list) or not programs:
         raise ValueError(tr("plan.toml programs must be a non-empty list of program references."))
     return sorted(WEEKDAYS.index(day) for day in days), programs

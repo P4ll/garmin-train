@@ -3,6 +3,7 @@ from datetime import date
 import click
 
 from garmin_train.application import plan
+from garmin_train.cli.constants import WEEK_HELP
 from garmin_train.cli.locale import LocalizedCommand, LocalizedGroup
 from garmin_train.domain import coach
 from garmin_train.domain.plan import week_start
@@ -22,13 +23,10 @@ def open_gui(root, port, open_browser):
     serve(root, port, open_browser=open_browser)
 
 
-_WEEK_HELP = "Any date in the week to display or change."
-
-
 @click.group(
     "plan", cls=LocalizedGroup, invoke_without_command=True, help="View or change your weekly workout calendar."
 )
-@click.option("--week", type=date.fromisoformat, help=_WEEK_HELP)
+@click.option("--week", type=date.fromisoformat, help=WEEK_HELP)
 @click.pass_context
 def workout_plan(ctx, week):
     if ctx.invoked_subcommand is not None:
@@ -62,7 +60,7 @@ def _print_week(slots, today, *, proposed=False, suggested=None):
     "set", cls=LocalizedCommand, help="Confirm the suggested week or assign your own dates and programs."
 )
 @click.argument("assignments", nargs=-1, metavar="[DATE=PROGRAM]...")
-@click.option("--week", type=date.fromisoformat, help=_WEEK_HELP)
+@click.option("--week", type=date.fromisoformat, help=WEEK_HELP)
 @click.pass_context
 def save_week(ctx, assignments, week):
     calendar = Calendar(ctx.obj)

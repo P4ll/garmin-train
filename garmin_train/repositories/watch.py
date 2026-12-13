@@ -1,5 +1,8 @@
+from garmin_train.domain.constants.activity import STRENGTH
+
+
 def watch_program(title, blocks):
-    sport = {"sportTypeId": 5, "sportTypeKey": "strength_training", "displayOrder": 5}
+    sport = {"sportTypeId": 5, "sportTypeKey": STRENGTH, "displayOrder": 5}
     steps = []
 
     def add(kind, name, condition, key, value):

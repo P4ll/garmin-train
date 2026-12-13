@@ -12,6 +12,7 @@ from garmin_train.cli import handlers
 from garmin_train.domain.coach import recommend
 from garmin_train.domain.programs import Exercise
 from garmin_train.repositories import files, garmin
+from garmin_train.repositories.constants import storage
 
 ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"
@@ -104,7 +105,7 @@ class TestWorkflow:
         (programs / "legs.txt").write_text(
             "# Legs\nWeighted Leg Curl — 5 sets\n", encoding="utf-8",
         )
-        monkeypatch.setattr(files, "PROGRAMS_DIR", programs)
+        monkeypatch.setattr(storage, "PROGRAMS_DIR", programs)
         self.transport = GarminTransport(tmp_path)
         monkeypatch.setattr(handlers, "_connect", lambda _: garmin.GarminRepository(self.transport.api))
         self.cli = run_cli
@@ -412,7 +413,7 @@ class TestWorkflow:
         assert "Garmin confirmed the update" in out
         assert files.read_workout(self.root, ID) is not None
         assert (self.root / "training.sqlite3").is_file()
-        assert not (files.PROGRAMS_DIR / "training.sqlite3").exists()
+        assert not (storage.PROGRAMS_DIR / "training.sqlite3").exists()
         assert self.transport.writes == [SETS, ACTIVITY]
         rows = self.transport.rows
         assert rows[1::2] == original[1::2]
@@ -794,13 +795,13 @@ class TestWorkflow:
             code, _, err = self.cli("review", "latest", "--program", "../pull", "--preview")
             assert code == 1
             assert "Program '../pull' not found" in err
-            code, _, err = self.cli("review", ID, "--program", files.PROGRAMS_DIR / "missing.txt", "--preview")
+            code, _, err = self.cli("review", ID, "--program", storage.PROGRAMS_DIR / "missing.txt", "--preview")
             assert code == 1
             assert "missing.txt" in err
 
     @pytest.mark.parametrize("name", ["upper.toml", "upper.txt"])
     def test_programs_lists_a_usable_path_when_the_name_looks_like_a_file(self, monkeypatch, name):
-        saved = files.PROGRAMS_DIR / f"{name}.txt"
+        saved = storage.PROGRAMS_DIR / f"{name}.txt"
         saved.write_text("# Saved program\nGoblet Squat — 5 sets\n", encoding="utf-8")
         monkeypatch.chdir(self.root)
         (self.root / name).write_text("Not the listed program", encoding="utf-8")
@@ -828,7 +829,7 @@ class TestWorkflow:
 
     @pytest.mark.parametrize("program", ["pull", "programs/pull.txt"])
     def test_review_saved_text_program_targets_selected_workout(self, monkeypatch, program):
-        monkeypatch.chdir(files.PROGRAMS_DIR.parent)
+        monkeypatch.chdir(storage.PROGRAMS_DIR.parent)
         self.transport.activities[0]["activityId"] = ID + 1
 
         code, out, err = self.cli("review", ID, "--program", program, "--preview")

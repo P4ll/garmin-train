@@ -6,8 +6,9 @@ from flask import flash, g, redirect, request, url_for
 from garmin_train.application.sync import sync
 from garmin_train.domain.plan import week_start
 from garmin_train.repositories import preferences
-from garmin_train.repositories.garmin import TOKEN_FILE
+from garmin_train.repositories.constants.garmin import TOKEN_FILE
 from garmin_train.web.common import connect_garmin, parse_day
+from garmin_train.web.constants.sync import AUTO_SYNC_INTERVAL_SECONDS, DEFAULT_LOOKBACK
 
 
 def register(app, root, journal):
@@ -24,7 +25,7 @@ def register(app, root, journal):
         else:
             end = today
             target = url_for("settings" if "start" in request.form else "home")
-        start = end - timedelta(days=13)
+        start = end - DEFAULT_LOOKBACK
         if "start" in request.form or "end" in request.form:
             start, end = parse_day(request.form.get("start", "")), parse_day(request.form.get("end", ""))
             if not start <= end <= today:
@@ -40,7 +41,7 @@ def register(app, root, journal):
             if auto and (
                 not g.settings.get("auto", True)
                 or not (root / TOKEN_FILE).is_file()
-                or now.timestamp() - status.get("attempt", 0) < 900
+                or now.timestamp() - status.get("attempt", 0) < AUTO_SYNC_INTERVAL_SECONDS
             ):
                 return "", 204
             if end == today:

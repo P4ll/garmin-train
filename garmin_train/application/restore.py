@@ -13,6 +13,7 @@ from garmin_train.domain.activity import (
     number_or_none,
     snapshot_values,
 )
+from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.i18n import tr
 
 
@@ -77,7 +78,7 @@ def _validate_backup(backup):
         before_values, after_values = _backup_values(before), _backup_values(after)
         # Edits never add, remove, or move recorded sets.
         if [row[:5] for row in before_values] != [row[:5] for row in after_values] or not any(
-            row[0] == "ACTIVE" for row in before_values
+            row[0] == ACTIVE_SET for row in before_values
         ):
             raise ValueError("Invalid recorded sets")
         _validate_prior(prior, activity_id)

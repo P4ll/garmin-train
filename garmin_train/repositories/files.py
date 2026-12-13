@@ -11,19 +11,16 @@ from functools import cache
 from pathlib import Path
 
 from garmin_train.i18n import tr
+from garmin_train.repositories.constants import storage
 
 if os.name == "nt":
     import msvcrt
 else:
     import fcntl
 
-PROJECT_DIR = Path(__file__).resolve().parents[2]
-CATALOG_PATH = PROJECT_DIR / "exercises.tsv"
-PROGRAMS_DIR = PROJECT_DIR / "programs"
-
 
 def program_template_paths():
-    return {path.name: path for path in sorted(PROGRAMS_DIR.glob("*"))
+    return {path.name: path for path in sorted(storage.PROGRAMS_DIR.glob("*"))
             if path.suffix.lower() in (".txt", ".toml") and path.is_file()}
 
 
@@ -59,7 +56,7 @@ def write_program(path, text):
 
 @cache
 def exercise_catalog():
-    with CATALOG_PATH.open(encoding="utf-8", newline="") as file:
+    with storage.CATALOG_PATH.open(encoding="utf-8", newline="") as file:
         return {row["code"]: row for row in csv.DictReader(file, delimiter="\t")}
 
 

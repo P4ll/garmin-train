@@ -18,8 +18,7 @@ from garmin_train.web import (
     week,
     workouts,
 )
-
-_DAYS = ("Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье")
+from garmin_train.web.constants.calendar import DAY_NAMES
 
 
 def create_app(root):
@@ -31,7 +30,7 @@ def create_app(root):
         SESSION_COOKIE_SAMESITE="Strict",
     )
     csrf = token_urlsafe(32)
-    app.jinja_env.globals.update(csrf=csrf, day_names=_DAYS)
+    app.jinja_env.globals.update(csrf=csrf, day_names=DAY_NAMES)
     app.jinja_env.filters["kg"] = lambda value: f"{value:g}".replace(".", ",")
     app.jinja_env.filters["display_weight"] = lambda value: (
         f"{round(value / 0.45359237, 2) if g.settings.get('pounds') else value:g}".replace(".", ",")

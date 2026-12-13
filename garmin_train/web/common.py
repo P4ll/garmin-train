@@ -1,7 +1,7 @@
 from datetime import date
 
+from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 from garmin_train.repositories.garmin import (
-    GARMIN_ERRORS,
     ExpiredSessionError,
     GarminRepository,
 )

@@ -6,7 +6,7 @@ from pathlib import Path
 from flask import Response, flash, redirect, render_template, request, session, url_for
 
 from garmin_train.application.training import gym_workout
-from garmin_train.repositories.garmin import GARMIN_ERRORS
+from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 from garmin_train.repositories.watch import watch_program
 from garmin_train.web.common import connect_garmin, parse_day
 

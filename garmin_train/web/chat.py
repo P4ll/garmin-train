@@ -7,9 +7,7 @@ from flask import abort, redirect, render_template, request, session, url_for
 
 from garmin_train.application.chat import chat_plan, read_chat_journal
 from garmin_train.repositories import chatgpt, chats
-
-_CHAT_MESSAGE_LIMIT = 2000
-_CHAT_HISTORY_LIMIT = 12
+from garmin_train.web.constants.chat import CHAT_HISTORY_LIMIT, CHAT_MESSAGE_LIMIT
 
 
 def register(app, root, calendar, journal):
@@ -34,20 +32,20 @@ def register(app, root, calendar, journal):
             return render_template(
                 "coach_chat.html",
                 messages=chat_messages,
-                limit=_CHAT_MESSAGE_LIMIT,
+                limit=CHAT_MESSAGE_LIMIT,
                 chat=key,
-                draft=draft[:_CHAT_MESSAGE_LIMIT],
+                draft=draft[:CHAT_MESSAGE_LIMIT],
                 error=error,
             ), status
 
         if request.method == "GET":
             return render_chat()
-        if not 0 < len(draft) <= _CHAT_MESSAGE_LIMIT:
-            return render_chat(f"Введи вопрос до {_CHAT_MESSAGE_LIMIT} символов.", 400)
+        if not 0 < len(draft) <= CHAT_MESSAGE_LIMIT:
+            return render_chat(f"Введи вопрос до {CHAT_MESSAGE_LIMIT} символов.", 400)
         if not chat_lock.acquire(blocking=False):
             return render_chat("Тренер ещё отвечает в другой вкладке. Повтори после ответа.", 409)
         try:
-            turn = (*chat_messages[-(_CHAT_HISTORY_LIMIT - 2) :], ("user", draft))
+            turn = (*chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], ("user", draft))
             today = date.today()
             reply = chatgpt.coach_reply(
                 root,

@@ -9,8 +9,7 @@ from tempfile import NamedTemporaryFile
 from garmin_train.domain import programs
 from garmin_train.i18n import tr
 from garmin_train.repositories import files
-
-_FILENAME = re.compile(r"[a-zа-яё0-9][a-zа-яё0-9_-]{0,63}\.toml")
+from garmin_train.repositories.constants import storage
 
 
 def parse_program(data, root):
@@ -78,7 +77,7 @@ def convert_program(root, source, destination):
 
 def _directory(root):
     path = root.resolve() / "programs"
-    if path.is_symlink() or path == files.PROGRAMS_DIR.resolve():
+    if path.is_symlink() or path == storage.PROGRAMS_DIR.resolve():
         return None
     return path
 
@@ -91,7 +90,7 @@ def user_programs(root):
     return {
         path.name: path
         for path in sorted(directory.iterdir())
-        if _FILENAME.fullmatch(path.name)
+        if storage.USER_PROGRAM_FILENAME.fullmatch(path.name)
         and path.name.casefold() not in reserved
         and not path.is_symlink()
         and path.is_file()
