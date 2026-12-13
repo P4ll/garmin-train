@@ -263,7 +263,8 @@ def journal_workouts(root, start, end, *, search="", limit=-1, offset=0):
                 SELECT 1 FROM workout_sets
                 WHERE activity_id = workouts.activity_id AND instr(journal_fold(json_extract(payload, '$[1]')), ?)
             ))"""
-            params.extend((fold(search), fold(search)))
+            query = fold(search)
+            params.extend((query, query))
         rows = db.execute(
             f"""SELECT page.activity_id, page.date, page.details, sets.payload
                 FROM (SELECT activity_id, date, details FROM workouts WHERE date BETWEEN ? AND ? {clause}

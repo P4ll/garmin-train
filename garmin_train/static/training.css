@@ -209,8 +209,6 @@ summary { color: var(--accent); font-size: 13px; font-weight: 670; }
   display: block; width: 100%; resize: vertical; min-height: 86px; margin-block: 6px 12px;
   padding: 9px 10px; border: 1px solid var(--line); border-radius: 5px; color: var(--ink); background: var(--canvas);
 }
-.chat-context { display: flex; gap: 8px; align-items: start; font-size: 14px; }
-.chat-context input[type=checkbox] { flex: none; width: 1rem; min-height: auto; margin: 3px 0 0; accent-color: var(--accent); }
 .chat-compose p { margin-top: 6px; font-size: 13px; color: var(--muted); }
 .chat-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chat-actions code { overflow-wrap: anywhere; }

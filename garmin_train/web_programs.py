@@ -79,8 +79,11 @@ def _save(root, filename, version, name, text):
 
 
 def _measurements(row):
-    reps = "" if "repetitionCount" not in row else "-" if row["repetitionCount"] is None else str(row["repetitionCount"])
-    weight = "" if "weight" not in row else "-" if row["weight"] == -1 else str(row["weight"] / 1000)
+    reps = weight = ""
+    if "repetitionCount" in row:
+        reps = "-" if row["repetitionCount"] is None else str(row["repetitionCount"])
+    if "weight" in row:
+        weight = "-" if row["weight"] == -1 else str(row["weight"] / 1000)
     return [reps, weight]
 
 
@@ -131,15 +134,19 @@ def _read_draft(raw):
         rows = json.loads(raw)
     except (ValueError, RecursionError):
         rows = None
-    if (not isinstance(rows, list) or len(rows) > _MAX_EXERCISES or any(
-        not isinstance(row, dict) or not _text(row.get("name"), 200) or not _text(row.get("code"), 200)
-        or not _text(row.get("rest"), 16) or not isinstance(row.get("sets"), list)
-        or not 1 <= len(row["sets"]) <= _MAX_SETS or any(
-            not isinstance(pair, list) or len(pair) != 2 or not all(_text(value, 40) for value in pair)
-            for pair in row["sets"]
-        ) for row in rows
-    )):
-        raise ValueError("Не удалось прочитать черновик упражнений.")
+    error = "Не удалось прочитать черновик упражнений."
+    if not isinstance(rows, list) or len(rows) > _MAX_EXERCISES:
+        raise ValueError(error)
+    for row in rows:
+        if (not isinstance(row, dict) or not _text(row.get("name"), 200)
+                or not _text(row.get("code"), 200) or not _text(row.get("rest"), 16)):
+            raise ValueError(error)
+        sets = row.get("sets")
+        if not isinstance(sets, list) or not 1 <= len(sets) <= _MAX_SETS:
+            raise ValueError(error)
+        for pair in sets:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(_text(value, 40) for value in pair):
+                raise ValueError(error)
     return rows
 
 

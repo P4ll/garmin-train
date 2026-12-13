@@ -47,8 +47,10 @@ def _watch_program(title, blocks):
 
 
 def set_targets(exercise, recommendation):
+    if not exercise.measurements:
+        return [(None, recommendation.weight_kg)] * exercise.count
     targets = []
-    for values in exercise.measurements or ({},) * exercise.count:
+    for values in exercise.measurements:
         weight = kg(values["weight"]) if "weight" in values else recommendation.weight_kg
         targets.append((values.get("repetitionCount"), weight))
     return targets

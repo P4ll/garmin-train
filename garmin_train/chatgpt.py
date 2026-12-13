@@ -63,7 +63,6 @@ _CHAT_INSTRUCTIONS = (
     "Use the local plan if supplied. For questions about recorded workouts, call read_workout_journal "
     "when available, even if an earlier reply said the journal was inaccessible. Use the supplied date "
     "to resolve relative dates, and distinguish no records in the requested range from having no access. "
-    "If journal access is off, tell the user to enable «Разрешить тренеру читать журнал» below the question. "
     "Distinguish recorded sets, local recommendations, and optional suggestions. If the journal returns "
     "a next_offset, do not claim to have reviewed all matches until there are no pages left. "
     "Do not invent history or prescribe precise weights "

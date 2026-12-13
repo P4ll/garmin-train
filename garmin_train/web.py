@@ -67,7 +67,8 @@ def _week_days(monday):
 def _programs(root, slots):
     _, programs = plan.calendar_defaults(root)
     for path in web_programs.user_programs(root).values():
-        programs[str(path)] = load_counted_program(root, str(path))[0]
+        reference = str(path)
+        programs[reference] = load_counted_program(root, reference)[0]
     for slot in slots:
         programs.setdefault(slot.program, program_name(slot.program))
     return programs
@@ -88,12 +89,12 @@ def _prescription(root, slot, today):
 
 def _upcoming(root, today):
     upcoming = plan.next_slot(root, today)
-    if upcoming is None:
-        _, confirmed, slots = plan.calendar_view(root, None, today)
-        recorded_today = files.workout_summaries(root, today, today)
-        upcoming = next((slot for slot in slots if slot.day > today or not recorded_today), None)
-    else:
-        confirmed = True
+    if upcoming is not None:
+        return upcoming, True
+
+    _, confirmed, slots = plan.calendar_view(root, None, today)
+    recorded_today = files.workout_summaries(root, today, today)
+    upcoming = next((slot for slot in slots if slot.day > today or not recorded_today), None)
     return upcoming, confirmed
 
 
@@ -107,13 +108,15 @@ def _chat_plan(root, today):
         except (OSError, ValueError):
             next_workout["error"] = "Нет доступного расчёта нагрузки."
         else:
-            next_workout.update(program=title, exercises=[
-                {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range,
-                 "targets_reps_kg": web_gym.set_targets(exercise, rec)}
-                if exercise.measurements else
-                {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range, "kg": rec.weight_kg, "reason": rec.reason}
-                for exercise, rec in zip(exercises, recommendations, strict=True)
-            ])
+            planned = []
+            for exercise, rec in zip(exercises, recommendations, strict=True):
+                item = {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range}
+                if exercise.measurements:
+                    item["targets_reps_kg"] = web_gym.set_targets(exercise, rec)
+                else:
+                    item.update(kg=rec.weight_kg, reason=rec.reason)
+                planned.append(item)
+            next_workout.update(program=title, exercises=planned)
     return dumps({"today": str(today), "next_workout": next_workout}, ensure_ascii=False)
 
 
@@ -233,7 +236,6 @@ def create_app(root):
     def coach_chat():
         if request.method == "POST" and request.form.get("action") == "clear":
             session.pop("chat", None)
-            session.pop("attach", None)
             return redirect(url_for("coach_chat"), 303)
         key = request.form.get("chat", request.args.get("chat", session.get("chat", "")))
         chat_messages = []
@@ -247,11 +249,10 @@ def create_app(root):
             if not chat_messages:
                 abort(404)
         draft = request.form.get("message", "").strip()
-        attach = session.get("attach") == key if request.method == "GET" else request.form.get("context") == "1"
 
         def render_chat(error=None, status=200):
             return render_template("coach_chat.html", messages=chat_messages, limit=_CHAT_MESSAGE_LIMIT, chat=key,
-                                   draft=draft[:_CHAT_MESSAGE_LIMIT], attach=attach, error=error), status
+                                   draft=draft[:_CHAT_MESSAGE_LIMIT], error=error), status
 
         if request.method == "GET":
             return render_chat()
@@ -261,14 +262,11 @@ def create_app(root):
             return render_chat("Тренер ещё отвечает в другой вкладке. Повтори после ответа.", 409)
         try:
             turn = (*chat_messages[-(_CHAT_HISTORY_LIMIT - 2):], ("user", draft))
-            if attach:
-                today = date.today()
-                reply = chatgpt.coach_reply(
-                    root, turn, context=_chat_plan(root, today),
-                    journal_read=partial(_read_chat_journal, root, today),
-                )
-            else:
-                reply = chatgpt.coach_reply(root, turn)
+            today = date.today()
+            reply = chatgpt.coach_reply(
+                root, turn, context=_chat_plan(root, today),
+                journal_read=partial(_read_chat_journal, root, today),
+            )
             key = key or token_urlsafe(16)
             with files.training_database(root) as db:
                 _ensure_chat(db)
@@ -277,7 +275,7 @@ def create_app(root):
             return render_chat(str(exc), 502)
         finally:
             chat_lock.release()
-        session.update(chat=key, attach=key if attach else None)
+        session["chat"] = key
         return redirect(url_for("coach_chat", chat=key, _anchor="chat-latest"), 303)
 
     @app.get("/")
@@ -428,11 +426,12 @@ def create_app(root):
         calendar_url = url_for("index", week=plan.week_start(day))
 
         def render_editor(message=None):
-            return render_template("edit_workout.html", title=title, day=day, fields=fields, version=version,
-                                   form=request.form, calendar_url=calendar_url, message=message, edit_url=edit_url,
-                                   templates=templates, program=program,
-                                   **web_editor.review_context(root, prior, rows, fields, program, templates)
-                                   ), 400 if message else 200
+            review = web_editor.review_context(root, prior, rows, fields, program, templates)
+            return render_template(
+                "edit_workout.html", title=title, day=day, version=version, form=request.form,
+                calendar_url=calendar_url, message=message, edit_url=edit_url,
+                templates=templates, program=program, **review,
+            ), 400 if message else 200
 
         if request.method == "GET":
             return render_editor()

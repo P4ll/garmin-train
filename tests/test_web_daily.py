@@ -108,19 +108,26 @@ def test_login_mfa_bound_to_browser_and_no_password_in_html(client, tmp_path, mo
     assert _post(client, '/settings/garmin', code='1234').status_code == 400
 
 
-def test_chat_can_be_reopened_after_restart_without_regranting_access(client, tmp_path, monkeypatch):
+def test_chat_can_be_reopened_with_journal_access_after_restart(client, tmp_path, monkeypatch):
     reply = Mock(return_value='Текст ответа')
     monkeypatch.setattr(chatgpt, 'coach_reply', reply)
-    assert _post(client, '/coach/chat', message='Первый вопрос', context='1').status_code == 200
+    assert _post(client, '/coach/chat', message='Первый вопрос').status_code == 200
     assert 'Первый вопрос' not in _post(client, '/coach/chat', action='clear').text
     client = _client(tmp_path)
     history = client.get('/coach/history').text
     assert 'Первый вопрос' in history
     link = re.search('href="(/coach/chat[?]chat=[^"]+)"', history)[1]
     chat = client.get(link).text
-    assert 'Текст ответа' in chat and ' checked' not in chat
-    assert _post(client, '/coach/chat', message='Другой вопрос').status_code == 200
-    assert reply.call_args.args[1] == (('user', 'Другой вопрос'),)
+    assert 'Текст ответа' in chat
+    assert reply.call_count == 1
+    key = re.search(r'name="chat" value="([^"]+)"', chat)[1]
+    assert _post(client, '/coach/chat', chat=key, message='Другой вопрос').status_code == 200
+    assert reply.call_args.args[1] == (
+        ('user', 'Первый вопрос'), ('assistant', 'Текст ответа'), ('user', 'Другой вопрос'),
+    )
+    assert reply.call_args.kwargs['journal_read']('{"date_from":null,"date_to":null,"limit":1,"offset":0}') == {
+        "workouts": [], "next_offset": None,
+    }
 
 
 @pytest.mark.parametrize('missing_id', [True, False])

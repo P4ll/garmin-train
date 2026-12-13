@@ -224,8 +224,15 @@ def review_context(root, prior, rows, fields, program, templates):
     number = 0
     for key, group in groupby(fields, group_key):
         exercise = program.exercises[key - 1] if isinstance(key, int) else None
-        group_name = (exercise.name if exercise else
-                      catalog.get(key, {}).get("name_ru") or key or "Без метки Garmin")
+        if exercise:
+            group_name = exercise.name
+            match = "name", normalize(exercise.name)
+            if match not in previous and exercise.code:
+                match = "code", format_code(exercise.code)
+        else:
+            group_name = catalog.get(key, {}).get("name_ru") or key or "Без метки Garmin"
+            match = "code", key
+        sets = previous.get(match, ())
         reviewed = []
         for index, displayed in group:
             number += 1
@@ -251,10 +258,6 @@ def review_context(root, prior, rows, fields, program, templates):
             if suggestion:
                 issues.append("есть сохранённая замена")
 
-            match = ("name", normalize(exercise.name)) if exercise else ("code", code)
-            if exercise and match not in previous and exercise.code:
-                match = "code", format_code(exercise.code)
-            sets = previous.get(match, ())
             occurrence = occurrences[match]
             occurrences[match] += 1
             reviewed.append({"number": number, "index": index, "fields": displayed, "issues": issues,

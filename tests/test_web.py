@@ -372,7 +372,7 @@ def test_browser_will_not_apply_a_changed_template_or_load_an_arbitrary_path(bro
     assert browser.get(path, query_string={"program": "../legs.txt"}).status_code == 400
 
 
-def test_trainer_chat_can_read_journal_by_date_only_with_permission(
+def test_trainer_chat_can_read_journal_by_date_by_default(
     browser, tmp_path, recorded_session, monkeypatch,
 ):
     day, _, repository = recorded_session
@@ -385,22 +385,20 @@ def test_trainer_chat_can_read_journal_by_date_only_with_permission(
                                             "notes": "Личная заметка", "sets": [[1, "Жим", ident - 90, 60, None]]})
     calls = []
 
-    def respond(_root, messages, *, context="", journal_read=None):
+    def respond(_root, messages, *, context, journal_read):
         calls.append((messages, context, journal_read))
         return "<script>Test response</script>"
 
     monkeypatch.setattr(chatgpt, "coach_reply", respond)
     route = "/coach/chat"
     assert "Чат с тренером" in browser.get("/").text
-    checkbox = r'<input type="checkbox" name="context"[^>]*>'
-    assert "checked" not in re.search(checkbox, browser.get(route).text).group()
-    assert browser.post(route, data={"message": "Без CSRF", "context": "1"}).status_code == 403
+    assert browser.get(route).status_code == 200
+    assert browser.post(route, data={"message": "Без CSRF"}).status_code == 403
     assert not calls
 
-    page = submit(browser, route, {"message": "Что делать дальше?", "context": "1"})
+    page = submit(browser, route, {"message": "Что делать дальше?"})
     assert page.status_code == 200
     assert "&lt;script&gt;Test response&lt;/script&gt;" in page.text
-    assert "checked" in re.search(checkbox, page.text).group()
     messages, context, journal_read = calls.pop()
     assert messages == (("user", "Что делать дальше?"),)
     data = loads(context)
@@ -426,15 +424,13 @@ def test_trainer_chat_can_read_journal_by_date_only_with_permission(
         assert "error" in journal_read(invalid)
 
     assert submit(browser, route, {"message": "Сколько повторов?"}).status_code == 200
-    assert calls.pop() == ((*messages, ("assistant", "<script>Test response</script>"),
-                            ("user", "Сколько повторов?")), "", None)
+    followup, followup_context, followup_read = calls.pop()
+    assert followup == (*messages, ("assistant", "<script>Test response</script>"), ("user", "Сколько повторов?"))
+    assert loads(followup_context) == data
+    assert followup_read(dumps(latest)) == result
     assert "Что делать дальше?" in browser.get(route).text
-    assert "checked" not in re.search(checkbox, browser.get(route).text).group()
-    submit(browser, route, {"message": "Открой журнал", "context": "1"})
-    assert calls.pop()[2] is not None
     cleared = submit(browser, route, {"action": "clear"})
     assert "Что делать дальше?" not in cleared.text
-    assert "checked" not in re.search(checkbox, cleared.text).group()
     assert not calls and not repository.writes
     assert plan.week(tmp_path, monday) == (plan.Slot(upcoming, "chest-arm"),)
 

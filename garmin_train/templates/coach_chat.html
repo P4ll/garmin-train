@@ -35,13 +35,8 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="chat" value="{{ chat }}">
     <label for="chat-question">Вопрос тренеру</label>
-    <textarea id="chat-question" name="message" maxlength="{{ limit }}" rows="3" required>{{ draft }}</textarea>
-    <label class="chat-context">
-      <input type="checkbox" name="context" value="1" aria-describedby="chat-privacy"{% if attach %} checked{% endif %}>
-      Разрешить тренеру читать журнал
-    </label>
-    <p id="chat-privacy">ChatGPT получает вопрос и недавние реплики. С галочкой он также получает ближайший план и может запросить подходы из локального журнала за нужные даты.
-      Доступ только на чтение; галочку можно снять, новый чат её сбрасывает.</p>
+    <textarea id="chat-question" name="message" maxlength="{{ limit }}" rows="3" aria-describedby="chat-privacy" required>{{ draft }}</textarea>
+    <p id="chat-privacy">При отправке ChatGPT получает вопрос, недавние реплики и ближайший план. Тренер может читать подходы из журнала за нужные даты, но не может менять записи.</p>
     <div class="chat-actions">
       <p>Чат сохраняется на этом компьютере. <a href="/settings#chatgpt">Войти в ChatGPT</a></p>
       <button class="button primary" type="submit"><span>Отправить</span></button>

@@ -73,7 +73,7 @@ uv run app.py export 2026-11-01 2026-11-30 strength.csv
 
 Use `uv run app.py --help` or add `--help` after a command for its options. For Russian messages and catalog labels, put `--lang ru` before the command.
 
-The coach runs locally by default. `coach --explain` sends recommendations and their rationale to ChatGPT. Browser chat sends your question and up to five previous exchanges. Only with your permission can chat read the nearest plan and request dates, exercises, reps, and weights from the journal. Garmin IDs, credentials, and notes aren't shared.
+The coach runs locally by default. `coach --explain` sends recommendations and their rationale to ChatGPT. When you send a browser chat message, ChatGPT receives your question, up to five previous exchanges, and the upcoming workout plan. It can request dates, exercises, reps, and weights from the journal, but cannot edit it. Garmin IDs, credentials, and notes aren't shared.
 
 ## Local data
 
