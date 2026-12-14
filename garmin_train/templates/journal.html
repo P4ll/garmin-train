@@ -27,7 +27,7 @@
               <a class="journal-row-title" href="{{ url_for('workout_detail', activity_id=log.activity_id) }}">{{ log.program or 'Тренировка без названия' }}</a>
               {% if names %}<p class="journal-muted">{{ names|join(' · ') }}</p>{% endif %}
             </div>
-            <span class="journal-muted">{% if log.sets %}Подходов: {{ log.sets|length }}{% else %}Без подходов{% endif %}</span>
+            <span class="journal-muted">{% if log.sets %}Подходов: {{ log.sets|length }} · Разбор{% else %}Без подходов{% endif %}</span>
           </li>
         {% endfor %}
       </ul>

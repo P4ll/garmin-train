@@ -13,15 +13,11 @@
     <a class="button secondary" href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">Править в Garmin</a>
     <a class="button secondary" href="{{ request.script_root }}/programs/new?activity_id={{ log.activity_id }}">Создать программу</a>
   </div>
-  {% if previous %}
-    <p class="journal-compare">
-      Предыдущая по этой программе:
-      <a href="{{ url_for('workout_detail', activity_id=previous[0]) }}">{{ day_tag(previous[1]) }}</a>.
-      Подходов: {{ previous[2] }} тогда, {{ log.sets|length }} сейчас.
-    </p>
-  {% endif %}
-  {% if groups %}
-    <div class="journal-groups">
+  {% if review %}
+    {% include 'workout_review.html' %}
+    <details class="workout-source">
+      <summary>Исходные подходы · {{ log.sets|length }}</summary>
+      <div class="journal-groups">
       {% for name, rows in groups %}
         <section class="journal-group" aria-labelledby="group-{{ loop.index }}">
           <header>
@@ -43,7 +39,8 @@
           </table>
         </section>
       {% endfor %}
-    </div>
+      </div>
+    </details>
   {% else %}
     <p class="notice">В локальной записи нет подходов.</p>
   {% endif %}

@@ -1,5 +1,6 @@
 import json
 import os
+import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
@@ -8,11 +9,11 @@ from sqlite3 import Connection
 from tempfile import NamedTemporaryFile
 
 from garmin_train.domain.plan import CalendarConflict, Slot, week_bounds, week_start
-from garmin_train.domain.programs import Exercise
+from garmin_train.domain.programs import Exercise, format_toml
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 from garmin_train.repositories import files
-from garmin_train.repositories.programs import load_counted_program
+from garmin_train.repositories.programs import load_counted_program, parse_program
 
 
 def _read_week(db: Connection, monday: date) -> tuple[Slot, ...]:
@@ -83,10 +84,14 @@ class Calendar:
                     title TEXT NOT NULL,
                     activity_id INTEGER UNIQUE,
                     activity_day TEXT,
-                    version TEXT NOT NULL
+                    version TEXT NOT NULL,
+                    snapshot TEXT
                 )
             """)
-            if not any(row[1] == "version" for row in db.execute("PRAGMA table_info(calendar_slots)")):
+            columns = {row[1] for row in db.execute("PRAGMA table_info(calendar_slots)")}
+            if "snapshot" not in columns:
+                db.execute("ALTER TABLE calendar_slots ADD COLUMN snapshot TEXT")
+            if "version" not in columns:
                 db.execute("ALTER TABLE calendar_slots ADD COLUMN version TEXT NOT NULL DEFAULT ''")
                 db.execute("UPDATE calendar_slots SET version = lower(hex(randomblob(16)))")
             db.execute("CREATE TABLE IF NOT EXISTS calendar_weeks (monday TEXT PRIMARY KEY NOT NULL)")
@@ -154,17 +159,43 @@ class Calendar:
                 return None
             return schedule, _linked_activity_ids(db)
 
-    def replace_week(self, start: date, end: date, rows: list[tuple[date, str, str]]) -> None:
+    def review_plans(self, activity_id: int, day: date) -> list[tuple[Slot, str, list[Exercise], bool]]:
+        start = date.fromordinal(max(1, day.toordinal() - 7))
+        end = date.fromordinal(min(date.max.toordinal(), day.toordinal() + 7))
+        with self._database() as db:
+            rows = db.execute(
+                """SELECT day, program, activity_id, version, snapshot, title FROM calendar_slots
+                   WHERE activity_id = ? OR (activity_id IS NULL AND day BETWEEN ? AND ?
+                       AND NOT EXISTS (SELECT 1 FROM calendar_slots WHERE activity_id = ?))
+                   ORDER BY day""",
+                (activity_id, str(start), str(end), activity_id),
+            ).fetchall()
+        plans = []
+        for planned, program, linked, version, snapshot, stored_title in rows:
+            slot = Slot(date.fromisoformat(planned), program, linked, version)
+            if snapshot is not None:
+                title, exercises = parse_program(tomllib.loads(snapshot), self.root)
+            else:
+                try:
+                    title, exercises = self.load_program(program)
+                except (OSError, ValueError):
+                    if linked is None:
+                        continue
+                    title, exercises = stored_title, []
+            plans.append((slot, title, exercises, snapshot is not None))
+        return plans
+
+    def replace_week(self, start: date, end: date, rows: list[tuple[date, str, str, list[Exercise]]]) -> None:
         with self._database() as db:
             db.execute(
                 "DELETE FROM calendar_slots WHERE day BETWEEN ? AND ? AND activity_id IS NULL",
                 (start.isoformat(), end.isoformat()),
             )
-            for day, reference, title in rows:
+            for day, reference, title, exercises in rows:
                 inserted = db.execute(
-                    """INSERT INTO calendar_slots (day, program, title, version)
-                       VALUES (?, ?, ?, lower(hex(randomblob(16)))) ON CONFLICT(day) DO NOTHING""",
-                    (day.isoformat(), reference, title),
+                    """INSERT INTO calendar_slots (day, program, title, version, snapshot)
+                       VALUES (?, ?, ?, lower(hex(randomblob(16))), ?) ON CONFLICT(day) DO NOTHING""",
+                    (day.isoformat(), reference, title, format_toml(title, exercises)),
                 ).rowcount
                 if inserted:
                     continue

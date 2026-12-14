@@ -40,7 +40,7 @@ def workout_plan(ctx: click.Context, week: date | None) -> None:
         _print_week(slots, today, proposed=True)
         click.echo(tr("Proposal only. Run plan set to confirm it."))
     else:
-        _print_week(slots, today, suggested=plan.completion_suggestions(calendar, monday))
+        _print_week(slots, today, suggested=plan.completion_suggestions(calendar, monday, Journal.catalog()))
 
 
 def _print_week(

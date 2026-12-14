@@ -87,7 +87,7 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
             slots = tuple(slot for slot in slots if slot.day >= today and slot.day not in recorded)
         programs = _programs(root, calendar, slots)
         by_day = {slot.day: slot for slot in slots}
-        suggested = plan.completion_suggestions(calendar, monday) if confirmed else {}
+        suggested = plan.completion_suggestions(calendar, monday, journal.catalog()) if confirmed else {}
         if confirmed and any(slot.activity_id is None and slot.day <= today for slot in slots):
             start = monday - timedelta(days=7)
             end = min(today, monday + timedelta(days=13))

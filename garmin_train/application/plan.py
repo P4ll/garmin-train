@@ -1,16 +1,24 @@
 from datetime import date, timedelta
 
 from garmin_train.application.ports import Schedule
+from garmin_train.application.review import select_plan
 from garmin_train.domain import plan
 from garmin_train.domain.activity import valid_activity_id
+from garmin_train.domain.catalog import Catalog
+from garmin_train.domain.programs import Exercise
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
 
 
-def calendar_defaults(calendar: Schedule) -> tuple[list[int], dict[str, str]]:
+def _templates(calendar: Schedule) -> tuple[list[int], dict[str, tuple[str, list[Exercise]]]]:
     days, programs = plan.schedule_defaults(calendar.read_schedule())
     refs = dict.fromkeys(calendar.reference(program, from_config=True) for program in programs)
-    return days, {ref: calendar.load_program(ref)[0] for ref in refs}
+    return days, {ref: calendar.load_program(ref) for ref in refs}
+
+
+def calendar_defaults(calendar: Schedule) -> tuple[list[int], dict[str, str]]:
+    days, templates = _templates(calendar)
+    return days, {ref: title for ref, (title, _) in templates.items()}
 
 
 def propose_week(calendar: Schedule, monday: date) -> tuple[plan.Slot, ...]:
@@ -38,15 +46,16 @@ def calendar_view(
 
 def save_week(calendar: Schedule, monday: date, assignments: dict[date, str]) -> None:
     start, end = plan.week_bounds(monday)
-    _, titles = calendar_defaults(calendar)
+    _, templates = _templates(calendar)
     rows = []
     for day, program in assignments.items():
         if type(day) is not date or not start <= day <= end:
             raise ValueError(tr("Every assignment must be dated within the selected week."))
         reference = calendar.reference(program)
-        if reference not in titles:
-            titles[reference] = calendar.load_program(reference)[0]
-        rows.append((day, reference, titles[reference]))
+        if reference not in templates:
+            templates[reference] = calendar.load_program(reference)
+        title, exercises = templates[reference]
+        rows.append((day, reference, title, exercises))
     calendar.replace_week(start, end, rows)
 
 
@@ -73,13 +82,32 @@ def unlink_activity(calendar: Schedule, day: date, activity_id: int, version: st
     calendar.unlink(day, activity_id, version)
 
 
-def completion_suggestions(calendar: Schedule, monday: date) -> dict[date, int]:
+def completion_suggestions(calendar: Schedule, monday: date, catalog: Catalog) -> dict[date, int]:
     start, end = plan.week_bounds(monday)
     data = calendar.completion_data(start, end)
     if not data:
         return {}
     schedule, linked = data
-    return plan.match_completions(schedule, linked, calendar.workout_summaries(start, end))
+    logs = calendar.workouts(start, end)
+    titles = ((log["activity_id"], log["date"], log.get("program", "")) for log in logs)
+    by_title = plan.match_completions(schedule, linked, titles)
+    candidates: dict[date, list[int]] = {}
+    for log in logs:
+        ident = log["activity_id"]
+        if ident in linked:
+            continue
+        day = date.fromisoformat(log["date"])
+        selected = None
+        if log["sets"]:
+            selected = select_plan(log, calendar.review_plans(ident, day), catalog, by_title=False)
+        if selected:
+            day = selected[0].day
+            if not start <= day <= end:
+                continue
+        elif by_title.get(day) != ident:
+            continue
+        candidates.setdefault(day, []).append(ident)
+    return {day: ids[0] for day, ids in candidates.items() if len(ids) == 1}
 
 
 def unlinked_workouts(calendar: Schedule, start: date, end: date) -> list[WorkoutLog]:

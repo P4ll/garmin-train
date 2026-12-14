@@ -28,6 +28,12 @@ class Exercise:
     rest_seconds: int | None = None
 
 
+def is_warmup(exercise: Exercise) -> bool:
+    return (exercise.code is not None and exercise.code[0] == "WARM_UP") or normalize(exercise.name) in {
+        "warm up", "разминка", "warmup"
+    }
+
+
 def _matching_codes(keys: set[str], aliases: Mapping[str, str], catalog: Catalog) -> dict[str, ExerciseCode]:
     codes = {key: parse_code(aliases[key], key, catalog) for key in keys & aliases.keys()}
     wanted = keys - codes.keys()

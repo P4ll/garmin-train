@@ -12,7 +12,7 @@ from garmin_train.domain.constants.coach import (
     RECENT_DAYS,
     STARTING_LOAD_REASON,
 )
-from garmin_train.domain.programs import Exercise, require_set_counts
+from garmin_train.domain.programs import Exercise, is_warmup, require_set_counts
 from garmin_train.domain.progress import ExerciseSession, exercise_sessions
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
@@ -62,7 +62,7 @@ def recommend(
         count = exercise.count
         assert count is not None
         code = exercise.code
-        if (code and code[0] == "WARM_UP") or label in {"warm up", "warmup", "разминка"}:
+        if is_warmup(exercise):
             result.append(Recommendation(exercise.name, count, None, None, tr("Warm-up only; keep it easy.")))
             continue
         weight = None

@@ -150,7 +150,7 @@ def test_off_day_link_and_invalid_or_duplicate_links(calendar, tmp_path):
     plan.save_week(calendar, NEXT_WEEK, {NEXT_WEEK: "legs"})
     record(tmp_path, 44, THURSDAY, "Ноги")
     record(tmp_path, 45, FRIDAY, "Спина")
-    assert plan.completion_suggestions(calendar, MONDAY) == {FRIDAY: 45}
+    assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {FRIDAY: 45}
     assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
 
     with pytest.raises(ValueError, match="No confirmed workout"):
@@ -188,12 +188,12 @@ def test_suggestions_need_exact_title_or_name_and_unique_same_day_match(calendar
     record(tmp_path, 3, WEDNESDAY, "  НОГИ ")
     record(tmp_path, 4, FRIDAY, "chest-arm")
     record(tmp_path, 5, FRIDAY, "Грудь и руки")
-    assert plan.completion_suggestions(calendar, MONDAY) == {WEDNESDAY: 3}
+    assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {WEDNESDAY: 3}
     assert calendar.week(MONDAY) == (Slot(TUESDAY, "back"), Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "chest-arm"))
     plan.link_activity(calendar, TUESDAY, 4)
-    assert plan.completion_suggestions(calendar, MONDAY) == {WEDNESDAY: 3, FRIDAY: 5}
+    assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {WEDNESDAY: 3, FRIDAY: 5}
     plan.link_activity(calendar, WEDNESDAY, 3)
-    assert plan.completion_suggestions(calendar, MONDAY) == {FRIDAY: 5}
+    assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {FRIDAY: 5}
 
 
 def test_suggestions_skip_title_shared_by_different_templates(calendar, tmp_path):
@@ -202,4 +202,4 @@ def test_suggestions_skip_title_shared_by_different_templates(calendar, tmp_path
     plan.save_week(calendar, MONDAY, {MONDAY: "first.txt", WEDNESDAY: "second.txt"})
     record(tmp_path, 1, MONDAY, "Push")
     record(tmp_path, 2, WEDNESDAY, "second")
-    assert plan.completion_suggestions(calendar, MONDAY) == {WEDNESDAY: 2}
+    assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {WEDNESDAY: 2}

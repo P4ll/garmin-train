@@ -46,7 +46,7 @@ def create_app(root: Path) -> Flask:
     schedule = Calendar(root)
     history = Journal(root)
     settings.register(app, root, schedule)
-    journal.register(app, root)
+    journal.register(app, root, schedule, history)
     calendar.register(app, schedule)
     programs.register(app, root)
     gym.register(app, root, schedule, history)

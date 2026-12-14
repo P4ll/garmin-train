@@ -7,10 +7,12 @@ from typing import Literal, NotRequired, TypedDict, cast
 
 from flask import Flask, abort, render_template, request
 
+from garmin_train.application.review import review_workout
 from garmin_train.domain import progress
 from garmin_train.domain.activity import valid_activity_id
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.repositories import files
+from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.journal import Journal
 from garmin_train.web.constants.journal import METRICS, PAGE_SIZE
 
@@ -140,7 +142,7 @@ def _chart(history: list[_HistoryRow], metric: _Metric, label: str) -> _Chart:
     }
 
 
-def register(app: Flask, root: Path) -> None:
+def register(app: Flask, root: Path, calendar: Calendar, journal_store: Journal) -> None:
     @app.get("/journal")
     def journal() -> str | tuple[str, int]:
         filters = {key: request.args.get(key, "").strip() for key in ("q", "date_from", "date_to")}
@@ -164,9 +166,13 @@ def register(app: Flask, root: Path) -> None:
         if not valid_activity_id(activity_id) or (log := files.read_workout(root, activity_id)) is None:
             abort(404)
         groups = [(name, list(sets)) for name, sets in groupby(log["sets"], itemgetter(1))]
-        return render_template(
-            "workout_detail.html", log=log, groups=groups, previous=files.previous_workout(root, log)
-        )
+        review = None
+        if groups:
+            day = date.fromisoformat(log["date"])
+            plans = calendar.review_plans(activity_id, day)
+            history = calendar.workouts(date.min, day)
+            review = review_workout(log, history, plans, journal_store)
+        return render_template("workout_detail.html", log=log, groups=groups, review=review)
 
     @app.get("/progress")
     def progress_view() -> str | tuple[str, int]:

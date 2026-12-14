@@ -43,7 +43,7 @@
     {% set unknown = log.sets|rejectattr('1')|list|length %}
     <div class="recent-row"{% if unknown %} data-review{% endif %}>
       <time datetime="{{ log.date }}">{{ log.date.split('-')|reverse|join('.') }}</time>
-      <a href="/workouts/{{ log.activity_id }}">{{ log.program }}</a>
+      <a href="{{ url_for('workout_detail', activity_id=log.activity_id) }}">{{ log.program or 'Без названия' }}{% if log.sets %} · Разбор{% endif %}</a>
       <small>Подходов: {{ log.sets|length }}</small>
       {% if log.sets %}<a href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">{{ 'Проверить: ' ~ unknown if unknown else 'Исправить' }}</a>{% endif %}
     </div>

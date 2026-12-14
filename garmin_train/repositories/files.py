@@ -289,18 +289,6 @@ def journal_workouts(
         return list(logs.values())
 
 
-def previous_workout(root: Path, log: WorkoutLog) -> tuple[int, str, int] | None:
-    if not (program := log.get("program")):
-        return None
-    with training_database(root) as db:
-        return cast("tuple[int, str, int] | None", db.execute(
-            """SELECT activity_id, date, (SELECT count(*) FROM workout_sets WHERE activity_id = workouts.activity_id)
-               FROM workouts WHERE (date, activity_id) < (?, ?) AND json_extract(details, '$.program') = ?
-               ORDER BY date DESC, activity_id DESC LIMIT 1""",
-            (log["date"], log["activity_id"], program),
-        ).fetchone())
-
-
 @contextmanager
 def _new_file(path: Path, encoding: str) -> Iterator[IO[str]]:
     temporary = None

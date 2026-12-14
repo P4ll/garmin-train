@@ -15,6 +15,10 @@ type _Rank = tuple[int, int]
 type _Match = tuple[Mapping[str, str], list[str], str, _Rank]
 
 
+def catalog_names(row: Mapping[str, str]) -> tuple[str, ...]:
+    return row["name_ru"], row["garmin_en"], row["garmin_ru"], *row["aliases"].split("|")
+
+
 def normalize(name: str) -> str:
     return re.sub(r"[\W_]+", " ", name.casefold().replace("ё", "е")).strip()
 

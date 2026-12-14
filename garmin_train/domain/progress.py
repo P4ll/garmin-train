@@ -8,6 +8,7 @@ from typing import cast
 from garmin_train.domain.catalog import (
     Catalog,
     ExerciseCode,
+    catalog_names,
     format_code,
     normalize,
     parse_code,
@@ -30,10 +31,6 @@ class DayProgress:
     partial_volume: bool
 
 
-def _catalog_names(row: Mapping[str, str]) -> tuple[str, ...]:
-    return row["name_ru"], row["garmin_en"], row["garmin_ru"], *row["aliases"].split("|")
-
-
 def resolve_exercise(
     name: str, catalog: Catalog, read_aliases: Callable[[], Mapping[str, str]]
 ) -> ExerciseCode | None:
@@ -46,7 +43,7 @@ def resolve_exercise(
     if (alias_code := read_aliases().get(query)) is not None:
         return parse_code(alias_code, name, catalog)
     matches = [
-        code for code, row in catalog.items() if any(query == normalize(label) for label in _catalog_names(row))
+        code for code, row in catalog.items() if any(query == normalize(label) for label in catalog_names(row))
     ]
     if len(matches) > 1:
         raise ValueError(
@@ -70,7 +67,7 @@ def exercise_sessions(
     specific = code is not None and code[1] is not None
     by_code = target is not None and name.strip().upper() == target
     known_names = (
-        {normalize(value) for value in _catalog_names(catalog[target])}
+        {normalize(value) for value in catalog_names(catalog[target])}
         if target is not None and target in catalog
         else set()
     )
@@ -86,7 +83,7 @@ def exercise_sessions(
         note_only = log.get("note_only")
         for index, (number, raw_label, reps, weight, _) in enumerate(log["sets"]):
             key = keys[index] if keys else None
-            label = cast(str, raw_label)
+            label = cast(str, raw_label or "")
             label_name = normalize(label)
             if note_only and number in note_only:
                 recorded_code = None
