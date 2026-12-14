@@ -35,6 +35,17 @@
 .calendar-unlink p { margin-bottom: 7px; }
 .workout-gym-link { margin-top: 9px; }
 .week-list .day:target { outline: 2px solid var(--accent); outline-offset: -2px; }
+.coach-settings h3 { font-size: 16px; margin: 16px 0 4px; }
+.coach-dates, .coach-goal { display: grid; gap: 10px; margin: 10px 0; }
+.coach-dates { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.coach-goal { grid-template-columns: minmax(0, 1fr) 80px 80px; align-items: center; font-size: 14px; }
+.coach-goal span { overflow-wrap: anywhere; }
+.coach-settings label { min-width: 0; }
+.coach-settings input { display: block; width: 100%; min-width: 0; margin-top: 4px; font-size: 16px; }
+@media (max-width: 480px) {
+  .coach-goal { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; }
+  .coach-goal span { grid-column: 1 / -1; }
+}
 
 @media (max-width: 700px) {
   .month-grid td { height: 60px; }

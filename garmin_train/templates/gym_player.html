@@ -13,7 +13,8 @@
         </table>
         {% if block.last %}<p>В прошлый раз · {{ block.last.day.strftime('%d.%m') }}<br>
           {% for reps, weight in block.last.measurements %}{{ reps or '—' }} × {{ weight|display_weight if weight is not none else '—' }} {{ weight_unit }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
-        <p>{{ 'Цели заданы в программе.' if ex.measurements else block.rec.reason }}</p>
+        {% if ex.measurements %}<p>Цели заданы в программе. Они имеют приоритет над советом тренера.</p>{% endif %}
+        <p>{{ block.rec.reason }}</p>
       </div>
       <p data-substitute hidden>Временная замена. Подбери комфортную нагрузку заново.</p>
       <details><summary>Заменить на сегодня</summary>

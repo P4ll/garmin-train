@@ -37,7 +37,10 @@ def watch_program(title: str, blocks: Iterable[GymBlock]) -> dict[str, object]:
         count = cast(int, exercise.count)  # Gym blocks contain counted exercises.
         for index, (reps, weight) in enumerate(targets):
             step = add(3, "interval", 10, "reps", reps) if reps else add(3, "interval", 1, "lap.button", None)
-            step["description"] = exercise.name
+            description = exercise.name
+            if not reps and (rep_range := block["rec"].rep_range):
+                description += f" · {rep_range[0]}–{rep_range[1]}"
+            step["description"] = description
             if exercise.code:
                 category, variant = exercise.code
                 step.update(category=category, exerciseName=variant or "")

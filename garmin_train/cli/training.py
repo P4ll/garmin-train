@@ -5,6 +5,7 @@ from pathlib import Path
 import click
 
 from garmin_train.application import plan
+from garmin_train.application.training import prescription
 from garmin_train.cli.constants import WEEK_HELP
 from garmin_train.cli.locale import LocalizedCommand, LocalizedGroup
 from garmin_train.domain import coach
@@ -12,7 +13,6 @@ from garmin_train.domain.plan import Slot, week_start
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.journal import Journal
-from garmin_train.repositories.programs import load_counted_program
 
 
 @click.command("gui", cls=LocalizedCommand, help="Open the local browser interface for your training week.")
@@ -134,23 +134,24 @@ def coach_login(root: Path) -> None:
 @click.pass_obj
 def coach_workout(root: Path, program: str | None, increments: tuple[str, ...], explain: bool) -> None:
     today = date.today()
+    calendar = Calendar(root)
     if program is None:
-        slot = Calendar(root).next_slot(today)
+        slot = calendar.next_slot(today)
         if slot is None:
             raise ValueError(tr("No confirmed upcoming workout. Run plan or specify --program."))
-        program = slot.program
         click.echo(tr("Planned workout: {day}", day=slot.day))
-    title, exercises = load_counted_program(root, program)
-    steps = _weight_steps(increments)
-    journal = Journal(root)
-    recommendation = coach.recommend(
-        journal.logs(), exercises, catalog=journal.catalog(), today=today, steps=steps
-    )
-    click.echo(terminal_text(title))
+    else:
+        slot = Slot(today, calendar.reference(program))
+    workout = prescription(calendar, Journal(root), slot, today, step_overrides=_weight_steps(increments))
+    click.echo(terminal_text(workout.title))
     lines = []
-    for number, exercise in enumerate(recommendation, 1):
+    for number, (planned, exercise) in enumerate(workout.pairs(), 1):
         reps = f"{exercise.rep_range[0]}–{exercise.rep_range[1]}" if exercise.rep_range else "—"
         weight = f"{exercise.weight_kg:g} kg" if exercise.weight_kg is not None else "—"
+        if planned.measurements or exercise.set_weights:
+            targets = coach.set_targets(planned, exercise)
+            reps = " / ".join(str(n) if n is not None else reps for n, _ in targets)
+            weight = " / ".join(f"{kg:g} kg" if kg is not None else "—" for _, kg in targets)
         line = tr(
             "{number}. {name} | sets: {sets} | reps: {reps} | weight: {weight} | {reason}",
             number=number,

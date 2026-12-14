@@ -1,16 +1,23 @@
+import json
 import os
-from contextlib import AbstractContextManager
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
+from hashlib import sha256
 from pathlib import Path
 from shlex import quote
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import cast
 
 from garmin_train.domain.activity import ActivityState
+from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import terminal_text
 from garmin_train.repositories import files
+from garmin_train.repositories.cycle import load_plan
 
 
 def _shell_path(path: Path) -> str:
@@ -23,6 +30,46 @@ def _shell_path(path: Path) -> str:
         absolute += "/."
     octets = "".join(f"\\0{byte:03o}" for byte in os.fsencode(absolute))
     return f"\"$(printf '%b' '{octets}')\""
+
+
+def _fingerprint(value: object) -> str:
+    return sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
+
+
+def _effort_keys(log: WorkoutLog) -> Iterator[tuple[int, str]]:
+    sets = log["sets"]
+    keys = [tuple(key) if key else None for key in log.get("label_keys", ())]
+    key_counts = Counter(keys)
+    number_counts = Counter(row[0] for row in sets)
+    context = None
+    for position, row in enumerate(sets):
+        number = row[0]
+        if type(number) is not int or number < 1 or number_counts[number] != 1:
+            continue
+        key = keys[position] if position < len(keys) else None
+        if key and key_counts[key] == 1:
+            yield number, _fingerprint((log["activity_id"], log["date"], key, row[1:]))
+        else:
+            # Without a stable key, a renumbered or replaced set can look identical.
+            if context is None:
+                context = _fingerprint((log["activity_id"], log["date"], sets, keys))
+            yield number, _fingerprint((context, position))
+
+
+def _effort_version(number: int, key: str, rir: float | None) -> str:
+    return _fingerprint((number, key, rir))
+
+
+@contextmanager
+def _effort_database(root: Path) -> Iterator[Connection]:
+    with files.training_database(root) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS set_effort (
+            activity_id INTEGER NOT NULL REFERENCES workouts(activity_id) ON DELETE CASCADE,
+            set_key TEXT NOT NULL,
+            rir REAL NOT NULL CHECK (rir IN (0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4)),
+            PRIMARY KEY (activity_id, set_key)
+        )""")
+        yield db
 
 
 @dataclass(frozen=True)
@@ -75,6 +122,9 @@ class Journal:
         path = self.root / "coach-steps.json"
         return cast(dict[str, dict[str, float]], files.read_json(path)) if path.is_file() else {}
 
+    def coach_plan(self, program: str) -> CoachPlan:
+        return load_plan(self.root, program)
+
     def weight_steps(self, program: str) -> dict[str, float]:
         return self._saved_steps().get(program, {})
 
@@ -86,6 +136,53 @@ class Journal:
 
     def logs(self) -> list[WorkoutLog]:
         return list(files.workout_logs(self.root))
+
+    def efforts(self, logs: Sequence[WorkoutLog]) -> dict[tuple[int, int], float]:
+        ids = {log["activity_id"] for log in logs if log["sets"]}
+        if not ids:
+            return {}
+        stored: dict[int, dict[str, float]] = {}
+        with _effort_database(self.root) as db:
+            for activity_id, key, rir in db.execute(
+                "SELECT activity_id, set_key, rir FROM set_effort WHERE activity_id IN (SELECT value FROM json_each(?))",
+                (json.dumps(list(ids)),),
+            ):
+                stored.setdefault(activity_id, {})[key] = rir
+        result: dict[tuple[int, int], float] = {}
+        for log in logs:
+            activity_id = log["activity_id"]
+            if ratings := stored.get(activity_id):
+                for number, key in _effort_keys(log):
+                    if key in ratings:
+                        result[activity_id, number] = ratings[key]
+        return result
+
+    @staticmethod
+    def effort_versions(log: WorkoutLog, efforts: Mapping[tuple[int, int], float]) -> dict[int, str]:
+        return {
+            number: _effort_version(number, key, efforts.get((log["activity_id"], number)))
+            for number, key in _effort_keys(log)
+        }
+
+    def save_effort(self, activity_id: int, number: int, version: str, rir: float | None) -> bool:
+        with _effort_database(self.root) as db:
+            log = files._read_workouts(db, activity_id).get(activity_id)
+            if log is None:
+                return False
+            key = next((key for candidate, key in _effort_keys(log) if candidate == number), None)
+            if key is None:
+                return False
+            current = db.execute(
+                "SELECT rir FROM set_effort WHERE activity_id = ? AND set_key = ?", (activity_id, key)
+            ).fetchone()
+            if version != _effort_version(number, key, current[0] if current else None):
+                return False
+            if rir is None:
+                db.execute("DELETE FROM set_effort WHERE activity_id = ? AND set_key = ?", (activity_id, key))
+            else:
+                db.execute("""INSERT INTO set_effort (activity_id, set_key, rir) VALUES (?, ?, ?)
+                    ON CONFLICT (activity_id, set_key) DO UPDATE SET rir = excluded.rir""", (activity_id, key, rir))
+        return True
 
     def page(self, start: date, end: date, *, limit: int, offset: int) -> tuple[list[WorkoutLog], bool]:
         logs = files.journal_workouts(self.root, start, end, limit=limit + 1, offset=offset)

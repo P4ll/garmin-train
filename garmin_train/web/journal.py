@@ -5,7 +5,8 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, cast
 
-from flask import Flask, abort, render_template, request
+from flask import Flask, abort, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
 
 from garmin_train.application.review import review_workout
 from garmin_train.domain import progress
@@ -17,6 +18,13 @@ from garmin_train.repositories.journal import Journal
 from garmin_train.web.constants.journal import METRICS, PAGE_SIZE
 
 type _Metric = Literal["weight", "reps", "volume"]
+
+_EFFORT_VALUES = (("RIR", tuple(step / 2 for step in range(9))), ("RPE", tuple(6 + step / 2 for step in range(9))))
+_EFFORT_RIR = {
+    f"{scale}:{score:g}": score if scale == "RIR" else 10 - score
+    for scale, scores in _EFFORT_VALUES
+    for score in scores
+}
 
 
 class _HistoryRow(TypedDict):
@@ -163,16 +171,39 @@ def register(app: Flask, root: Path, calendar: Calendar, journal_store: Journal)
 
     @app.get("/workouts/<int:activity_id>")
     def workout_detail(activity_id: int) -> str:
-        if not valid_activity_id(activity_id) or (log := files.read_workout(root, activity_id)) is None:
+        if not valid_activity_id(activity_id) or (log := journal_store.read(activity_id)) is None:
             abort(404)
         groups = [(name, list(sets)) for name, sets in groupby(log["sets"], itemgetter(1))]
         review = None
+        efforts = {}
         if groups:
             day = date.fromisoformat(log["date"])
             plans = calendar.review_plans(activity_id, day)
             history = calendar.workouts(date.min, day)
-            review = review_workout(log, history, plans, journal_store)
-        return render_template("workout_detail.html", log=log, groups=groups, review=review)
+            efforts = journal_store.efforts(history)
+            review = review_workout(log, history, plans, journal_store, efforts)
+        return render_template(
+            "workout_detail.html", log=log, groups=groups, review=review, efforts=efforts,
+            effort_versions=journal_store.effort_versions(log, efforts), effort_values=_EFFORT_VALUES,
+        )
+
+    @app.post("/workouts/<int:activity_id>/effort/<int:number>")
+    def save_workout_effort(activity_id: int, number: int) -> ResponseReturnValue:
+        if not valid_activity_id(activity_id):
+            abort(404)
+        back_url = url_for("workout_detail", activity_id=activity_id, _anchor="workout-effort")
+        score = request.form.get("effort")
+        if score is None or (score and score not in _EFFORT_RIR):
+            return render_template(
+                "error.html", message="Выбери оценку из списка или «Без оценки».", back_url=back_url,
+            ), 400
+        if not journal_store.save_effort(
+            activity_id, number, request.form.get("set_version", ""), _EFFORT_RIR.get(score),
+        ):
+            return render_template(
+                "error.html", message="Подход или его оценка изменились. Открой тренировку заново.", back_url=back_url,
+            ), 409
+        return redirect(url_for("workout_detail", activity_id=activity_id, _anchor=f"effort-set-{number}"), 303)
 
     @app.get("/progress")
     def progress_view() -> str | tuple[str, int]:

@@ -44,10 +44,11 @@ class _JournalWorkout(TypedDict):
 def _planned_exercises(workout: Prescription) -> Iterator[_PlannedExercise]:
     for exercise, rec in workout.pairs():
         item: _PlannedExercise = {"name": rec.name, "sets": rec.sets, "rep_range": rec.rep_range}
-        if exercise.measurements:
+        if exercise.measurements or rec.set_weights:
             item["targets_reps_kg"] = set_targets(exercise, rec)
         else:
             item["kg"] = rec.weight_kg
+        if not exercise.measurements:
             item["reason"] = rec.reason
         yield item
 

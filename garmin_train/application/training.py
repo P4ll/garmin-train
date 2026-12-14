@@ -7,6 +7,7 @@ from garmin_train.application import plan
 from garmin_train.application.ports import Schedule, TrainingHistory
 from garmin_train.domain import coach
 from garmin_train.domain.catalog import Catalog
+from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import Slot
 from garmin_train.domain.programs import Exercise
 from garmin_train.domain.progress import ExerciseSession, exercise_sessions
@@ -26,6 +27,7 @@ class Prescription:
     exercises: list[Exercise]
     recommendations: list[coach.Recommendation]
     steps: dict[int, float]
+    coach_plan: CoachPlan
 
     def pairs(self) -> Iterator[tuple[Exercise, coach.Recommendation]]:
         return zip(self.exercises, self.recommendations, strict=True)
@@ -38,6 +40,7 @@ def prescription(
     today: date,
     *,
     logs: Sequence[WorkoutLog] | None = None,
+    step_overrides: dict[int, float] | None = None,
 ) -> Prescription:
     title, exercises = calendar.load_program(slot.program)
     weights = journal.weight_steps(slot.program)
@@ -46,10 +49,16 @@ def prescription(
         for number, exercise in enumerate(exercises, 1)
         if exercise.name in weights
     }
+    if step_overrides:
+        steps.update(step_overrides)
     if logs is None:
         logs = journal.logs()
-    recommendations = coach.recommend(logs, exercises, catalog=journal.catalog(), today=today, steps=steps)
-    return Prescription(title, exercises, recommendations, steps)
+    settings = journal.coach_plan(slot.program)
+    recommendations = coach.recommend(
+        logs, exercises, catalog=journal.catalog(), today=min(today, slot.day), steps=steps,
+        plan=settings, workout_day=slot.day, efforts=journal.efforts(logs),
+    )
+    return Prescription(title, exercises, recommendations, steps, settings)
 
 
 def upcoming_workout(calendar: Schedule, today: date) -> tuple[Slot | None, bool]:

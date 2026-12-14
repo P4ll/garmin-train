@@ -63,7 +63,7 @@
         </dl>
         {% if block.deviations %}<p>Вес или повторы отличаются от плана: № {{ block.deviations|join(', ') }}.</p>{% endif %}
         {% if block.advice and block.advice.rep_range %}
-          <p class="review-advice"><b>Следующий раз{% if block.advice.weight_kg is not none %} · {{ block.advice.weight_kg|display_weight }} {{ weight_unit }}{% endif %}.</b> {{ block.advice.reason }}</p>
+          <p class="review-advice"><b>Следующий раз{% if block.advice.weight_kg is not none %} · {{ block.advice.weight_kg|display_weight }} {{ weight_unit }}{% elif block.advice.set_weights %} · {{ block.advice.set_weights|map('display_weight')|join(' / ') }} {{ weight_unit }}{% endif %}.</b> {{ block.advice.reason }}</p>
         {% endif %}
       </section>
     {% endfor %}

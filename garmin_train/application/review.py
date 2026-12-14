@@ -77,7 +77,11 @@ def _volume_change(current: float | None, previous: WorkoutLog) -> float | None:
 
 
 def review_workout(
-    log: WorkoutLog, history: Sequence[WorkoutLog], plans: list[ReviewPlan], journal: TrainingHistory
+    log: WorkoutLog,
+    history: Sequence[WorkoutLog],
+    plans: list[ReviewPlan],
+    journal: TrainingHistory,
+    efforts: dict[tuple[int, int], float],
 ) -> Review:
     """History is newest first, through the activity's local day, including the activity."""
     catalog = journal.catalog()
@@ -111,7 +115,10 @@ def review_workout(
     day = date.fromisoformat(log["date"])
     increments = journal.weight_steps(plan[0].program) if plan else {}
     steps = {i: increments[ex.name] for i, ex in enumerate(exercises, 1) if ex.name in increments}
-    advice = coach.recommend(history, exercises, catalog=catalog, today=day, steps=steps)
+    advice = coach.recommend(
+        history, exercises, catalog=catalog, today=day, steps=steps,
+        plan=journal.coach_plan(plan[0].program) if plan else None, efforts=efforts,
+    )
     blocks = []
     matched = total = 0
     names = Counter(normalize(ex.name) for ex in exercises)

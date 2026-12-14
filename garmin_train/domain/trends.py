@@ -21,20 +21,20 @@ class Trend:
     plateau: bool
 
 
-def _plateau(sessions: Sequence[ExerciseSession]) -> bool:
-    if len(sessions) != 4 or len({session.day for session in sessions}) != 4:
+def plateau(sessions: Sequence[ExerciseSession]) -> bool:
+    if len(sessions) < 4 or (len(sessions) > 4 and sessions[-5].day == sessions[-4].day):
         return False
-    baseline = sessions[0].measurements
-    weight = baseline[0][1]
-    if weight is None:
+    recent = sessions[-4:]
+    if len({session.day for session in recent}) != 4:
         return False
+    baseline = recent[0].measurements
     totals = []
-    for session in sessions:
+    for session in recent:
         if len(session.measurements) != len(baseline):
             return False
         total = 0
-        for reps, load in session.measurements:
-            if reps is None or load != weight:
+        for index, (reps, load) in enumerate(session.measurements):
+            if reps is None or load is None or load != baseline[index][1]:
                 return False
             total += reps
         totals.append(total)
@@ -69,8 +69,8 @@ def trend(log: WorkoutLog, history: Sequence[WorkoutLog], exercise: Exercise, ca
     best = exercise_progress((current,))[0].best
     prior = max((entry.best for entry in exercise_progress(sessions) if entry.best is not None), default=None)
     record = best is not None and prior is not None and best > prior
-    comparable = previous is not None and (len(sessions) < 4 or sessions[-4].day != sessions[-3].day)
-    return Trend(previous, record, not record and comparable and _plateau([*sessions[-3:], current]))
+    sessions.append(current)
+    return Trend(previous, record, not record and plateau(sessions))
 
 
 def volume(log: WorkoutLog) -> tuple[float | None, bool]:

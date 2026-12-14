@@ -1,9 +1,11 @@
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from datetime import date
 from pathlib import Path
 from typing import Protocol
 
 from garmin_train.domain.activity import ActivityState, ExerciseSets
+from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import Slot
 from garmin_train.domain.programs import Exercise
 from garmin_train.domain.workout import WorkoutLog
@@ -51,6 +53,8 @@ class TrainingHistory(Protocol):
     def catalog(self) -> dict[str, dict[str, str]]: ...
     def logs(self) -> list[WorkoutLog]: ...
     def weight_steps(self, program: str) -> dict[str, float]: ...
+    def coach_plan(self, program: str) -> CoachPlan: ...
+    def efforts(self, logs: Sequence[WorkoutLog]) -> dict[tuple[int, int], float]: ...
     def page(self, start: date, end: date, *, limit: int, offset: int) -> tuple[list[WorkoutLog], bool]: ...
 
 

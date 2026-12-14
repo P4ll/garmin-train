@@ -26,6 +26,13 @@ Open [127.0.0.1:8765](http://127.0.0.1:8765/) and sign in to Garmin in Settings.
 - Sending a program creates a new Garmin Connect workout and requests delivery to the last synced device. Confirm only once and sync the watch. Check the Connect library before retrying an interrupted upload.
 - Sign in to ChatGPT from Settings. Chat history is stored locally. The SQLite download contains the journal, calendar and conversations, not tokens, program files or edit backups.
 
+## Smart coach
+
+- Open an upcoming session in Calendar. Set weight increments and optional goals per exercise and program. A goal such as 100 kg for 5 reps needs both numbers in one set. Outside a cycle the goal sets the upper rep target. Explicit program targets take priority.
+- Optionally choose a cycle start week: two hypertrophy weeks (8–12 reps), one strength week (4–6), one recovery week (6–8), then repeat. You can also select a single deload week. Recovery targets about 85% of the working load, rounded down to the available increment.
+- Rate sets in Journal using RIR (reps left) or RPE (6–10). RPE 9 means one rep left. Ratings stay local, not in Garmin.
+- The coach considers up to eight sessions in 12 weeks. Load increases require a known increment and two recent successes with matching loads. Mixed loads progress by set. Near-failure effort blocks increases. Repeated strain or missed reps can prompt a deload suggestion, never an automatic schedule change. Four comparable sessions without rep progress can trigger plateau advice.
+
 ## Edit a workout
 
 ```sh

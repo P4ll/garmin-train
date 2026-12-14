@@ -12,9 +12,51 @@
   <div class="journal-actions">
     <a class="button secondary" href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">Править в Garmin</a>
     <a class="button secondary" href="{{ request.script_root }}/programs/new?activity_id={{ log.activity_id }}">Создать программу</a>
+    {% if effort_versions %}<a class="button secondary" href="#workout-effort">Оценить подходы</a>{% endif %}
   </div>
   {% if review %}
     {% include 'workout_review.html' %}
+    {% if effort_versions %}
+      <section class="workout-effort" id="workout-effort" aria-labelledby="effort-title">
+        <h2 id="effort-title">Усилие в подходах</h2>
+        <p class="journal-muted">Оцени рабочие подходы для умного тренера. RIR — сколько повторов оставалось в запасе; RPE 10 — без запаса. Оценки сохраняются только здесь, не в Garmin.</p>
+        <ul class="effort-list">
+          {% for number, name, reps, weight, duration in log.sets if number in effort_versions %}
+            {% set saved = efforts.get((log.activity_id, number)) %}
+            <li id="effort-set-{{ number }}">
+              <form method="post" action="{{ url_for('save_workout_effort', activity_id=log.activity_id, number=number) }}">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="set_version" value="{{ effort_versions[number] }}">
+                <label for="effort-{{ number }}">
+                  <strong>№ {{ number }} · {{ name or 'Упражнение без названия' }}</strong>
+                  {% if reps is not none or weight is not none or duration is not none %}
+                    <small class="journal-muted">
+                      {% if reps is not none %}Повторы: {{ reps }}{% endif %}
+                      {% if weight is not none %}{% if reps is not none %} · {% endif %}Вес: {{ weight|display_weight }} {{ weight_unit }}{% endif %}
+                      {% if duration is not none %}{% if reps is not none or weight is not none %} · {% endif %}Время: {{ '%g'|format(duration) }} с{% endif %}
+                    </small>
+                  {% endif %}
+                  {% if saved is not none %}
+                    <small class="effort-saved">Сохранено: RIR {{ '%g'|format(saved)|replace('.', ',') }} · RPE {{ '%g'|format(10 - saved)|replace('.', ',') }}</small>
+                  {% endif %}
+                </label>
+                <select id="effort-{{ number }}" name="effort">
+                  <option value="">{{ 'Без оценки (очистить)' if saved is not none else 'Без оценки' }}</option>
+                  {% for scale, scores in effort_values %}
+                    <optgroup label="{{ scale }}">
+                      {% for score in scores %}
+                        <option value="{{ scale }}:{{ '%g'|format(score) }}"{% if scale == 'RIR' and score == saved %} selected{% endif %}>{{ scale }} {{ '%g'|format(score)|replace('.', ',') }}</option>
+                      {% endfor %}
+                    </optgroup>
+                  {% endfor %}
+                </select>
+                <button class="button secondary" type="submit">Сохранить</button>
+              </form>
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
     <details class="workout-source">
       <summary>Исходные подходы · {{ log.sets|length }}</summary>
       <div class="journal-groups">

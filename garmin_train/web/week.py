@@ -9,12 +9,14 @@ from flask.typing import ResponseReturnValue
 
 from garmin_train.application import plan
 from garmin_train.application.training import prescription, upcoming_workout
-from garmin_train.domain.coach import Recommendation, set_targets
+from garmin_train.domain.coach import Recommendation, goal_options, set_targets
+from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import Slot, week_start
-from garmin_train.domain.programs import program_name
+from garmin_train.domain.programs import Exercise, program_name
 from garmin_train.repositories import files, preferences
 from garmin_train.repositories.calendar import Calendar
 from garmin_train.repositories.constants.garmin import TOKEN_FILE
+from garmin_train.repositories.cycle import save_plan
 from garmin_train.repositories.journal import Journal
 from garmin_train.repositories.programs import user_programs
 from garmin_train.web.common import parse_day
@@ -112,6 +114,7 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         steps: dict[int, float] = {}
         coach_error: str | None = None
         targets = {}
+        workout = None
         if focus:
             try:
                 workout = prescription(calendar, journal, focus, today)
@@ -119,7 +122,7 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
                 targets = {
                     i: set_targets(exercise, rec)
                     for i, (exercise, rec) in enumerate(workout.pairs())
-                    if exercise.measurements
+                    if exercise.measurements or rec.set_weights
                 }
             except (OSError, ValueError) as exc:
                 coach_error = str(exc)
@@ -139,6 +142,8 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
             title=title,
             recommendations=recommendations,
             targets=targets,
+            workout=workout,
+            goal_names=goal_options(workout.exercises) if workout else {},
             steps=steps,
             coach_error=coach_error,
             requested=requested,
@@ -179,14 +184,47 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         flash("Тренировка отмечена выполненной.", "success")
         return redirect(url_for("index", week=week_start(planned)), 303)
 
-    @app.post("/steps")
-    def save_steps() -> ResponseReturnValue:
+    def planned_exercises() -> tuple[date, str, list[Exercise]]:
         day = parse_day(request.form.get("day", ""))
         reference = request.form.get("program", "")
-        monday, _, slots = plan.calendar_view(calendar, day, date.today())
-        if Slot(day, reference) not in slots:
+        today = date.today()
+        _, _, slots = plan.calendar_view(calendar, day, today)
+        if day < today or Slot(day, reference) not in slots:
             raise ValueError("Эта тренировка больше не запланирована. Открой календарь заново.")
-        _, exercises = calendar.load_program(reference)
+        return day, reference, calendar.load_program(reference)[1]
+
+    @app.post("/coach/plan")
+    def save_coach_plan() -> ResponseReturnValue:
+        day, reference, exercises = planned_exercises()
+        options = goal_options(exercises)
+        goals = {}
+        for number in range(1, len(exercises) + 1):
+            weight = request.form.get(f"kg-{number}", "").strip()
+            reps = request.form.get(f"reps-{number}", "").strip()
+            if not weight and not reps:
+                continue
+            if number not in options:
+                raise ValueError("Нельзя задать цель для разминки или неоднозначного упражнения.")
+            try:
+                kg, count = float(weight.replace(",", ".")), int(reps)
+                if not isfinite(kg) or kg <= 0 or count <= 0:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError(f"{options[number]}: укажи положительный вес и целое число повторов.") from exc
+            goals[options[number]] = kg, count
+        start = request.form.get("cycle_start")
+        deload = request.form.get("deload_week")
+        try:
+            settings = CoachPlan(goals, parse_day(start) if start else None, parse_day(deload) if deload else None)
+        except ValueError as exc:
+            raise ValueError("Выбери дату цикла или разгрузки с 2000 по 9998 год.") from exc
+        save_plan(root, reference, settings)
+        flash("Цели и цикл программы сохранены.", "success")
+        return redirect(url_for("index", week=week_start(day), day=day, _anchor="workout"), 303)
+
+    @app.post("/steps")
+    def save_steps() -> ResponseReturnValue:
+        day, reference, exercises = planned_exercises()
         weights = {}
         for number, exercise in enumerate(exercises, 1):
             value = request.form.get(str(number), "").strip()
@@ -201,4 +239,4 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
             weights[exercise.name] = weight
         journal.save_weight_steps(reference, weights)
         flash("Шаги веса сохранены для этой программы.", "success")
-        return redirect(url_for("index", week=monday, day=day, _anchor="workout"), 303)
+        return redirect(url_for("index", week=week_start(day), day=day, _anchor="workout"), 303)

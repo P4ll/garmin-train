@@ -178,7 +178,10 @@
           {% for exercise in recommendations %}
             <tr>
               {% set planned = targets.get(loop.index0) %}
-              <th scope="row"><span>{{ exercise.name }}</span><small>{{ 'По подходам из программы' if planned else exercise.reason }}</small></th>
+              <th scope="row"><span>{{ exercise.name }}</span>
+                {% if workout.exercises[loop.index0].measurements %}<small>Цели программы имеют приоритет.</small>{% endif %}
+                <small>{{ exercise.reason }}</small>
+              </th>
               <td>{{ exercise.sets }}</td>
               {% if planned %}
                 <td>{% for reps, _ in planned %}{{ reps if reps is not none else (exercise.rep_range|join('–') if exercise.rep_range else '—') }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
@@ -208,6 +211,35 @@
               {% endif %}
             {% endfor %}
             <button class="button secondary compact" type="submit">Сохранить шаги</button>
+          </form>
+        </details>
+        {% set coach = workout.coach_plan %}
+        {% set phase = coach.phase(focus.day) %}
+        <details class="step-settings coach-settings">
+          <summary>Умный тренер · {{ {'standard':'цели и цикл', 'strength':'сила', 'hypertrophy':'гипертрофия', 'recovery':'восстановление'}[phase] }}</summary>
+          <form method="post" action="{{ url_for('save_coach_plan') }}" class="steps-form">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="day" value="{{ focus.day }}">
+            <input type="hidden" name="program" value="{{ focus.program }}">
+            <p>Для программы «{{ title }}». Оставь даты пустыми, чтобы тренироваться без цикла.</p>
+            <div class="coach-dates">
+              <label>Начало цикла<input type="date" name="cycle_start" value="{{ coach.cycle_start or '' }}" min="2000-01-01" max="9998-12-31"></label>
+              <label>Разгрузочная неделя<input type="date" name="deload_week" value="{{ coach.deload_week or '' }}" min="2000-01-01" max="9998-12-31"></label>
+            </div>
+            <p>С понедельника выбранной недели: две недели гипертрофии, одна на силу, одна на восстановление. Цикл повторяется. Разгрузку можно выбрать отдельно.</p>
+            {% if goal_names %}
+              <h3>Цели на один подход</h3>
+              <p>Введи вес и повторы или очисти оба поля, чтобы снять цель.</p>
+              {% for number, name in goal_names.items() %}
+                {% set goal = coach.goals.get(name) %}
+                <div class="coach-goal" role="group" aria-label="{{ name }}">
+                  <span>{{ name }}</span>
+                  <label>Вес, кг<input inputmode="decimal" name="kg-{{ number }}" value="{{ goal[0]|kg if goal else '' }}"></label>
+                  <label>Повторы<input type="number" min="1" step="1" name="reps-{{ number }}" value="{{ goal[1] if goal else '' }}"></label>
+                </div>
+              {% endfor %}
+            {% endif %}
+            <button class="button primary compact" type="submit">Сохранить цели и цикл</button>
           </form>
         </details>
       {% endif %}

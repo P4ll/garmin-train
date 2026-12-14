@@ -21,6 +21,7 @@ from garmin_train.i18n import tr
 class ExerciseSession:
     day: date
     measurements: tuple[tuple[int | None, float | None], ...]
+    min_rir: float | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ def exercise_sessions(
     start: date,
     end: date,
     code: ExerciseCode | None = None,
+    efforts: Mapping[tuple[int, int], float] | None = None,
 ) -> list[ExerciseSession]:
     """Collect comparable sessions from workout records; labels are reported by Garmin or the user."""
     query = normalize(name)
@@ -79,6 +81,7 @@ def exercise_sessions(
         if not start <= day <= end:
             continue
         measurements = []
+        min_rir = None
         keys = log.get("label_keys")
         note_only = log.get("note_only")
         for index, (number, raw_label, reps, weight, _) in enumerate(log["sets"]):
@@ -113,8 +116,12 @@ def exercise_sessions(
                 else None
             )
             measurements.append((reps, weight))
+            if efforts:
+                rir = efforts.get((log["activity_id"], cast(int, number)))
+                if rir is not None and (min_rir is None or rir < min_rir):
+                    min_rir = rir
         if measurements:
-            sessions.append((day, log["activity_id"], tuple(measurements)))
+            sessions.append((day, log["activity_id"], ExerciseSession(day, tuple(measurements), min_rir)))
     if len(category_names) > 1:
         raise ValueError(
             tr(
@@ -126,8 +133,8 @@ def exercise_sessions(
         raise ValueError(
             tr("Exercise name is ambiguous. Use a Garmin code: {codes}.", codes=", ".join(sorted(codes)))
         )
-    sessions.sort()
-    return [ExerciseSession(day, measurements) for day, _, measurements in sessions]
+    sessions.sort(key=lambda item: (item[0], item[1]))
+    return [session for _, _, session in sessions]
 
 
 def exercise_progress(sessions: Iterable[ExerciseSession]) -> list[DayProgress]:

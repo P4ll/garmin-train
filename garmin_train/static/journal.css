@@ -65,6 +65,19 @@
 .review-block p { font-size: 14px; }
 .review-advice { color: var(--accent); margin-top: 6px; max-width: 72ch; }
 .workout-source summary { padding: 16px 0; font-weight: 650; color: var(--accent); }
+.workout-effort { margin-top: 24px; }
+.workout-effort > p { margin: 6px 0 12px; }
+.effort-list { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+.effort-list li { padding: 10px 0; border-bottom: 1px solid var(--line); scroll-margin: 12px; }
+.effort-list li:target { border-bottom-color: var(--accent); }
+.effort-list form {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 155px) auto;
+  align-items: center; gap: 6px 10px;
+}
+.effort-list label { display: grid; gap: 2px; }
+.effort-list select, .effort-list button { min-height: 44px; }
+.effort-list select { font-size: 16px; }
+.effort-saved { color: var(--accent); }
 @media (max-width: 720px) {
   .journal-charts { grid-template-columns: minmax(0, 1fr); }
   .journal-chart svg { max-width: 440px; }
@@ -77,4 +90,6 @@
   .journal-history .journal-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .journal-history .journal-row > div { grid-area: auto; }
   .journal-sets th, .journal-sets td { padding-inline: 8px; }
+  .effort-list form { grid-template-columns: minmax(0, 1fr) auto; }
+  .effort-list label { grid-column: 1 / -1; }
 }
