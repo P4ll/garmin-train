@@ -1,24 +1,20 @@
 from datetime import date
-from functools import partial
-from pathlib import Path
-from secrets import token_urlsafe
 from threading import Lock
 
 from flask import Flask, abort, redirect, render_template, request, session, url_for
 from flask.typing import ResponseReturnValue
 
-from garmin_train.application.chat import chat_plan, read_chat_journal
-from garmin_train.application.ports import Schedule, TrainingHistory
-from garmin_train.repositories import chatgpt, chats
+from garmin_train.application.chat import ask_coach
+from garmin_train.application.workspace import Workspace
 from garmin_train.web.constants.chat import CHAT_HISTORY_LIMIT, CHAT_MESSAGE_LIMIT
 
 
-def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistory) -> None:
+def register(app: Flask, workspace: Workspace) -> None:
     chat_lock = Lock()
 
     @app.get("/coach/history")
     def chat_history() -> str:
-        return render_template("chat_history.html", chats=chats.conversations(root))
+        return render_template("chat_history.html", chats=workspace.assistant.conversations())
 
     @app.route("/coach/chat", methods=["GET", "POST"])
     def coach_chat() -> ResponseReturnValue:
@@ -26,7 +22,7 @@ def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistor
             session.pop("chat", None)
             return redirect(url_for("coach_chat"), 303)
         key = request.form.get("chat", request.args.get("chat", session.get("chat", "")))
-        chat_messages = chats.messages(root, key) if key else []
+        chat_messages = workspace.assistant.messages(key) if key else []
         if key and not chat_messages:
             abort(404)
         draft = request.form.get("message", "").strip()
@@ -48,16 +44,7 @@ def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistor
         if not chat_lock.acquire(blocking=False):
             return render_chat("Тренер ещё отвечает в другой вкладке. Повтори после ответа.", 409)
         try:
-            turn = (*chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], ("user", draft))
-            today = date.today()
-            reply = chatgpt.coach_reply(
-                root,
-                turn,
-                context=chat_plan(calendar, journal, today),
-                journal_read=partial(read_chat_journal, journal, today),
-            )
-            key = key or token_urlsafe(16)
-            chats.save_turn(root, key, draft, reply)
+            key = ask_coach(workspace, key, chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], draft, date.today())
         except ValueError as exc:
             return render_chat(str(exc), 502)
         finally:

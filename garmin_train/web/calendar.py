@@ -7,8 +7,7 @@ from flask import Flask, flash, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
 
 from garmin_train.application import plan
-from garmin_train.domain.plan import CalendarConflict
-from garmin_train.repositories.calendar import Calendar
+from garmin_train.application.ports import Schedule
 from garmin_train.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
 
 
@@ -26,7 +25,7 @@ def _week_url(day: date) -> str:
     return url_for("index", week=day, day=day, _anchor=f"day-{day}")
 
 
-def register(app: Flask, calendar: Calendar) -> None:
+def register(app: Flask, calendar: Schedule) -> None:
     @app.get("/month")
     def month() -> str:
         today = date.today()
@@ -60,7 +59,7 @@ def register(app: Flask, calendar: Calendar) -> None:
         target = _date(request.form.get("target", ""))
         try:
             plan.move_slot(calendar, source, target, request.form.get("version", ""))
-        except CalendarConflict as exc:
+        except plan.ScheduleConflict as exc:
             return render_template("error.html", message=str(exc), back_url=_week_url(source)), 409
         flash(f"Тренировка перенесена на {target:%d.%m.%Y}.", "success")
         return redirect(_week_url(target), 303)
@@ -74,7 +73,7 @@ def register(app: Flask, calendar: Calendar) -> None:
             raise ValueError("Выбери существующую тренировку Garmin.") from None
         try:
             plan.unlink_activity(calendar, day, activity_id, request.form.get("version", ""))
-        except CalendarConflict as exc:
+        except plan.ScheduleConflict as exc:
             return render_template("error.html", message=str(exc), back_url=_week_url(day)), 409
         flash("Отметка снята. Запись Garmin осталась в журнале.", "success")
         return redirect(_week_url(day), 303)

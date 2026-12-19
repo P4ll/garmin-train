@@ -193,9 +193,14 @@ class Journal:
                     ON CONFLICT (activity_id, set_key) DO UPDATE SET rir = excluded.rir""", (activity_id, key, rir))
         return True
 
-    def page(self, start: date, end: date, *, limit: int, offset: int) -> tuple[list[WorkoutLog], bool]:
-        logs = files.journal_workouts(self.root, start, end, limit=limit + 1, offset=offset)
-        return logs[:limit], len(logs) > limit
+    def page(
+        self, start: date, end: date, *, limit: int, offset: int, search: str = ""
+    ) -> tuple[list[WorkoutLog], bool]:
+        logs = files.journal_workouts(self.root, start, end, limit=limit + 1, offset=offset, search=search)
+        has_more = len(logs) > limit
+        if has_more:
+            logs.pop()
+        return logs, has_more
 
     @staticmethod
     def catalog() -> dict[str, dict[str, str]]:

@@ -1,33 +1,38 @@
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import TypedDict
 
 from garmin_train.application import plan
 from garmin_train.application.ports import Schedule, TrainingHistory
-from garmin_train.domain import coach
+from garmin_train.application.workspace import Workspace
+from garmin_train.domain import coach, trends
 from garmin_train.domain.catalog import Catalog
+from garmin_train.domain.coach import GymBlock, goal_options
 from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import Slot
 from garmin_train.domain.programs import Exercise
-from garmin_train.domain.progress import ExerciseSession, exercise_sessions
+from garmin_train.domain.progress import exercise_sessions
 from garmin_train.domain.workout import WorkoutLog
 
-
-class GymBlock(TypedDict):
-    exercise: Exercise
-    rec: coach.Recommendation
-    targets: list[tuple[int | None, float | None]]
-    last: ExerciseSession | None
+type Exercises = list[Exercise]
 
 
 @dataclass(frozen=True)
 class Prescription:
     title: str
-    exercises: list[Exercise]
+    exercises: Exercises
     recommendations: list[coach.Recommendation]
     steps: dict[int, float]
     coach_plan: CoachPlan
+
+    def targets(self, index: int) -> list[tuple[int | None, float | None]] | None:
+        exercise, rec = self.exercises[index], self.recommendations[index]
+        if exercise.measurements or rec.set_weights:
+            return coach.set_targets(exercise, rec)
+        return None
+
+    def goal_names(self) -> dict[int, str]:
+        return goal_options(self.exercises)
 
     def pairs(self) -> Iterator[tuple[Exercise, coach.Recommendation]]:
         return zip(self.exercises, self.recommendations, strict=True)
@@ -100,3 +105,36 @@ def _gym_blocks(
             "targets": coach.set_targets(exercise, rec),
             "last": history[-1] if history else None,
         }
+
+
+def advice_for(workout: Prescription | None) -> list[coach.Recommendation]:
+    advice = []
+    if workout:
+        reasons: set[str] = set()
+        for exercise, rec in workout.pairs():
+            if not rec.rep_range or exercise.measurements:
+                continue
+            if rec.weight_kg is None and not rec.set_weights:
+                if rec.reason in reasons:
+                    continue
+                reasons.add(rec.reason)
+            advice.append(rec)
+        advice.sort(key=lambda rec: rec.weight_kg is None and not rec.set_weights)
+    return advice[:3]
+
+
+def weekly_volume(logs: Sequence[WorkoutLog]) -> float:
+    return sum(trends.volume(log)[0] or 0 for log in logs)
+
+
+def planned_exercises(calendar: Schedule, day: date, reference: str, today: date) -> Exercises:
+    _, _, slots = plan.calendar_view(calendar, day, today)
+    if day < today or Slot(day, reference) not in slots:
+        raise ValueError("Эта тренировка больше не запланирована. Открой календарь заново.")
+    return calendar.load_program(reference)[1]
+
+
+def save_goals(
+    workspace: Workspace, reference: str, goals: dict[str, tuple[float, int]], start: date | None, deload: date | None
+) -> None:
+    workspace.save_plan(reference, CoachPlan(goals, start, deload))

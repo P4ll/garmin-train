@@ -6,14 +6,16 @@ from datetime import date
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
 from typing import cast
 
+from garmin_train.application.catalog import exercise_option
+from garmin_train.application.workspace import Workspace
 from garmin_train.domain.activity import (
     ActivitySets,
     ActivityState,
     ExerciseSet,
     Measurements,
+    apply_program,
     assign_exercise,
     kg,
     parse_measurements,
@@ -26,10 +28,6 @@ from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.domain.programs import Exercise, parse_text_program
 from garmin_train.domain.progress import resolve_exercise
 from garmin_train.domain.workout import WorkoutLog
-from garmin_train.repositories import files
-from garmin_train.repositories.editor import editor_history, save_corrections
-from garmin_train.repositories.journal import Journal
-from garmin_train.repositories.programs import read_program_source
 
 
 @dataclass(frozen=True)
@@ -47,11 +45,11 @@ def editor_version(before: ActivityState, prior: WorkoutLog, program: ProgramPre
     return sha256(json.dumps(state, sort_keys=True, default=asdict).encode()).hexdigest()
 
 
-def preview_program(root: Path, path: Path, before: ActivitySets) -> ProgramPreview:
-    source = read_program_source(root, str(path))
+def preview_program(workspace: Workspace, path: Path, before: ActivitySets) -> ProgramPreview:
+    source = workspace.library.source(str(path))
     if isinstance(source, str):
         name, exercises, numbered = parse_text_program(
-            source, path.stem, files.read_aliases(root), files.exercise_catalog()
+            source, path.stem, workspace.journal.read_aliases(), workspace.journal.catalog()
         )
     else:
         name, exercises = source
@@ -61,7 +59,9 @@ def preview_program(root: Path, path: Path, before: ActivitySets) -> ProgramPrev
     return ProgramPreview(path.name, name, exercises, assignments, measurements, skipped)
 
 
-def submitted_assignments(program: ProgramPreview, form: Mapping[str, str]) -> dict[int, int | None]:
+def submit_program(
+    before: ActivityState, rows: list[ExerciseSet], program: ProgramPreview, form: Mapping[str, str]
+) -> tuple[ActivityState, list[str]]:
     assignments = {}
     for number, (index, default) in enumerate(program.assignments.items(), 1):
         raw = form.get(f"exercise-{number}", _display(default))
@@ -72,12 +72,7 @@ def submitted_assignments(program: ProgramPreview, form: Mapping[str, str]) -> d
         except ValueError as exc:
             raise ValueError(f"Подход {number}: выбери упражнение из программы.") from exc
         assignments[index] = choice
-    return assignments
-
-
-def exercise_option(code: str, catalog: Catalog) -> str:
-    label = catalog.get(code, {}).get("name_ru")
-    return f"{label} · {code}" if label else code
+    return apply_program(before, rows, assignments, program.exercises)
 
 
 def working_fields(
@@ -115,14 +110,14 @@ def _measurement(form: Mapping[str, str], field: str, number: int, displayed: st
 
 
 def edited_sets(
-    root: Path,
+    workspace: Workspace,
     rows: list[ExerciseSet],
     fields: list[tuple[int, dict[str, str]]],
     form: Mapping[str, str],
     *,
     program: ProgramPreview | None = None,
 ) -> list[ExerciseSet]:
-    journal = Journal(root)
+    journal = workspace.journal
     draft = rows.copy()
     for number, (index, displayed) in enumerate(fields, 1):
         row = rows[index]
@@ -147,7 +142,7 @@ def edited_sets(
 
 
 def _program_suggestion(
-    root: Path,
+    workspace: Workspace,
     templates: dict[str, Path],
     prior: WorkoutLog,
     rows: list[ExerciseSet],
@@ -160,7 +155,7 @@ def _program_suggestion(
     best, suggestion = None, None
     for filename, path in templates.items():
         try:
-            preview = preview_program(root, path, {"sets": {"exerciseSets": rows}})
+            preview = preview_program(workspace, path, {"sets": {"exerciseSets": rows}})
         except (ValueError, OSError):
             continue
         if None in preview.assignments.values():
@@ -185,7 +180,7 @@ def _program_suggestion(
     return suggestion
 
 
-def remember_corrections(root: Path, before: ActivitySets, after: ActivitySets) -> None:
+def remember_corrections(workspace: Workspace, before: ActivitySets, after: ActivitySets) -> None:
     """Record confirmed outcomes for known Garmin codes, never for unlabeled sets."""
     old, new = (state["sets"]["exerciseSets"] for state in (before, after))
 
@@ -194,7 +189,7 @@ def remember_corrections(root: Path, before: ActivitySets, after: ActivitySets) 
 
     if len(old) != len(new) or any(identity(a) != identity(b) for a, b in zip(old, new)):
         return
-    catalog = files.exercise_catalog()
+    catalog = workspace.journal.catalog()
     pairs, changed = set(), set()
     for first, second in zip(old, new, strict=True):
         if first["setType"] != ACTIVE_SET:
@@ -207,13 +202,13 @@ def remember_corrections(root: Path, before: ActivitySets, after: ActivitySets) 
             if target not in (source, "UNKNOWN"):
                 changed.add(source)
     if changed:
-        save_corrections(root, (pair for pair in pairs if pair[0] in changed))
+        workspace.save_corrections(pair for pair in pairs if pair[0] in changed)
 
 
 def _history(
-    root: Path, prior: WorkoutLog, title: str, *, suggestions: bool
+    workspace: Workspace, prior: WorkoutLog, title: str, *, suggestions: bool
 ) -> tuple[date | None, dict[tuple[str, str], list[tuple[str, str]]], dict[str, str]]:
-    log, remembered = editor_history(root, prior, title, suggestions=suggestions)
+    log, remembered = workspace.editor_history(prior, title, suggestions)
     comparisons: defaultdict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
     if not log:
         return None, comparisons, remembered
@@ -232,19 +227,20 @@ def _history(
 
 
 def review_context(
-    root: Path,
+    workspace: Workspace,
     prior: WorkoutLog,
     rows: list[ExerciseSet],
     fields: list[tuple[int, dict[str, str]]],
     program: ProgramPreview | None,
     templates: dict[str, Path],
 ) -> dict[str, object]:
-    catalog = files.exercise_catalog()
+    catalog = workspace.journal.catalog()
     codes = {index: recorded_name(rows[index]) for index, _ in fields}
     title = program.name if program else prior.get("program", "")
+    history_errors: tuple[type[Exception], ...] = (ValueError, OSError, *workspace.journal.errors)
     try:
-        previous_day, previous, remembered = _history(root, prior, title, suggestions=program is None)
-    except (ValueError, OSError, SQLiteError):
+        previous_day, previous, remembered = _history(workspace, prior, title, suggestions=program is None)
+    except history_errors:
         # Optional comparison/history should not block a valid Garmin edit.
         previous_day, previous, remembered = None, {}, {}
 
@@ -322,5 +318,5 @@ def review_context(
         "previous_day": previous_day,
         "suggested_program": None
         if program
-        else _program_suggestion(root, templates, prior, rows, codes, catalog),
+        else _program_suggestion(workspace, templates, prior, rows, codes, catalog),
     }

@@ -16,37 +16,38 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
-from garmin_train.application.ports import Schedule, TrainingHistory
 from garmin_train.application.training import gym_workout
-from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
-from garmin_train.repositories.watch import watch_program
-from garmin_train.web.common import connect_garmin, parse_day
+from garmin_train.application.workspace import Workspace
+from garmin_train.web.common import parse_day
 
 
-def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistory) -> None:
+def register(app: Flask, workspace: Workspace) -> None:
+    upload_errors: tuple[type[Exception], ...] = (*workspace.garmin.errors, ValueError)
+    push_errors: tuple[type[Exception], ...] = (*upload_errors, KeyError)
+
     @app.route("/gym", methods=["GET", "POST"])
     def gym() -> ResponseReturnValue:
         today = date.today()
         day = parse_day(request.args.get("day", str(today)))
-        title, blocks, confirmed = gym_workout(calendar, journal, day, today)
-        payload = watch_program(title, blocks)
+        title, blocks, confirmed = gym_workout(workspace.calendar, workspace.journal, day, today)
+        payload = workspace.garmin.watch_program(title, blocks)
         version = sha256(dumps([str(day), payload], sort_keys=True).encode()).hexdigest()
         if request.method == "POST":
             if request.form.get("version") != version or request.form.get("confirm") != "yes":
                 raise ValueError("Проверь актуальный план и подтверди отправку.")
             if session.get("pushed") == version:
                 raise ValueError("Эта тренировка уже отправлена с этого браузера.")
-            watch = connect_garmin(root)
+            watch = workspace.garmin.connect()
             try:
                 workout_id = watch.upload_program(payload)
-            except (*GARMIN_ERRORS, ValueError):
+            except upload_errors:
                 raise ValueError(
                     "Загрузка не подтверждена. Перед повтором проверь библиотеку Garmin Connect."
                 ) from None
             session["pushed"] = version
             try:
                 watch.push_program(workout_id)
-            except (*GARMIN_ERRORS, ValueError, KeyError):
+            except push_errors:
                 raise ValueError(
                     f"Программа {workout_id} создана, отправка на часы не подтверждена. "
                     "Отправь её из библиотеки Garmin Connect."

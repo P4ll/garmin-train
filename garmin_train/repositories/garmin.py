@@ -9,7 +9,7 @@ from garminconnect import (
     GarminConnectTooManyRequestsError,
 )
 
-from garmin_train.domain.activity import ActivityState, ExerciseSets
+from garmin_train.domain.activity import ActivityState, ExerciseSets, RecentActivity
 from garmin_train.domain.constants.activity import ACTIVE_SET, STRENGTH
 from garmin_train.i18n import tr
 from garmin_train.repositories.constants.garmin import (
@@ -17,12 +17,6 @@ from garmin_train.repositories.constants.garmin import (
     GARMIN_ERRORS,
     TOKEN_FILE,
 )
-
-
-class RecentActivity(TypedDict):
-    activityId: int | str
-    startTimeLocal: str
-    activityName: str
 
 
 class _ActivityType(TypedDict, total=False):

@@ -1,11 +1,12 @@
 import re
 from html import unescape
 
+from garmin_train.bootstrap import build_workspace
 from garmin_train.web import create_app
 
 
 def make_client(root):
-    app = create_app(root)
+    app = create_app(build_workspace(root))
     app.config.update(TESTING=True, SERVER_NAME="127.0.0.1")
     return app.test_client()
 

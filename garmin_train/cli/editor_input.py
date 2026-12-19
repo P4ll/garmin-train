@@ -1,14 +1,14 @@
 import sys
 
+from garmin_train.application.ports import Garmin
 from garmin_train.i18n import tr
-from garmin_train.repositories.garmin import GarminRepository
 
 
 def report_save(message: str, *, error: bool = False) -> None:
     print(message, file=sys.stderr if error else sys.stdout, flush=True)
 
 
-def latest_activity_id(repository: GarminRepository) -> int | None:
+def latest_activity_id(repository: Garmin) -> int | None:
     activities = repository.strength_activities(1)
     if activities:
         return int(activities[0]["activityId"])

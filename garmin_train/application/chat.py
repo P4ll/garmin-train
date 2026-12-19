@@ -1,6 +1,8 @@
 from collections.abc import Iterator
 from datetime import date
+from functools import partial
 from json import dumps, loads
+from secrets import token_urlsafe
 from typing import NotRequired, TypedDict, cast
 
 from garmin_train.application.ports import Schedule, TrainingHistory
@@ -9,6 +11,7 @@ from garmin_train.application.training import (
     prescription,
     upcoming_workout,
 )
+from garmin_train.application.workspace import Message, Workspace
 from garmin_train.domain.coach import set_targets
 
 
@@ -103,3 +106,14 @@ def read_chat_journal(journal: TrainingHistory, today: date, arguments: str) -> 
         for workout in workouts
     ]
     return {"workouts": report, "next_offset": offset + limit if has_more else None}
+
+
+def ask_coach(workspace: Workspace, key: str, history: list[Message], draft: str, today: date) -> str:
+    reply = workspace.assistant.reply(
+        (*history, ("user", draft)),
+        chat_plan(workspace.calendar, workspace.journal, today),
+        partial(read_chat_journal, workspace.journal, today),
+    )
+    key = key or token_urlsafe(16)
+    workspace.assistant.save_turn(key, draft, reply)
+    return key

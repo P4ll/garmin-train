@@ -1,16 +1,15 @@
 import logging
 import os
-import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 import click
 
+from garmin_train.bootstrap import SERVICE_ERRORS, build_workspace
 from garmin_train.cli import handlers, training
 from garmin_train.cli.locale import LocalizedGroup, select_language, show_click_error
 from garmin_train.i18n import language, terminal_text, tr
-from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 
 
 @click.group(
@@ -46,7 +45,7 @@ from garmin_train.repositories.constants.garmin import GARMIN_ERRORS
 def cli(ctx: click.Context) -> None:
     """Edit and export strength workouts from Garmin Connect."""
     default_home = Path(__file__).resolve().with_name("creds")
-    ctx.obj = Path(os.environ.get("GARMIN_TRAIN_HOME", default_home)).expanduser()
+    ctx.obj = build_workspace(Path(os.environ.get("GARMIN_TRAIN_HOME", default_home)).expanduser())
     logging.getLogger("garminconnect").setLevel(logging.CRITICAL)
 
 
@@ -59,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return exc.exit_code
     except click.Abort:
         click.echo(tr("Command interrupted."), err=True)
-    except (ValueError, OSError, KeyError, sqlite3.Error, *GARMIN_ERRORS) as exc:
+    except (ValueError, OSError, KeyError, *SERVICE_ERRORS) as exc:
         click.echo(tr("Error: {message}", message=terminal_text(exc)), err=True)
     finally:
         language.reset(active_language)

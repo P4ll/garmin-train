@@ -2,13 +2,14 @@ from datetime import date
 
 import pytest
 
-from garmin_train.repositories import files
-from garmin_train.web.editor import (
+from garmin_train.application.editor import (
     preview_program,
     remember_corrections,
     review_context,
     working_fields,
 )
+from garmin_train.bootstrap import build_workspace
+from garmin_train.repositories import files
 
 GOBLET = "SQUAT/GOBLET_SQUAT"
 BACK_SQUAT = "SQUAT/BARBELL_BACK_SQUAT"
@@ -34,7 +35,7 @@ def log(number, day, title, sets):
 def review(root, rows, *, program=None, templates=None):
     prior = log(42, "2025-07-07", "Силовая", [])
     fields = working_fields(rows, files.exercise_catalog(), program)
-    return review_context(root, prior, rows, fields, program, templates or {})
+    return review_context(build_workspace(root), prior, rows, fields, program, templates or {})
 
 
 def template(path, name, sets, code):
@@ -101,7 +102,7 @@ reps = [7]
 weight_kg = [23.5]
 ''', encoding="utf-8")
     rows = [active(0, BACK_SQUAT, reps=12)]
-    program = preview_program(tmp_path, path, state(rows))
+    program = preview_program(build_workspace(tmp_path), path, state(rows))
 
     result = review(tmp_path, rows, program=program, templates={path.name: path})
 
@@ -122,14 +123,14 @@ def test_remembers_one_correction_but_suppresses_conflicting_targets(tmp_path):
     before = state(rows)
     after = state([active(0, GOBLET), active(1, GOBLET)])
     for _ in range(2):
-        remember_corrections(tmp_path, before, after)
+        remember_corrections(build_workspace(tmp_path), before, after)
         result = review(tmp_path, rows)
         known, unknown = [row for group in result["review_groups"] for row in group["rows"]]
         assert known["suggestion"].endswith(GOBLET)
         assert known["fields"]["exercise"].endswith(BACK_SQUAT)
         assert unknown["suggestion"] is None
 
-    remember_corrections(tmp_path, before, state([active(0, BENCH), active(1)]))
+    remember_corrections(build_workspace(tmp_path), before, state([active(0, BENCH), active(1)]))
     result = review(tmp_path, rows)
     known, unknown = [row for group in result["review_groups"] for row in group["rows"]]
     assert known["suggestion"] is None
@@ -143,7 +144,7 @@ def test_remembers_one_correction_but_suppresses_conflicting_targets(tmp_path):
                  [active(0, GOBLET), active(1, BACK_SQUAT)], id="only-one-copy-corrected"),
 ])
 def test_does_not_suggest_unpaired_or_contextually_ambiguous_corrections(tmp_path, original, corrected):
-    remember_corrections(tmp_path, state(original), state(corrected))
+    remember_corrections(build_workspace(tmp_path), state(original), state(corrected))
 
     group, = review(tmp_path, original)["review_groups"]
     assert [row["suggestion"] for row in group["rows"]] == [None] * len(original)

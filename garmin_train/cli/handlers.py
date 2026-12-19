@@ -11,33 +11,32 @@ from typing import Literal
 
 import click
 
+from garmin_train.application.catalog import CatalogRow
+from garmin_train.application.catalog import search_catalog as catalog_search
 from garmin_train.application.export import export
+from garmin_train.application.history import exercise_progress
+from garmin_train.application.ports import Garmin
 from garmin_train.application.sync import sync
+from garmin_train.application.workspace import Workspace
 from garmin_train.cli import edit, review
 from garmin_train.cli.locale import LocalizedCommand
-from garmin_train.domain import progress
-from garmin_train.domain.catalog import CatalogRow, catalog_rows
 from garmin_train.i18n import terminal_text, tr
-from garmin_train.repositories import files
-from garmin_train.repositories.garmin import ExpiredSessionError, GarminRepository
-from garmin_train.repositories.journal import Journal
-from garmin_train.repositories.programs import convert_program, read_program_source
 
 
-def _connect(root: Path) -> GarminRepository:
+def _connect(workspace: Workspace) -> Garmin:
+    garmin = workspace.garmin
     try:
-        repository = GarminRepository.resume(root)
+        repository = garmin.resume()
         if repository is not None:
             return repository
-    except ExpiredSessionError:
+    except garmin.expired:
         click.echo(tr("The Garmin session expired. Sign in again."), err=True)
     if not sys.stdin.isatty():
         raise ValueError(tr("Run this command in a terminal to sign in to Garmin."))
-    repository, has_token = GarminRepository.sign_in(
-        root,
+    repository, has_token = garmin.sign_in(
         input(tr("Garmin email: ")).strip(),
         getpass(tr("Garmin password: ")),
-        prompt_mfa=lambda: input(tr("Garmin code: ")).strip(),
+        lambda: input(tr("Garmin code: ")).strip(),
     )
     if not has_token:
         click.echo(tr("Garmin returned a temporary session without a token to save."), err=True)
@@ -46,8 +45,8 @@ def _connect(root: Path) -> GarminRepository:
 
 @click.command("activities", cls=LocalizedCommand, help="List recent strength workouts and their IDs.")
 @click.pass_obj
-def list_activities(root: Path) -> None:
-    items = _connect(root).strength_activities(20)
+def list_activities(workspace: Workspace) -> None:
+    items = _connect(workspace).strength_activities(20)
     if not items:
         click.echo(tr("No strength workouts found."))
     for activity in items:
@@ -56,8 +55,9 @@ def list_activities(root: Path) -> None:
 
 
 @click.command("programs", cls=LocalizedCommand, help="List saved text programs.")
-def list_programs() -> None:
-    for name in files.list_programs():
+@click.pass_obj
+def list_programs(workspace: Workspace) -> None:
+    for name in workspace.library.list_programs():
         click.echo(terminal_text(name))
 
 
@@ -69,8 +69,8 @@ def list_programs() -> None:
 @click.argument("source", type=click.Path(dir_okay=False, path_type=Path))
 @click.argument("destination", type=click.Path(dir_okay=False, path_type=Path))
 @click.pass_obj
-def convert_workout_program(root: Path, source: Path, destination: Path) -> None:
-    convert_program(root, source, destination)
+def convert_workout_program(workspace: Workspace, source: Path, destination: Path) -> None:
+    workspace.library.convert(source, destination)
     click.echo(tr("Program: {path}", path=terminal_text(destination)))
 
 
@@ -88,8 +88,8 @@ def _activity_id(
 @click.command("edit", cls=LocalizedCommand, help="Edit recorded sets with an interactive exercise catalog.")
 @click.argument("activity", required=False, callback=_activity_id)
 @click.pass_obj
-def edit_activity(root: Path, activity: int | Literal["choose"] | None) -> None:
-    edit.edit_workout(_connect(root), root, activity)
+def edit_activity(workspace: Workspace, activity: int | Literal["choose"] | None) -> None:
+    edit.edit_workout(_connect(workspace), workspace.journal, activity)
 
 
 @click.command("review", cls=LocalizedCommand, help="Review a strength workout by ID or use 'latest'.")
@@ -100,16 +100,16 @@ def edit_activity(root: Path, activity: int | Literal["choose"] | None) -> None:
 )
 @click.option("--preview", is_flag=True, help="Show the proposed changes without saving.")
 @click.pass_obj
-def review_activity(root: Path, activity: int | None, program: str | None, preview: bool) -> None:
-    source = read_program_source(root, program) if program is not None else None
-    review.review(_connect(root), root, activity, source, preview)
+def review_activity(workspace: Workspace, activity: int | None, program: str | None, preview: bool) -> None:
+    source = workspace.library.source(program) if program is not None else None
+    review.review(_connect(workspace), workspace.journal, activity, source, preview)
 
 
 @click.command("restore", cls=LocalizedCommand, help="Restore a workout from a backup.")
 @click.argument("backup", type=click.Path(path_type=Path))
 @click.pass_obj
-def restore_activity(root: Path, backup: Path) -> None:
-    review.restore(_connect(root), root, backup)
+def restore_activity(workspace: Workspace, backup: Path) -> None:
+    review.restore(_connect(workspace), workspace.journal, backup)
 
 
 @click.command(
@@ -119,8 +119,8 @@ def restore_activity(root: Path, backup: Path) -> None:
 @click.argument("end", type=date.fromisoformat)
 @click.argument("csv_path", metavar="CSV", type=click.Path(path_type=Path))
 @click.pass_obj
-def export_workouts(root: Path, start: date, end: date, csv_path: Path) -> None:
-    count = export(files.workout_logs(root), start, end, csv_path, files.write_csv)
+def export_workouts(workspace: Workspace, start: date, end: date, csv_path: Path) -> None:
+    count = export(workspace.logs(), start, end, csv_path, workspace.write_csv)
     click.echo(tr("CSV: {path} (workouts: {count})", path=terminal_text(csv_path), count=count))
 
 
@@ -130,10 +130,10 @@ def export_workouts(root: Path, start: date, end: date, csv_path: Path) -> None:
 @click.argument("start", type=date.fromisoformat)
 @click.argument("end", type=date.fromisoformat)
 @click.pass_obj
-def sync_workouts(root: Path, start: date, end: date) -> int:
+def sync_workouts(workspace: Workspace, start: date, end: date) -> int:
     if end < start:
         raise ValueError(tr("The end date is before the start date."))
-    report = sync(Journal(root), _connect(root), start, end)
+    report = sync(workspace.journal, _connect(workspace), start, end)
     click.echo(
         tr(
             "Garmin sync: {total} processed, {sets} with working sets, {empty} without, {failed} failed.",
@@ -160,19 +160,14 @@ def sync_workouts(root: Path, start: date, end: date) -> int:
     help="Number of local calendar days to include, through today.",
 )
 @click.pass_obj
-def show_progress(root: Path, exercise: str, days: int) -> None:
+def show_progress(workspace: Workspace, exercise: str, days: int) -> None:
     today = date.today()
     start = date.fromordinal(max(1, today.toordinal() - days + 1))
-    journal = Journal(root)
-    catalog = journal.catalog()
-    code = progress.resolve_exercise(exercise, catalog, journal.read_aliases)
-    sessions = progress.exercise_sessions(
-        files.workout_logs(root), exercise, catalog=catalog, start=start, end=today, code=code
-    )
-    if not sessions:
+    results = exercise_progress(workspace, exercise, start, today)
+    if not results:
         raise ValueError(tr("No sets for this exercise in the selected period."))
     click.echo(tr("Date | Best set | Recorded volume (kg × reps)"))
-    for item in progress.exercise_progress(sessions):
+    for item in results:
         best = f"{item.best[0]:g} kg × {item.best[1]}" if item.best else "—"
         volume = "—"
         if item.volume_kg is not None:
@@ -196,10 +191,8 @@ def show_progress(root: Path, exercise: str, days: int) -> None:
 )
 @click.option("--tsv", is_flag=True, help="Print TSV rows instead of a table.")
 @click.pass_obj
-def search_catalog(root: Path, query: str, muscle: str | None, sort: str, tsv: bool) -> None:
-    rows = catalog_rows(
-        query, muscle, sort, files.read_aliases(root) if query else {}, files.exercise_catalog()
-    )
+def search_catalog(workspace: Workspace, query: str, muscle: str | None, sort: str, tsv: bool) -> None:
+    rows = catalog_search(workspace.journal, query, muscle, sort)
     if tsv:
         writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
         writer.writerow(

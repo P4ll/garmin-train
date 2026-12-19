@@ -3,7 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from math import isfinite
-from typing import cast
+from typing import TypedDict, cast
 
 from garmin_train.domain.activity import kg
 from garmin_train.domain.catalog import Catalog, normalize
@@ -32,6 +32,13 @@ class Recommendation:
     weight_kg: float | None
     reason: str
     set_weights: tuple[float, ...] = ()
+
+
+class GymBlock(TypedDict):
+    exercise: Exercise
+    rec: Recommendation
+    targets: list[tuple[int | None, float | None]]
+    last: ExerciseSession | None
 
 
 def goal_options(exercises: Sequence[Exercise]) -> dict[int, str]:

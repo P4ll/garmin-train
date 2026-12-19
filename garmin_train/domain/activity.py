@@ -19,6 +19,12 @@ if TYPE_CHECKING:
     from garmin_train.domain.programs import Exercise
 
 
+class RecentActivity(TypedDict):
+    activityId: int | str
+    startTimeLocal: str
+    activityName: str
+
+
 class RecordedExercise(TypedDict, total=False):
     category: str | None
     name: str | None

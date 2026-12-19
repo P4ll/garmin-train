@@ -5,9 +5,15 @@ from garmin_train.application.review import select_plan
 from garmin_train.domain import plan
 from garmin_train.domain.activity import valid_activity_id
 from garmin_train.domain.catalog import Catalog
+from garmin_train.domain.constants.plan import WEEKDAYS
+from garmin_train.domain.plan import Slot, week_start
 from garmin_train.domain.programs import Exercise
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
+
+
+class ScheduleConflict(ValueError):
+    pass
 
 
 def _templates(calendar: Schedule) -> tuple[list[int], dict[str, tuple[str, list[Exercise]]]]:
@@ -21,7 +27,7 @@ def calendar_defaults(calendar: Schedule) -> tuple[list[int], dict[str, str]]:
     return days, {ref: title for ref, (title, _) in templates.items()}
 
 
-def propose_week(calendar: Schedule, monday: date) -> tuple[plan.Slot, ...]:
+def propose_week(calendar: Schedule, monday: date) -> tuple[Slot, ...]:
     start, _ = plan.week_bounds(monday)
     days, templates = calendar_defaults(calendar)
     return plan.proposed_slots(monday, days, templates, calendar.last_completed_before(start))
@@ -29,8 +35,8 @@ def propose_week(calendar: Schedule, monday: date) -> tuple[plan.Slot, ...]:
 
 def calendar_view(
     calendar: Schedule, reference: date | None, today: date
-) -> tuple[date, bool, tuple[plan.Slot, ...]]:
-    monday = plan.week_start(reference or today)
+) -> tuple[date, bool, tuple[Slot, ...]]:
+    monday = week_start(reference or today)
     confirmed, slots = calendar.confirmed_week(monday)
     if confirmed:
         return monday, True, slots
@@ -73,13 +79,19 @@ def link_activity(calendar: Schedule, day: date, activity_id: int) -> None:
 def move_slot(calendar: Schedule, source: date, target: date, version: str) -> None:
     if source == target:
         raise ValueError("Выбери другую дату для переноса.")
-    calendar.move(source, target, version)
+    try:
+        calendar.move(source, target, version)
+    except plan.CalendarConflict as exc:
+        raise ScheduleConflict(str(exc)) from exc
 
 
 def unlink_activity(calendar: Schedule, day: date, activity_id: int, version: str) -> None:
     if not valid_activity_id(activity_id):
         raise ValueError("Выбери существующую тренировку Garmin.")
-    calendar.unlink(day, activity_id, version)
+    try:
+        calendar.unlink(day, activity_id, version)
+    except plan.CalendarConflict as exc:
+        raise ScheduleConflict(str(exc)) from exc
 
 
 def completion_suggestions(calendar: Schedule, monday: date, catalog: Catalog) -> dict[date, int]:
@@ -113,3 +125,9 @@ def completion_suggestions(calendar: Schedule, monday: date, catalog: Catalog) -
 def unlinked_workouts(calendar: Schedule, start: date, end: date) -> list[WorkoutLog]:
     linked = calendar.linked_activity_ids()
     return [log for log in calendar.workouts(start, end) if log["activity_id"] not in linked]
+
+
+def save_schedule(calendar: Schedule, days: list[str], programs: list[str], choices: dict[str, str]) -> None:
+    if not days or not programs or set(days).difference(WEEKDAYS) or set(programs).difference(choices):
+        raise ValueError("Выбери дни недели и хотя бы одну программу из списка.")
+    calendar.save_schedule(days, programs)

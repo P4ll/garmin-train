@@ -1,12 +1,8 @@
-from __future__ import annotations
-
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
+from garmin_train.domain.coach import GymBlock
 from garmin_train.domain.constants.activity import STRENGTH
-
-if TYPE_CHECKING:
-    from garmin_train.application.training import GymBlock
 
 
 def watch_program(title: str, blocks: Iterable[GymBlock]) -> dict[str, object]:

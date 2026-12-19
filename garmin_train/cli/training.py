@@ -1,28 +1,25 @@
 from collections.abc import Iterable
 from datetime import date
-from pathlib import Path
 
 import click
 
 from garmin_train.application import plan
+from garmin_train.application.plan import Slot, week_start
 from garmin_train.application.training import prescription
+from garmin_train.application.workspace import Workspace
 from garmin_train.cli.constants import WEEK_HELP
 from garmin_train.cli.locale import LocalizedCommand, LocalizedGroup
-from garmin_train.domain import coach
-from garmin_train.domain.plan import Slot, week_start
 from garmin_train.i18n import language, terminal_text, tr
-from garmin_train.repositories.calendar import Calendar
-from garmin_train.repositories.journal import Journal
 
 
 @click.command("gui", cls=LocalizedCommand, help="Open the local browser interface for your training week.")
 @click.option("--port", type=click.IntRange(min=1, max=65535), default=8765, show_default=True)
 @click.option("--open-browser", is_flag=True, help="Launch the default browser after starting the server.")
 @click.pass_obj
-def open_gui(root: Path, port: int, open_browser: bool) -> None:
+def open_gui(workspace: Workspace, port: int, open_browser: bool) -> None:
     from garmin_train.cli.gui import serve
 
-    serve(root, port, open_browser=open_browser)
+    serve(workspace, port, open_browser=open_browser)
 
 
 @click.group(
@@ -34,13 +31,13 @@ def workout_plan(ctx: click.Context, week: date | None) -> None:
     if ctx.invoked_subcommand is not None:
         return
     today = date.today()
-    calendar = Calendar(ctx.obj)
+    calendar = ctx.obj.calendar
     monday, confirmed, slots = plan.calendar_view(calendar, week, today)
     if not confirmed:
         _print_week(slots, today, proposed=True)
         click.echo(tr("Proposal only. Run plan set to confirm it."))
     else:
-        _print_week(slots, today, suggested=plan.completion_suggestions(calendar, monday, Journal.catalog()))
+        _print_week(slots, today, suggested=plan.completion_suggestions(calendar, monday, ctx.obj.journal.catalog()))
 
 
 def _print_week(
@@ -67,7 +64,7 @@ def _print_week(
 @click.option("--week", type=date.fromisoformat, help=WEEK_HELP)
 @click.pass_context
 def save_week(ctx: click.Context, assignments: tuple[str, ...], week: date | None) -> None:
-    calendar = Calendar(ctx.obj)
+    calendar = ctx.obj.calendar
     assert ctx.parent is not None
     group_week = ctx.parent.params["week"]
     if week is not None and group_week is not None and week_start(week) != week_start(group_week):
@@ -103,8 +100,8 @@ def save_week(ctx: click.Context, assignments: tuple[str, ...], week: date | Non
 @click.argument("day", type=date.fromisoformat)
 @click.argument("activity", type=click.IntRange(min=1))
 @click.pass_obj
-def link_workout(root: Path, day: date, activity: int) -> None:
-    plan.link_activity(Calendar(root), day, activity)
+def link_workout(workspace: Workspace, day: date, activity: int) -> None:
+    plan.link_activity(workspace.calendar, day, activity)
     click.echo(tr("Linked {day} to Garmin workout {activity}.", day=day, activity=activity))
 
 
@@ -112,10 +109,8 @@ def link_workout(root: Path, day: date, activity: int) -> None:
     "coach-login", cls=LocalizedCommand, help="Sign in with ChatGPT to enable optional coach explanations."
 )
 @click.pass_obj
-def coach_login(root: Path) -> None:
-    from garmin_train.repositories import chatgpt
-
-    chatgpt.login(root)
+def coach_login(workspace: Workspace) -> None:
+    workspace.assistant.login()
     click.echo(tr("ChatGPT sign-in complete."))
 
 
@@ -132,9 +127,9 @@ def coach_login(root: Path) -> None:
     "--explain", is_flag=True, help="Send the proposed workout summary to ChatGPT for an explanation."
 )
 @click.pass_obj
-def coach_workout(root: Path, program: str | None, increments: tuple[str, ...], explain: bool) -> None:
+def coach_workout(workspace: Workspace, program: str | None, increments: tuple[str, ...], explain: bool) -> None:
     today = date.today()
-    calendar = Calendar(root)
+    calendar = workspace.calendar
     if program is None:
         slot = calendar.next_slot(today)
         if slot is None:
@@ -142,13 +137,12 @@ def coach_workout(root: Path, program: str | None, increments: tuple[str, ...], 
         click.echo(tr("Planned workout: {day}", day=slot.day))
     else:
         slot = Slot(today, calendar.reference(program))
-    workout = prescription(calendar, Journal(root), slot, today, step_overrides=_weight_steps(increments))
+    workout = prescription(calendar, workspace.journal, slot, today, step_overrides=_weight_steps(increments))
     click.echo(terminal_text(workout.title))
     lines = []
-    for number, (planned, exercise) in enumerate(workout.pairs(), 1):
+    for number, exercise in enumerate(workout.recommendations, 1):
         reps = f"{exercise.rep_range[0]}–{exercise.rep_range[1]}" if exercise.rep_range else "—"
-        if planned.measurements or exercise.set_weights:
-            targets = coach.set_targets(planned, exercise)
+        if (targets := workout.targets(number - 1)) is not None:
             reps = " / ".join(str(n) if n is not None else reps for n, _ in targets)
             weight = " / ".join(f"{kg:g} kg" if kg is not None else "—" for _, kg in targets)
         else:
@@ -166,11 +160,9 @@ def coach_workout(root: Path, program: str | None, increments: tuple[str, ...], 
         if explain:
             lines.append(line)
     if explain:
-        from garmin_train.repositories import chatgpt
-
         click.echo(tr("ChatGPT explanation (local targets above are unchanged):"))
         summary = f"Language: {language.get()}\n" + "\n".join(lines)
-        for line in chatgpt.explain_plan(root, summary).splitlines():
+        for line in workspace.assistant.explain(summary).splitlines():
             click.echo(terminal_text(line))
 
 

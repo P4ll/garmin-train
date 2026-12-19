@@ -1,29 +1,18 @@
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from math import isfinite
-from pathlib import Path
 
 from flask import Flask, flash, redirect, render_template, request, session, url_for
 from flask.typing import ResponseReturnValue
 
-from garmin_train.application import plan
-from garmin_train.application.training import prescription, upcoming_workout
-from garmin_train.domain import progress, trends
-from garmin_train.domain.coach import Recommendation, goal_options, set_targets
-from garmin_train.domain.cycle import CoachPlan
-from garmin_train.domain.plan import Slot, week_start
-from garmin_train.domain.programs import Exercise, program_name
-from garmin_train.domain.workout import WorkoutLog
-from garmin_train.repositories import files, preferences
-from garmin_train.repositories.calendar import Calendar
-from garmin_train.repositories.constants.garmin import TOKEN_FILE
-from garmin_train.repositories.cycle import save_plan
-from garmin_train.repositories.journal import Journal
-from garmin_train.repositories.programs import user_programs
+from garmin_train.application import plan, training
+from garmin_train.application.history import highlight_weights, workout_summaries
+from garmin_train.application.plan import Slot, week_start
+from garmin_train.application.programs import schedule_programs
+from garmin_train.application.workspace import Workspace
 from garmin_train.web.common import parse_day
 from garmin_train.web.constants.calendar import SHORT_DAY_NAMES
-from garmin_train.web.journal import workout_summaries
 
 
 @dataclass(frozen=True)
@@ -36,36 +25,10 @@ class _Highlight:
     points: list[tuple[float, float]]
 
 
-def _highlight(
-    history: list[WorkoutLog], journal: Journal, start: date, today: date
-) -> _Highlight | None:
-    # Prefer an exercise with several recorded workouts, not the most sets in one session.
-    counts: Counter[str] = Counter()
-    since = start.isoformat()
-    for log in history:
-        if log["date"] < since:
-            break
-        names = dict.fromkeys(
-            name for _, name, _, weight, _ in log["sets"]
-            if isinstance(name, str) and name.strip() and name.upper() != "UNKNOWN" and weight is not None
-        )
-        counts.update(names.keys())
-    if not counts:
+def _highlight(result: tuple[str, dict[date, float]] | None) -> _Highlight | None:
+    if result is None:
         return None
-    name = counts.most_common(1)[0][0]
-    catalog = journal.catalog()
-    try:
-        code = progress.resolve_exercise(name, catalog, journal.read_aliases)
-        sessions = progress.exercise_sessions(history, name, catalog=catalog, start=start, end=today, code=code)
-    except ValueError:
-        return None  # Ambiguous labels must not be combined on one chart.
-    daily: dict[date, float] = {}
-    for entry in sessions:
-        for _, weight in entry.measurements:
-            if weight is not None:
-                daily[entry.day] = max(daily.get(entry.day, 0), weight)
-    if not daily:
-        return None
+    name, daily = result
     first, last = next(iter(daily)), next(reversed(daily))
     points = []
     span = (last - first).days
@@ -82,26 +45,9 @@ def _week_days(monday: date) -> list[date]:
     return [monday + timedelta(days=offset) for offset in range(7)]
 
 
-def _programs(
-    root: Path, calendar: Calendar, slots: tuple[Slot, ...], filename: str | None = None
-) -> tuple[dict[str, str], str | None]:
-    _, programs = plan.calendar_defaults(calendar)
-    selected = None
-    for name, path in (files.program_template_paths() | user_programs(root)).items():
-        reference = path.stem if path.suffix == ".txt" else str(path)
-        if reference not in programs:
-            try:
-                programs[reference] = calendar.load_program(reference)[0]
-            except (OSError, ValueError):
-                continue  # Only readable templates with set counts can be scheduled.
-        if name == filename:
-            selected = reference
-    for slot in slots:
-        programs.setdefault(slot.program, program_name(slot.program))
-    return programs, selected
+def register(app: Flask, workspace: Workspace) -> None:
+    calendar, journal = workspace.calendar, workspace.journal
 
-
-def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> None:
     @app.get("/")
     def home() -> str:
         if "week" in request.args or "day" in request.args:
@@ -114,24 +60,12 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         summaries = workout_summaries(recent, calendar, journal, history=history)
         start = monday.isoformat()
         week_logs = [log for log in history if log["date"] >= start]
-        volume = sum(trends.volume(log)[0] or 0 for log in week_logs)
+        volume = training.weekly_volume(week_logs)
         recorded = recent[0] if recent and recent[0]["date"] == str(today) else None
-        focus, confirmed = upcoming_workout(calendar, today)
-        workout = prescription(calendar, journal, focus, today, logs=history) if focus else None
-        advice = []
-        if workout:
-            reasons: set[str] = set()
-            for exercise, rec in workout.pairs():
-                if not rec.rep_range or exercise.measurements:
-                    continue
-                if rec.weight_kg is None and not rec.set_weights:
-                    if rec.reason in reasons:
-                        continue
-                    reasons.add(rec.reason)
-                advice.append(rec)
-            advice.sort(key=lambda rec: rec.weight_kg is None and not rec.set_weights)
+        focus, confirmed = training.upcoming_workout(calendar, today)
+        workout = training.prescription(calendar, journal, focus, today, logs=history) if focus else None
         since = today - timedelta(days=89)
-        status = preferences.sync_status(root)
+        status = workspace.settings.sync_status()
         return render_template(
             "home.html",
             today=today,
@@ -139,11 +73,11 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
             focus=focus,
             confirmed=confirmed,
             workout=workout,
-            advice=advice[:3],
+            advice=training.advice_for(workout),
             recorded=recorded,
             recent=recent[1:] if recorded else recent,
             summaries=summaries,
-            highlight=_highlight(history, journal, since, today),
+            highlight=_highlight(highlight_weights(history, journal, since, today)),
             since=since,
             days=_week_days(monday),
             short_days=SHORT_DAY_NAMES,
@@ -153,7 +87,7 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
             sessions=len(week_logs),
             volume=volume,
             status=status,
-            connected=(root / TOKEN_FILE).is_file(),
+            connected=workspace.garmin.connected(),
         )
 
     @app.get("/calendar")
@@ -176,7 +110,7 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         programs: dict[str, str] = {}
         scheduled: dict[date, tuple[str, bool]] = {}
         if editing:
-            programs, program = _programs(root, calendar, slots, filename)
+            programs, program = schedule_programs(workspace, slots, filename)
             if filename is not None:
                 if program is None:
                     raise ValueError("Выбери доступную программу из библиотеки.")
@@ -212,19 +146,16 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         if show_upcoming and (upcoming := calendar.next_slot(today)):
             focus, focus_proposed = upcoming, False
         title: str | None = None
-        recommendations: list[Recommendation] = []
         steps: dict[int, float] = {}
         coach_error: str | None = None
         targets = {}
         workout = None
         if focus:
             try:
-                workout = prescription(calendar, journal, focus, today)
-                title, recommendations, steps = workout.title, workout.recommendations, workout.steps
+                workout = training.prescription(calendar, journal, focus, today)
+                title, steps = workout.title, workout.steps
                 targets = {
-                    i: set_targets(exercise, rec)
-                    for i, (exercise, rec) in enumerate(workout.pairs())
-                    if exercise.measurements or rec.set_weights
+                    i: values for i in range(len(workout.recommendations)) if (values := workout.targets(i)) is not None
                 }
             except (OSError, ValueError) as exc:
                 coach_error = str(exc)
@@ -243,10 +174,10 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
             workouts=workouts,
             focus=focus,
             title=title,
-            recommendations=recommendations,
+            recommendations=workout.recommendations if workout else [],
             targets=targets,
             workout=workout,
-            goal_names=goal_options(workout.exercises) if workout else {},
+            goal_names=workout.goal_names() if workout else {},
             steps=steps,
             coach_error=coach_error,
             requested=requested,
@@ -262,7 +193,7 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
     def save_week() -> ResponseReturnValue:
         monday = week_start(parse_day(request.form.get("week", "")))
         slots = calendar.week(monday)
-        programs, _ = _programs(root, calendar, slots)
+        programs, _ = schedule_programs(workspace, slots)
         completed_days = {slot.day for slot in slots if slot.activity_id is not None}
         assignments = {}
         for day in _week_days(monday):
@@ -289,19 +220,15 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         flash("Тренировка отмечена выполненной.", "success")
         return redirect(url_for("index", week=week_start(planned)), 303)
 
-    def planned_exercises() -> tuple[date, str, list[Exercise]]:
+    def planned_exercises() -> tuple[date, str, training.Exercises]:
         day = parse_day(request.form.get("day", ""))
         reference = request.form.get("program", "")
-        today = date.today()
-        _, _, slots = plan.calendar_view(calendar, day, today)
-        if day < today or Slot(day, reference) not in slots:
-            raise ValueError("Эта тренировка больше не запланирована. Открой календарь заново.")
-        return day, reference, calendar.load_program(reference)[1]
+        return day, reference, training.planned_exercises(calendar, day, reference, date.today())
 
     @app.post("/coach/plan")
     def save_coach_plan() -> ResponseReturnValue:
         day, reference, exercises = planned_exercises()
-        options = goal_options(exercises)
+        options = training.goal_options(exercises)
         goals = {}
         for number in range(1, len(exercises) + 1):
             weight = request.form.get(f"kg-{number}", "").strip()
@@ -320,10 +247,11 @@ def register(app: Flask, root: Path, calendar: Calendar, journal: Journal) -> No
         start = request.form.get("cycle_start")
         deload = request.form.get("deload_week")
         try:
-            settings = CoachPlan(goals, parse_day(start) if start else None, parse_day(deload) if deload else None)
+            cycle_start = parse_day(start) if start else None
+            deload_week = parse_day(deload) if deload else None
         except ValueError as exc:
             raise ValueError("Выбери дату цикла или разгрузки с 2000 по 9998 год.") from exc
-        save_plan(root, reference, settings)
+        training.save_goals(workspace, reference, goals, cycle_start, deload_week)
         flash("Цели и цикл программы сохранены.", "success")
         return redirect(url_for("index", week=week_start(day), day=day, _anchor="workout"), 303)
 

@@ -11,6 +11,7 @@ from garmin_train.cli.edit import edit_workout
 from garmin_train.cli.review import review
 from garmin_train.domain.programs import Exercise
 from garmin_train.repositories import files
+from garmin_train.repositories.journal import Journal
 
 
 class Repository:
@@ -76,7 +77,7 @@ def enter(monkeypatch, *answers):
 def test_edit_selects_workout(target, answers, selected, tmp_path, monkeypatch, capsys):
     repository = Repository()
     enter(monkeypatch, *answers)
-    edit_workout(repository, tmp_path, target)
+    edit_workout(repository, Journal(tmp_path), target)
     out, err = capsys.readouterr()
     assert f"Selected workout: 2026-12-02 · Workout {selected} ({selected})" in out
     assert repository.opened == {selected}
@@ -88,7 +89,7 @@ def test_edit_selects_workout(target, answers, selected, tmp_path, monkeypatch, 
 def test_edit_lists_recent_workouts_safely_and_quits_without_opening_one(tmp_path, monkeypatch, capsys):
     repository = Repository()
     enter(monkeypatch, "q")
-    edit_workout(repository, tmp_path, "choose")
+    edit_workout(repository, Journal(tmp_path), "choose")
     out = capsys.readouterr().out
     assert "1. 2026-12-02 · Most recent (42)" in out
     assert r"2. 2026-12-01 · Legs\x1b[31m (13)" in out
@@ -102,7 +103,7 @@ def test_edit_has_no_workout_to_select(target, tmp_path, monkeypatch, capsys):
     repository = Repository()
     repository.activities = []
     enter(monkeypatch)
-    edit_workout(repository, tmp_path, target)
+    edit_workout(repository, Journal(tmp_path), target)
     assert "No strength workouts found." in capsys.readouterr().out
     assert not repository.opened
     assert not repository.writes
@@ -117,7 +118,7 @@ def test_review_assigns_only_valid_groups_and_keeps_individual_measures(
     exercises = [Exercise("Goblet squat", None, ("SQUAT", "GOBLET_SQUAT")), Exercise("Other", None, None)]
     enter(monkeypatch, "1-6 0", "6, 7 1", "6,,2 1", "6-5 1", "5-6 99", "5-6 1 12",
           f"{selection} 1", "1 0 11 25", "show", "save")
-    review(repository, tmp_path, 42, ("Legs", exercises), preview=False)
+    review(repository, Journal(tmp_path), 42, ("Legs", exercises), preview=False)
     out, err = capsys.readouterr()
     for invalid in ("6, 7", "6,,2", "6-5"):
         assert f"Invalid set number or range: {invalid}." in err
@@ -139,7 +140,7 @@ def test_failed_preflight_creates_no_backup(tmp_path, monkeypatch, capsys):
     enter(monkeypatch, "measure 1 10", "save")
 
     with pytest.raises(OSError, match="Read failed"):
-        edit_workout(repository, tmp_path, 42)
+        edit_workout(repository, Journal(tmp_path), 42)
 
     assert not repository.writes
     assert not (tmp_path / "backups").exists()
@@ -174,7 +175,7 @@ def test_save_failure_reports_only_readback_state(failure, writes, status, error
     enter(monkeypatch, "code 1 SQUAT/GOBLET_SQUAT", "save")
     exception = {"journal": OperationalError, "mismatch": ValueError}.get(failure, OSError)
     with pytest.raises(exception, match=error):
-        review(repository, tmp_path, 42, ("Legs", exercises), preview=False)
+        review(repository, Journal(tmp_path), 42, ("Legs", exercises), preview=False)
     out, err = capsys.readouterr()
     assert repository.opened == {42}
     assert repository.readback_attempted
@@ -205,7 +206,7 @@ def test_restore_command_copies_the_exact_backup_and_home(directory, tmp_path, m
     repository = Repository("sets")
     enter(monkeypatch, "measure 1 10", "save")
     with pytest.raises(OSError, match="Sets write failed"):
-        edit_workout(repository, root, 42)
+        edit_workout(repository, Journal(root), 42)
     out, err = capsys.readouterr()
     command, = [line.removeprefix("Restore with: ") for line in err.splitlines() if line.startswith("Restore with: ")]
     assert "\x1b" not in out + err

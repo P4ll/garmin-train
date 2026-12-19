@@ -1,20 +1,8 @@
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import cast
 
+from garmin_train.domain.preferences import Preferences, SyncStatus
 from garmin_train.repositories import files
-
-
-class Preferences(TypedDict, total=False):
-    auto: bool
-    pounds: bool
-    theme: str
-
-
-class SyncStatus(TypedDict, total=False):
-    attempt: float
-    error: str
-    success: str
-    period: str
 
 
 def preferences(root: Path) -> Preferences:
