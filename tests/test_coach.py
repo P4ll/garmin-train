@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from garmin_train.domain.coach import recommend
+from garmin_train.domain.coach import recommend, set_targets
 from garmin_train.domain.programs import Exercise
 from garmin_train.repositories import files
 
@@ -52,7 +52,6 @@ def test_repeated_success_uses_only_supplied_step_for_correct_exercise(workouts)
     pytest.param([(12, 49)] * 3, 9, TOP, None, id="different-loads"),
     pytest.param([(12, 50), (12, 50), (11, 50)], 9, TOP, 50, id="prior-below-target"),
     pytest.param([(12, 50), (None, 50), (12, 50)], 9, TOP, 50, id="prior-missing-reps"),
-    pytest.param(TOP, 9, [(12, 50), (12, 49), (12, 50)], None, id="latest-mixed-loads"),
     pytest.param(TOP, 9, [(12, 50), (12, None), (12, 50)], None, id="latest-missing-weight"),
     pytest.param(TOP, 9, [(12, 50), (None, 50), (12, 50)], None, id="latest-missing-reps"),
     pytest.param(TOP, 9, [(12, 50)] * 2, None, id="too-few-sets"),
@@ -66,6 +65,17 @@ def test_no_increase_without_two_comparable_recent_sessions(workouts, prior, pri
     prescription, = prescribe(workouts, [BENCH], steps={1: 2.5})
 
     assert prescription.weight_kg == weight
+    assert set_targets(BENCH, prescription) == [(None, weight)] * 3
+
+
+def test_mixed_loads_increase_only_the_matching_sets(workouts):
+    record(workouts, 1, 9, BENCH, TOP)
+    record(workouts, 2, 2, BENCH, [(12, 50), (12, 49), (12, 50)])
+
+    prescription, = prescribe(workouts, [BENCH], steps={1: 2.5})
+
+    assert prescription.weight_kg is None
+    assert set_targets(BENCH, prescription) == [(None, 52.5), (None, 49), (None, 52.5)]
 
 
 def test_repeated_low_reps_and_exercise_specific_gap_have_no_invented_reduction(workouts):
@@ -108,9 +118,10 @@ def test_different_recorded_codes_for_same_label_do_not_block_known_variant(work
     assert identified.weight_kg == 52.5
 
     renamed = Exercise("Barbell Chest Press", 3, flat.code)
-    assert [item.weight_kg for item in prescribe(workouts, [flat, renamed], steps={1: 2.5})] == [
-        None, None,
-    ]
+    original, alias = prescribe(workouts, [flat, renamed], steps={1: 2.5})
+    for item in (original, alias):
+        assert item.weight_kg is None and not item.set_weights
+        assert "Confirm the exercise" in item.reason
 
 
 def test_an_exercise_without_a_fixed_set_count_is_rejected():

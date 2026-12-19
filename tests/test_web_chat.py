@@ -48,7 +48,12 @@ def test_trainer_receives_the_plan_and_only_requested_journal_fields(client, tmp
 
     assert page.status_code == 200
     assert "&lt;script&gt;Test response&lt;/script&gt;" in page.text
+    assert "<script>Test response</script>" not in page.text
     question, answer = [request["json"] for request in signed_in.calls if "json" in request]
+    assert "Старое" not in str(question)
+    sent = str((question, answer))
+    assert "Личная заметка" not in sent
+    assert "987654321" not in sent
     context, message = question["input"]
     assert message == {"role": "user", "content": "Что делать дальше?"}
     data = loads(context["content"].split("\n", 1)[1])
@@ -67,13 +72,19 @@ def test_trainer_receives_the_plan_and_only_requested_journal_fields(client, tmp
 def test_chat_can_be_reopened_with_journal_access_after_restart(client, tmp_path, signed_in):
     signed_in.reply("Текст ответа")
     assert "Текст ответа" in submit(client, "/coach/chat", message="Первый вопрос").text
-    assert "Первый вопрос" not in submit(client, "/coach/chat", action="clear").text
+    cleared = submit(client, "/coach/chat", action="clear")
+    assert cleared.status_code == 200
+    assert field(cleared, "chat") == ""
+    assert "Первый вопрос" not in cleared.text
+    assert "Текст ответа" not in cleared.text
 
     restarted = make_client(tmp_path)
     history = restarted.get("/coach/history").text
     assert "Первый вопрос" in history
-    link = re.search('href="(/coach/chat[?]chat=[^"]+)"', history)[1]
-    chat = restarted.get(link)
+    link = re.search('href="(/coach/chat[?]chat=[^"]+)"', history)
+    assert link, history
+    chat = restarted.get(link[1])
+    assert "Первый вопрос" in chat.text
     assert "Текст ответа" in chat.text
     signed_in.reply("Продолжение", read_journal=True)
     continued = submit(restarted, "/coach/chat", chat=field(chat, "chat"), message="Другой вопрос")
@@ -81,8 +92,13 @@ def test_chat_can_be_reopened_with_journal_access_after_restart(client, tmp_path
     first, followup, continued_answer = [
         request["json"]["input"] for request in signed_in.calls if "json" in request
     ]
-    assert followup == [
-        *first,
+    # The plan is fresh context, not part of the persisted conversation.
+    for turn in (first, followup):
+        assert turn[0]["role"] == "user"
+        assert "next_workout" in loads(turn[0]["content"].split("\n", 1)[1])
+    assert first[1:] == [{"role": "user", "content": "Первый вопрос"}]
+    assert followup[1:] == [
+        *first[1:],
         {"role": "assistant", "content": "Текст ответа"},
         {"role": "user", "content": "Другой вопрос"},
     ]
@@ -104,4 +120,7 @@ def test_trainer_chat_keeps_unsent_draft_on_failure(client, signed_in):
     assert failure.status_code == 502
     assert "Повтори coach-login." in failure.text
     assert re.search(r"<textarea[^>]*>Можно ли перенести тренировку[?]</textarea>", failure.text)
-    assert "Можно ли перенести тренировку?" not in client.get(route).text
+    for path in (route, "/coach/history"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert "Можно ли перенести тренировку?" not in page.text

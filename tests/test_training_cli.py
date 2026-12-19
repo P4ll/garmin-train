@@ -90,10 +90,11 @@ def test_chatgpt_explanation_is_opt_in_and_does_not_receive_activity_records(run
     program.write_text("# Push\nBench press — 3 sets\n", encoding="utf-8")
     files.save_workout(tmp_path, 987654321, {"date": TODAY.isoformat(), "activity_id": 987654321,
                                             "program": "Private activity title", "sets": [[1, "Bench press", 8, 50, 20]]})
+    signed_in.calls.clear()
     code, local, err = run_cli("coach", "--program", program)
     assert code == 0, err
     assert "Bench press | sets: 3" in local
-    assert not any("json" in request for request in signed_in.calls)
+    assert not signed_in.calls
 
     signed_in.reply("Reason only")
     code, out, err = run_cli("coach", "--program", program, "--explain")
@@ -102,7 +103,8 @@ def test_chatgpt_explanation_is_opt_in_and_does_not_receive_activity_records(run
     body, = [request["json"] for request in signed_in.calls if "json" in request]
     message, = body["input"]
     assert "Bench press | sets: 3" in message["content"]
-    assert "987654321" not in str(body) and "Private activity title" not in str(body)
+    assert "987654321" not in str(body)
+    assert "Private activity title" not in str(body)
 
 
 def test_explicit_program_coach_applies_available_step_to_two_matching_sessions(run_cli, tmp_path):

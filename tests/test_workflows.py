@@ -92,6 +92,13 @@ class GarminTransport:
             raise AssertionError(url)
 
 
+@pytest.fixture
+def lower_b(tmp_path):
+    path = tmp_path / "lower-b.toml"
+    path.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
+    return path
+
+
 class TestWorkflow:
     @pytest.fixture(autouse=True)
     def _setup(self, tmp_path, monkeypatch, run_cli):
@@ -299,20 +306,22 @@ class TestWorkflow:
         assert not self.transport.writes
         assert not self.backups()
 
-    def test_edit_rejects_invalid_ranges_and_measurements_without_writing(self):
-        code, out, err = self.cli(
-            "edit", ID, answers="2-1\n6\n1,,3\nmeasure 1, 6 10 25\nmeasure 1 8 NaN\n1\n11\nb\nsave\n",
-        )
+    @pytest.mark.parametrize(("commands", "message"), [
+        pytest.param("2-1", "Invalid set number or range: 2-1", id="reversed"),
+        pytest.param("6", "Invalid set number or range: 6", id="past-end"),
+        pytest.param("1,,3", "Invalid set number or range: 1,,3", id="missing-number"),
+        pytest.param("measure 1, 6 10 25", "Invalid set number or range: 1, 6", id="invalid-group"),
+        pytest.param("measure 1 8 NaN", "Weight must be between", id="non-finite-weight"),
+        pytest.param("1\n11\nb", "Choose an exercise number on this page", id="outside-page"),
+    ])
+    def test_edit_rejects_invalid_input_without_writing(self, commands, message):
+        code, out, err = self.cli("edit", ID, answers=f"{commands}\nsave\n")
         assert code == 0, err
-        assert "Invalid set number or range: 2-1" in err
-        assert "Invalid set number or range: 6" in err
-        assert "Invalid set number or range: 1,,3" in err
-        assert "Invalid set number or range: 1, 6" in err
-        assert "Weight must be between" in err
-        assert "Choose an exercise number on this page" in err
+        assert message in err
         assert "No changes to save." in out
         assert not self.transport.writes
         assert not self.backups()
+        assert files.read_workout(self.root, ID) is None
 
     @pytest.mark.parametrize("lang", ["en", "ru"])
     @pytest.mark.parametrize("command", ["edit", "review"])
@@ -329,14 +338,18 @@ class TestWorkflow:
         assert exported[0]["exercise"] == ""
         assert exported[0]["reps"] == "11"
 
-    def test_preview_and_cancel_never_save(self):
-        code, out, _ = self.cli("review", ID, "--program", EXAMPLE, "--preview")
-        assert code == 0
+    @pytest.mark.parametrize(("options", "answers"), [
+        pytest.param(("--preview",), "", id="preview"),
+        pytest.param((), "1 0 8 20\nq\n", id="cancel-after-edit"),
+    ])
+    def test_preview_and_cancel_never_save(self, options, answers):
+        code, out, err = self.cli("review", ID, "--program", EXAMPLE, *options, answers=answers)
+        assert code == 0, err
         assert "Set 2: UNKNOWN → Goblet Squat" in out
         assert "Set 4: UNKNOWN → My machine exercise" in out
-        assert self.cli("review", ID, "--program", EXAMPLE, answers="1 0 8 20\nq\n")[0] == 0
         assert not self.transport.writes
         assert not self.backups()
+        assert files.read_workout(self.root, ID) is None
 
     def test_toml_code_or_name_and_per_set_measurements(self):
         path = self.root / "program.toml"
@@ -444,16 +457,14 @@ class TestWorkflow:
         assert self.cli("export", "2026-12-02", "2026-12-02", self.root / "restored.csv")[0] == 1
 
     @pytest.mark.parametrize("legacy", [False, True])
-    def test_restore_refuses_to_replace_a_newer_csv_log_with_same_garmin_state(self, legacy):
+    def test_restore_refuses_to_replace_a_newer_journal_entry_with_same_garmin_state(self, legacy, lower_b):
         older = self.save_review()
         if legacy:
             backup = files.read_json(older)
             del backup["revision"]
             older.write_text(json.dumps(backup), encoding="utf-8")
         self.transport.writes.clear()
-        updated = self.root / "lower-b.toml"
-        updated.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
-        newer = self.save_review(updated)
+        newer = self.save_review(lower_b)
 
         code, _, err = self.cli("restore", older, answers="restore\n")
         assert code == 1
@@ -485,11 +496,9 @@ class TestWorkflow:
         pytest.param(("review", ID, "--program", EXAMPLE), (), id="review"),
         pytest.param(("edit", ID), ("measure 1 11",), id="edit"),
     ])
-    def test_save_refuses_to_overwrite_a_journal_changed_during_preview(self, args, edits):
+    def test_save_refuses_to_overwrite_a_journal_changed_during_preview(self, args, edits, lower_b):
         self.save_review()
         self.transport.writes.clear()
-        newer = self.root / "newer.toml"
-        newer.write_text(EXAMPLE.read_text(encoding="utf-8").replace("Lower A", "Lower B"), encoding="utf-8")
         real_input = input
         commands = iter((*edits, "save"))
 
@@ -497,7 +506,7 @@ class TestWorkflow:
             command = next(commands)
             if command == "save":
                 with patch("builtins.input", real_input):
-                    self.save_review(newer)
+                    self.save_review(lower_b)
             return command
 
         with patch("builtins.input", save_newer_before_confirming):
@@ -578,13 +587,14 @@ class TestWorkflow:
         assert (two["repetitionCount"], two["weight"]) == (None, 0)
         assert self.transport.writes == [SETS]
 
-    def test_concurrent_edit_refuses_to_overwrite(self):
+    @pytest.mark.parametrize("remote_reps", [10, 12], ids=["same-edit", "different-edit"])
+    def test_concurrent_edit_refuses_to_overwrite(self, remote_reps):
         commands = iter(("measure 1 10", "save"))
 
         def change_and_save(_):
             command = next(commands)
             if command == "save":
-                self.transport.rows[0]["repetitionCount"] = 10
+                self.transport.rows[0]["repetitionCount"] = remote_reps
             return command
 
         with patch("builtins.input", change_and_save):
@@ -592,7 +602,7 @@ class TestWorkflow:
         assert code == 1
         assert "changed during preview" in err
         assert not self.transport.writes
-        assert self.transport.rows[0]["repetitionCount"] == 10
+        assert self.transport.rows[0]["repetitionCount"] == remote_reps
         assert not self.backups()
         assert "Backup:" not in out
         assert "Restore with:" not in err
@@ -719,10 +729,13 @@ class TestWorkflow:
         assert "Set 1: choose an exercise" in err
         assert [row["exercises"][0]["category"] for row in self.transport.rows[::2]] == ["SQUAT", "UNKNOWN", "BENCH_PRESS"]
 
-    def test_review_rejects_empty_program_and_exits_if_no_strength_activities(self):
+    def test_review_rejects_empty_program(self):
         code, _, err = self.cli("review", "latest", answers="\n.\n")
         assert code == 1
         assert "The program is empty" in err
+        assert not self.transport.writes
+
+    def test_review_exits_if_no_strength_activities(self):
         self.transport.activities = []
         code, out, err = self.cli("review", "latest")
         assert code == 0, err
@@ -785,13 +798,17 @@ class TestWorkflow:
         assert self.transport.rows == expected
         assert self.transport.writes == [SETS]
 
-    def test_programs_and_unknown_program_do_not_connect_to_garmin(self, no_garmin):
+    def test_programs_lists_saved_names_offline(self, no_garmin):
         code, out, err = self.cli("programs")
         assert code == 0, err
         assert out.splitlines() == ["legs", "pull"]
+
+    def test_review_rejects_unknown_saved_name_before_connecting(self, no_garmin):
         code, _, err = self.cli("review", "latest", "--program", "../pull", "--preview")
         assert code == 1
         assert "Program '../pull' not found" in err
+
+    def test_review_rejects_missing_file_before_connecting(self, no_garmin):
         code, _, err = self.cli("review", ID, "--program", storage.PROGRAMS_DIR / "missing.txt", "--preview")
         assert code == 1
         assert "missing.txt" in err

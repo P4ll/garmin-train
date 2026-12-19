@@ -43,7 +43,9 @@ def test_local_rename_survives_sync_without_changing_sets_or_plan(client, tmp_pa
     assert client.post(url, data=form).status_code == 403
     form["csrf"] = field(page, "csrf")
     saved = client.post(url, data=form, follow_redirects=True)
-    assert saved.status_code == 200 and "<h1>Спина &lt;вечер&gt;</h1>" in saved.text
+    assert saved.status_code == 200
+    assert re.search(r"<h1\b[^>]*>\s*Спина &lt;вечер&gt;\s*</h1>", saved.text)
+    assert "Спина <вечер>" not in saved.text
     assert client.post(url, data=form | {"name": "Старая вкладка"}).status_code == 409
     assert api.sync(tmp_path).with_sets == 1
     after = files.read_workout(tmp_path, 11)
@@ -62,8 +64,20 @@ def test_invalid_rename_keeps_title(client, tmp_path, name):
     assert files.read_workout(tmp_path, 12)["program"] == "До"
 
 
-def test_journal_empty_and_literal_casefolded_search_with_inclusive_pagination(client, tmp_path):
+def test_empty_journal_and_unmatched_search_have_distinct_messages(client, tmp_path):
     assert "пока нет тренировок" in client.get("/journal").text
+    _save(tmp_path, 125, "2026-11-02", "Спина без подходов")
+    assert _workout_links(client.get("/journal?q=спина").text) == [125]
+    assert "Тренировки не найдены" in client.get("/journal?q=ноги").text
+
+
+def test_journal_search_treats_percent_as_literal(client, tmp_path):
+    _save(tmp_path, 1, "2026-11-02", "Верх", [[1, "Подъём 100%", 8, 25, None]])
+    _save(tmp_path, 2, "2026-11-02", "Верх", [[1, "Подъём 100 кг", 8, 25, None]])
+    assert _workout_links(client.get("/journal", query_string={"q": "%"}).text) == [1]
+
+
+def test_journal_pagination_preserves_casefolded_search_and_inclusive_dates(client, tmp_path):
     with_set = [[1, "Подъём 100%", 8, 25, None]]
     for ident in range(101, 123):
         _save(tmp_path, ident, "2026-11-02", f"Верх {ident}", with_set)
@@ -79,11 +93,10 @@ def test_journal_empty_and_literal_casefolded_search_with_inclusive_pagination(c
     assert next_page
     second = client.get(unescape(next_page[1]))
     assert _workout_links(second.text) == [102, 101]
-    assert 'rel="prev"' in second.text and 'rel="next"' not in second.text
+    previous = re.search(r'<a\b(?=[^>]*rel="prev")[^>]*href="([^"]+)"', second.text)
+    assert previous and 'rel="next"' not in second.text
+    assert _workout_links(client.get(unescape(previous[1])).text) == _workout_links(first.text)
     assert "На этой странице нет тренировок" in client.get("/journal", query_string=filters | {"page": 3}).text
-    assert _workout_links(client.get("/journal?q=спина").text) == [125]
-    assert _workout_links(client.get("/journal?q=%25").text) == [124, *range(122, 103, -1)]
-    assert "Тренировки не найдены" in client.get("/journal?q=ноги").text
 
 
 def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client, tmp_path, calendar):
@@ -104,7 +117,10 @@ def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client
     assert "Рекорды: 1" in page and "Проверить: 2" in page
 
     _save(tmp_path, 13, str(day), "В тот же день", [[1, "Моя тяга", 6, 20, None]])
-    assert "Рекорды: 1" not in client.get("/journal?q=Зал").text
+    same_day = client.get("/journal?q=Зал").text
+    assert _workout_links(same_day) == [11]
+    assert "Проверить: 2" in same_day
+    assert "Рекорды:" not in same_day
 
 
 @pytest.mark.parametrize(("path", "params"), [
@@ -138,10 +154,20 @@ def test_detail_preserves_set_order_escapes_labels_and_links_prior_program(clien
     assert response.status_code == 200
     html = response.text
     assert '<script>Заголовок</script>' not in html and '&lt;script&gt;Заголовок&lt;/script&gt;' in html
-    assert '<img src=x>' not in html and html.count('&lt;img src=x&gt;</h2>') == 2
-    assert re.findall(r'<th scope="row">(\d+)</th>', html) == ["7", "3", "2", "4"]
-    assert re.search(r"<td>—</td>\s*<td>0</td>\s*<td>5.5</td>", html)
+    assert label not in html
+    assert len(re.findall(r"<h2\b[^>]*>\s*&lt;img src=x&gt;\s*</h2>", html)) == 2
     assert "Упражнение без названия" in html
+    rows = []
+    for body in re.findall(r"<tbody\b[^>]*>.*?</tbody>", html, re.DOTALL):
+        for row in ElementTree.fromstring(body).findall("tr"):
+            number = row.find("th[@scope='row']").text.strip()
+            rows.append((number, *(cell.text.strip() for cell in row.findall("td"))))
+    assert rows == [
+        ("7", "—", "0", "5.5"),
+        ("3", "8", "—", "—"),
+        ("2", "—", "—", "—"),
+        ("4", "9", "40", "11"),
+    ]
     assert 'href="/workouts/12/edit"' in html and 'href="/programs/new?activity_id=12"' in html
     assert 'href="/progress?exercise=%3Cimg+src%3Dx%3E"' in html
     assert _workout_links(html) == [11]
@@ -169,42 +195,61 @@ def test_progress_renders_data_points_with_date_spacing_and_keeps_only_matching_
     result = client.get("/progress", query_string={"exercise": exercise, "date_to": "2026-11-07"})
     assert result.status_code == 200
     assert _workout_links(result.text) == [104, 102, 101, 100]
-    assert "400 кг" in result.text and "неполный" in result.text and "1050 кг" in result.text
-    for metric in ("weight", "reps", "volume"):
-        svg = _svg(result.text, metric)
-        assert svg.attrib["role"] == "img" and svg.find("desc").attrib["id"] == f"{metric}-desc"
+    expected = {
+        "weight": ["02.11.2026 · 60 кг", "07.11.2026 · 50 кг"],
+        "reps": ["02.11.2026 · 12", "03.11.2026 · 3", "07.11.2026 · 14"],
+        "volume": ["02.11.2026 · 400 кг · неполный", "07.11.2026 · 1050 кг"],
+    }
+    charts = {metric: _svg(result.text, metric) for metric in expected}
+    for metric, svg in charts.items():
+        assert svg.attrib["role"] == "img"
+        assert svg.find("title").attrib["id"] == svg.attrib["aria-labelledby"]
         assert svg.find("title").text
-    first, second, last = [float(point.attrib["cx"]) for point in _svg(result.text, "reps").findall("circle")]
+        assert svg.find("desc").attrib["id"] == svg.attrib["aria-describedby"]
+        assert svg.find("desc").text
+        assert [point.findtext("title") for point in svg.findall("circle")] == expected[metric]
+    first, second, last = [float(point.attrib["cx"]) for point in charts["reps"].findall("circle")]
     assert first < second < last
     assert (second - first) / (last - first) == pytest.approx(1 / 5, abs=0.001)
     for metric in ("weight", "volume"):
-        chart = _svg(result.text, metric)
-        assert len(chart.findall("circle")) == 2
-        path = chart.find("path[@class='journal-chart-series']").attrib["d"]
-        assert path.count("M") == 2 and "L" not in path
+        # The missing middle day must break the line, not imply a measured trend.
+        path = charts[metric].find("path").attrib["d"]
+        assert re.findall(r"[a-zA-Z]", path.upper()) == ["M", "M"]
 
 
-def test_progress_handles_unknown_metrics_and_formats_preferred_units(client, tmp_path):
-    files.write_json(tmp_path / "preferences.json", {"pounds": True})
+def test_progress_distinguishes_empty_history_from_unknown_exercise(client):
+    assert "Пока в журнале нет упражнений" in client.get("/progress").text
+    assert "нет записей" in client.get("/progress?exercise=unrecorded").text
+
+
+def test_progress_centers_single_measurement_and_omits_unknown_metrics(client, tmp_path):
     exercise = "Мой подъём"
     _save(tmp_path, 100, "2026-11-02", "Только повторы", [[1, exercise, 3, None, None]])
     assert "Введи точное название" in client.get("/progress").text
-    assert "нет записей" in client.get("/progress?exercise=unrecorded").text
-    progress_url = "/progress"
-    partial = client.get(progress_url, query_string={"exercise": exercise}).text
+    partial = client.get("/progress", query_string={"exercise": exercise}).text
     assert _svg(partial, "weight") is None and _svg(partial, "volume") is None
     reps = _svg(partial, "reps")
     point, = reps.findall("circle")
+    left, _, width, _ = map(float, reps.attrib["viewBox"].split())
+    assert float(point.attrib["cx"]) == left + width / 2
     assert point.attrib["cx"] == reps.find("text[@text-anchor='middle']").attrib["x"]
+    assert point.findtext("title") == "02.11.2026 · 3"
     assert partial.count("Нет измерений за этот период") == 2
 
+
+def test_progress_formats_pounds_and_keeps_zero_load_in_history(client, tmp_path):
+    files.write_json(tmp_path / "preferences.json", {"pounds": True})
+    exercise = "Мой подъём"
+    _save(tmp_path, 100, "2026-11-02", "До периода", [[1, exercise, 3, None, None]])
     _save(tmp_path, 101, "2026-11-03", "С весом", [[1, exercise, 10, 10, None]])
     _save(tmp_path, 102, "2026-11-04", "Без нагрузки", [[1, exercise, 7, 0, None]])
-    text = client.get(progress_url, query_string={"exercise": exercise, "date_from": "2026-11-03"}).text
+    text = client.get("/progress", query_string={"exercise": exercise, "date_from": "2026-11-03"}).text
     assert "220,46 фунт." in text and "22,05 фунт." in text
     assert "22,05" in client.get("/workouts/101").text
     assert _svg(text, "weight").find("title").text.endswith("фунт.")
-    assert len(_svg(text, "volume").findall("circle")) == 2
+    assert [title.text for title in _svg(text, "volume").findall("circle/title")] == [
+        "03.11.2026 · 220,46 фунт.", "04.11.2026 · 0 фунт.",
+    ]
     assert _workout_links(text) == [102, 101]
 
 
@@ -219,6 +264,10 @@ def test_progress_offers_recorded_variants_and_inspects_only_the_selected_one(cl
     assert _workout_links(response.text) == [12]
     assert _svg(response.text, "volume").find("circle/title").text == "12.11.2026 · 40 кг"
 
+    selected = client.get("/progress", query_string={"exercise": "BENCH_PRESS/BARBELL_BENCH_PRESS"})
+    assert _workout_links(selected.text) == [11]
+    assert _svg(selected.text, "volume").findtext("circle/title") == "11.11.2026 · 40 кг"
+
 
 def test_progress_does_not_merge_ambiguous_exercises(client, tmp_path):
     exercise = "Мой особый жим"
@@ -227,5 +276,7 @@ def test_progress_does_not_merge_ambiguous_exercises(client, tmp_path):
               note_only=[], label_keys=[[1, None, "BENCH_PRESS", variant]])
     response = client.get("/progress", query_string={"exercise": exercise})
     assert response.status_code == 400
-    assert "BARBELL_BENCH_PRESS" in response.text and "DUMBBELL_BENCH_PRESS" in response.text
-    assert 'role="alert"' in response.text
+    alert = re.search(r'role="alert"[^>]*>(.*?)</', response.text, re.DOTALL)
+    assert alert
+    assert "BARBELL_BENCH_PRESS" in alert[1] and "DUMBBELL_BENCH_PRESS" in alert[1]
+    assert _workout_links(response.text) == []

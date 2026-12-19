@@ -159,6 +159,7 @@ def test_failed_preflight_creates_no_backup(tmp_path, monkeypatch, capsys):
 ])
 def test_save_failure_reports_only_readback_state(failure, writes, status, error, tmp_path, monkeypatch, capsys):
     repository = Repository(failure)
+    before = deepcopy(repository.state)
     exercises = [Exercise("My squat", 1, None), Exercise("Custom", 5, None)]
     if failure == "journal":
         def fail_journal(*args):
@@ -171,13 +172,18 @@ def test_save_failure_reports_only_readback_state(failure, writes, status, error
 
         monkeypatch.setattr(files, "save_aliases", fail_aliases)
     enter(monkeypatch, "code 1 SQUAT/GOBLET_SQUAT", "save")
-    with pytest.raises((OSError, OperationalError, ValueError), match=error):
+    exception = {"journal": OperationalError, "mismatch": ValueError}.get(failure, OSError)
+    with pytest.raises(exception, match=error):
         review(repository, tmp_path, 42, ("Legs", exercises), preview=False)
     out, err = capsys.readouterr()
     assert repository.opened == {42}
     assert repository.readback_attempted
     assert repository.writes == writes
     backup, = (tmp_path / "backups").glob("*.json")
+    recovery = files.read_json(backup)
+    assert recovery["activity_id"] == 42
+    assert recovery["before"] == before
+    assert recovery["prior"] is None
     assert f"Backup: {backup}" in out
     assert "Garmin confirmed the update" not in out
     sets, note = status.split("/")
@@ -186,6 +192,7 @@ def test_save_failure_reports_only_readback_state(failure, writes, status, error
     assert not files.read_aliases(tmp_path)
     journal = files.read_workout(tmp_path, 42)
     if failure == "aliases":
+        assert journal["revision"] == recovery["revision"]
         assert journal["sets"][0] == [1, "My squat", 8, 15, 15]
     else:
         assert journal is None

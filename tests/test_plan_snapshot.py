@@ -59,17 +59,19 @@ def test_moving_unlinking_and_relinking_preserve_snapshot(tmp_path: Path) -> Non
     assert slot.version is not None
     target = MONDAY + timedelta(days=21)
     calendar.move(MONDAY, target, slot.version)
+    assert calendar.confirmed_week(MONDAY) == (True, ())
     calendar.link(target, 41, MONDAY)
-    [(slot, title, exercises, frozen)] = calendar.review_plans(41, MONDAY)
-    assert (slot, title, exercises, frozen) == (
-        Slot(target, reference, 41), "Circuit", [Exercise("Warmup", 2, None)], True,
-    )
+    exercises = [Exercise("Warmup", 2, None)]
+    linked = calendar.review_plans(41, MONDAY)
+    assert linked == [(Slot(target, reference, 41), "Circuit", exercises, True)]
+    slot = linked[0][0]
     assert slot.version is not None
 
     calendar.unlink(target, 41, slot.version)
     assert calendar.review_plans(41, MONDAY) == []
+    assert calendar.review_plans(41, target) == [(Slot(target, reference), "Circuit", exercises, True)]
     calendar.link(target, 42, MONDAY)
-    assert calendar.review_plans(42, MONDAY) == [(Slot(target, reference, 42), title, exercises, True)]
+    assert Calendar(tmp_path).review_plans(42, MONDAY) == [(Slot(target, reference, 42), "Circuit", exercises, True)]
 
 
 def test_unlinked_review_lists_only_available_confirmed_slots_within_seven_days(tmp_path: Path) -> None:
@@ -86,9 +88,13 @@ def test_unlinked_review_lists_only_available_confirmed_slots_within_seven_days(
     assert [slot for slot, _, _, _ in calendar.review_plans(51, actual)] == [Slot(days[-2], "back", 51)]
 
 
-@pytest.mark.parametrize("day", [date.min, date.max])
-def test_review_window_does_not_overflow_dates(tmp_path: Path, day: date) -> None:
-    assert Calendar(tmp_path).review_plans(61, day) == []
+@pytest.mark.parametrize(("day", "planned"), [
+    pytest.param(date.min, date(1, 1, 8), id="minimum"),
+    pytest.param(date.max, date(9999, 12, 24), id="maximum"),
+])
+def test_review_window_includes_seventh_day_at_date_limits(calendar: Calendar, day: date, planned: date) -> None:
+    plan.save_week(calendar, week_start(planned), {planned: "back"})
+    assert [slot for slot, *_ in calendar.review_plans(61, day)] == [Slot(planned, "back")]
 
 
 def test_legacy_review_uses_live_template_when_available(tmp_path: Path) -> None:

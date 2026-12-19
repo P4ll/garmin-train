@@ -48,8 +48,10 @@ def test_unmeasured_session_has_no_fabricated_volume():
 
 def test_same_display_name_is_not_enough_to_merge_different_exercises():
     workouts = [workout(1, "2026-12-02", [("Bench press", 10, 60, CODE), ("Bench press", 10, 40, OTHER_CODE)])]
-    with pytest.raises(ValueError, match="Exercise name is ambiguous"):
+    with pytest.raises(ValueError, match="Exercise name is ambiguous") as error:
         sessions_on_day(workouts, "bench press")
+    assert "/".join(CODE) in str(error.value)
+    assert "/".join(OTHER_CODE) in str(error.value)
 
 
 def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp_path, monkeypatch):
@@ -95,8 +97,10 @@ def test_literal_category_code_finds_a_reviewed_label_but_does_not_merge_variant
     assert exercise_progress(sessions) == [DayProgress(DAY, (60, 8), 480, False)]
 
     workouts.append(workout(2, "2026-12-02", [("Жим на наклонной", 10, 40, general)]))
-    with pytest.raises(ValueError, match="several recorded names"):
+    with pytest.raises(ValueError, match="several recorded names") as error:
         sessions_on_day(workouts, "BENCH_PRESS", code=general)
+    assert "Жим лёжа" in str(error.value)
+    assert "Жим на наклонной" in str(error.value)
 
 
 def test_exact_name_finds_an_imported_code_without_set_identity():

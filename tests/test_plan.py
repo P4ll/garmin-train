@@ -107,20 +107,21 @@ def test_invalid_config_cannot_persist_a_week(calendar, tmp_path, config, error)
     (tmp_path / "plan.toml").write_text(config, encoding="utf-8")
     with pytest.raises(ValueError, match=error):
         plan.save_week(calendar, MONDAY, {TUESDAY: "back"})
-    assert calendar.week(MONDAY) == ()
+    assert calendar.confirmed_week(MONDAY) == (False, ())
 
 
 @pytest.mark.parametrize(("assignments", "error", "message"), [
     pytest.param({TUESDAY: "back", NEXT_WEEK: "legs"}, ValueError, "within the selected week", id="wrong-week"),
     pytest.param({TUESDAY: "back", FRIDAY: "not-a-program"}, ValueError, "not found", id="unknown-program"),
-    pytest.param({TUESDAY: "missing.txt"}, FileNotFoundError, None, id="missing-template"),
+    pytest.param({TUESDAY: "back", FRIDAY: "missing.txt"}, FileNotFoundError, "missing.txt", id="missing-template"),
 ])
-def test_invalid_assignments_leave_preexisting_week_untouched(calendar, assignments, error, message):
+def test_invalid_assignments_leave_preexisting_week_untouched(calendar, tmp_path, monkeypatch, assignments, error, message):
+    monkeypatch.chdir(tmp_path)
     plan.save_week(calendar, MONDAY, {SUNDAY: "legs"})
     with pytest.raises(error, match=message):
         plan.save_week(calendar, MONDAY, assignments)
     assert calendar.week(MONDAY) == (Slot(SUNDAY, "legs"),)
-    assert calendar.week(NEXT_WEEK) == ()
+    assert calendar.confirmed_week(NEXT_WEEK) == (False, ())
 
 
 @pytest.mark.parametrize(("name", "contents", "error"), [
@@ -132,9 +133,9 @@ def test_invalid_template_leaves_preexisting_week_untouched(calendar, tmp_path, 
     template = tmp_path / name
     template.write_text(contents, encoding="utf-8")
     with pytest.raises(ValueError, match=error):
-        plan.save_week(calendar, MONDAY, {TUESDAY: str(template)})
+        plan.save_week(calendar, MONDAY, {TUESDAY: "back", FRIDAY: str(template)})
     assert calendar.week(MONDAY) == (Slot(SUNDAY, "legs"),)
-    assert calendar.week(NEXT_WEEK) == ()
+    assert calendar.confirmed_week(NEXT_WEEK) == (False, ())
 
 
 @pytest.mark.parametrize("invalid", [0, -5, True, 2**63])
@@ -145,28 +146,38 @@ def test_invalid_activity_id_leaves_slot_unlinked(calendar, invalid):
     assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"),)
 
 
-def test_off_day_link_and_invalid_or_duplicate_links(calendar, tmp_path):
+@pytest.fixture
+def off_day_calendar(calendar, tmp_path):
     plan.save_week(calendar, MONDAY, {WEDNESDAY: "legs", FRIDAY: "back"})
     plan.save_week(calendar, NEXT_WEEK, {NEXT_WEEK: "legs"})
     record(tmp_path, 44, THURSDAY, "Ноги")
     record(tmp_path, 45, FRIDAY, "Спина")
+    return calendar
+
+
+def test_off_day_completion_needs_an_explicit_link(off_day_calendar):
+    calendar = off_day_calendar
     assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {FRIDAY: 45}
     assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
 
-    with pytest.raises(ValueError, match="No confirmed workout"):
-        plan.link_activity(calendar, THURSDAY, 44)
-    with pytest.raises(ValueError, match="No local strength workout"):
-        plan.link_activity(calendar, WEDNESDAY, 999)
-    assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs"), Slot(FRIDAY, "back"))
-
     plan.link_activity(calendar, WEDNESDAY, 44)
-    with pytest.raises(ValueError, match="already linked"):
-        plan.link_activity(calendar, NEXT_WEEK, 44)
-    with pytest.raises(ValueError, match="Cannot change a completed workout"):
-        plan.link_activity(calendar, WEDNESDAY, 45)
     assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs", 44), Slot(FRIDAY, "back"))
     assert calendar.next_slot(WEDNESDAY) == Slot(FRIDAY, "back")
     assert calendar.next_slot(SATURDAY) == Slot(NEXT_WEEK, "legs")
+
+
+@pytest.mark.parametrize(("day", "activity", "error"), [
+    (THURSDAY, 45, "No confirmed workout"),
+    (FRIDAY, 999, "No local strength workout"),
+    (NEXT_WEEK, 44, "already linked"),
+    (WEDNESDAY, 45, "Cannot change a completed workout"),
+])
+def test_rejected_link_preserves_both_weeks(off_day_calendar, day, activity, error):
+    calendar = off_day_calendar
+    plan.link_activity(calendar, WEDNESDAY, 44)
+    with pytest.raises(ValueError, match=error):
+        plan.link_activity(calendar, day, activity)
+    assert calendar.week(MONDAY) == (Slot(WEDNESDAY, "legs", 44), Slot(FRIDAY, "back"))
     assert calendar.week(NEXT_WEEK) == (Slot(NEXT_WEEK, "legs"),)
 
 
@@ -196,7 +207,8 @@ def test_suggestions_need_exact_title_or_name_and_unique_same_day_match(calendar
     assert plan.completion_suggestions(calendar, MONDAY, files.exercise_catalog()) == {FRIDAY: 5}
 
 
-def test_suggestions_skip_title_shared_by_different_templates(calendar, tmp_path):
+def test_suggestions_skip_title_shared_by_different_templates(calendar, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     for name in ("first", "second"):
         (tmp_path / f"{name}.txt").write_text("# Push\nBench press — 3 sets\n", encoding="utf-8")
     plan.save_week(calendar, MONDAY, {MONDAY: "first.txt", WEDNESDAY: "second.txt"})

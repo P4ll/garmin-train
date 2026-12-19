@@ -28,18 +28,22 @@ def test_cycle_repeats_from_the_week_of_the_chosen_start(day, phase):
     assert CoachPlan(cycle_start=date(2025, 12, 31)).phase(day) == phase
 
 
-def test_deload_overrides_only_its_week_even_without_a_cycle():
-    deload = date(2026, 1, 14)
-    plan = CoachPlan(deload_week=deload)
-    assert CoachPlan().phase(deload) == "standard"
-    assert plan.phase(date(2026, 1, 11)) == "standard"
-    assert plan.phase(date(2026, 1, 12)) == "recovery"
-    assert plan.phase(date(2026, 1, 18)) == "recovery"
-    assert plan.phase(date(2026, 1, 19)) == "standard"
-    scheduled = CoachPlan(cycle_start=date(2026, 1, 12), deload_week=deload)
-    assert scheduled.phase(deload) == "recovery"
-    assert scheduled.phase(date(2026, 1, 19)) == "hypertrophy"
-    assert scheduled.phase(date(2026, 1, 26)) == "strength"
+@pytest.mark.parametrize(("cycle_start", "day", "phase"), [
+    (None, date(2026, 1, 11), "standard"),
+    (None, date(2026, 1, 12), "recovery"),
+    (None, date(2026, 1, 18), "recovery"),
+    (None, date(2026, 1, 19), "standard"),
+    (date(2026, 1, 12), date(2026, 1, 14), "recovery"),
+    (date(2026, 1, 12), date(2026, 1, 19), "hypertrophy"),
+    (date(2026, 1, 12), date(2026, 1, 26), "strength"),
+])
+def test_deload_overrides_only_its_week_even_without_a_cycle(cycle_start, day, phase):
+    plan = CoachPlan(cycle_start=cycle_start, deload_week=date(2026, 1, 14))
+    assert plan.phase(day) == phase
+
+
+def test_no_cycle_or_deload_uses_standard_phase():
+    assert CoachPlan().phase(date(2026, 1, 14)) == "standard"
 
 
 def test_repository_stores_mondays_and_keeps_programs_independent(tmp_path):
@@ -58,38 +62,36 @@ def test_repository_stores_mondays_and_keeps_programs_independent(tmp_path):
 
 
 @pytest.fixture
-def coach_form(client, calendar, tmp_path):
-    day = date.today()
+def coach_form(client, calendar, tmp_path, no_garmin):
+    day = date.today() + timedelta(days=7)
     program = tmp_path / "upper.txt"
     program.write_text("# Верх\nЖим — 2 подхода\nРазминка — 1 подход\nТяга — 3 подхода\n", encoding="utf-8")
     save_week(calendar, week_start(day), {day: str(program)})
-    page = client.get(f"/calendar?day={day}")
+    page = client.get("/calendar", query_string={"week": day, "day": day})
     assert page.status_code == 200
+    assert 'action="/coach/plan"' in page.text
     return {"csrf": field(page, "csrf"), "day": day.isoformat(), "program": str(program)}
 
 
-@pytest.mark.usefixtures("no_garmin")
 def test_calendar_persists_goals_and_dates_then_can_clear_them(client, tmp_path, coach_form):
-    day = date.fromisoformat(coach_form["day"])
-    monday = week_start(day)
     redirect = client.post("/coach/plan", data=coach_form | {
-        "cycle_start": str(monday + timedelta(days=2)),
-        "deload_week": str(monday + timedelta(days=9)),
+        "cycle_start": "2025-12-31", "deload_week": "2026-01-07",
         "kg-1": "82,5", "reps-1": "8",
         "kg-3": "60", "reps-3": "12",
     })
     assert redirect.status_code == 303
     assert redirect.location.startswith("/calendar?")
     assert load_plan(tmp_path, coach_form["program"]) == CoachPlan(
-        {"Жим": (82.5, 8), "Тяга": (60, 12)}, monday, monday + timedelta(days=7)
+        {"Жим": (82.5, 8), "Тяга": (60, 12)}, date(2025, 12, 29), date(2026, 1, 5)
     )
 
     reloaded = make_client(tmp_path).get(redirect.location)
     assert reloaded.status_code == 200
-    assert field(reloaded, "cycle_start") == str(monday)
-    assert field(reloaded, "deload_week") == str(monday + timedelta(days=7))
+    assert field(reloaded, "cycle_start") == "2025-12-29"
+    assert field(reloaded, "deload_week") == "2026-01-05"
     assert float(field(reloaded, "kg-1").replace(",", ".")) == 82.5
     assert field(reloaded, "reps-1") == "8"
+    assert float(field(reloaded, "kg-3").replace(",", ".")) == 60
     assert field(reloaded, "reps-3") == "12"
     assert 'name="kg-2"' not in reloaded.text
     assert 'name="reps-2"' not in reloaded.text
@@ -101,28 +103,23 @@ def test_calendar_persists_goals_and_dates_then_can_clear_them(client, tmp_path,
     assert load_plan(tmp_path, coach_form["program"]) == CoachPlan({"Жим": (85, 7)})
 
 
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        {"kg-1": "0", "reps-1": "8"},
-        {"kg-1": "-10", "reps-1": "8"},
-        {"kg-1": "nan", "reps-1": "8"},
-        {"kg-1": "1e999", "reps-1": "8"},
-        {"kg-1": "50", "reps-1": "0"},
-        {"kg-1": "50", "reps-1": "-1"},
-        {"kg-1": "50", "reps-1": "2.5"},
-        {"kg-1": "50", "reps-1": ""},
-        {"kg-1": "", "reps-1": "8"},
-        {"cycle_start": "2026-02-30"},
-        {"deload_week": "2026-02-30"},
-        {"program": "back"},
-    ],
-)
-def test_calendar_rejects_invalid_settings_without_changing_saved_plan(client, tmp_path, coach_form, invalid):
-    saved = CoachPlan({"Жим": (75, 9)})
+@pytest.mark.parametrize(("invalid", "message"), [
+    pytest.param({"kg-1": kg, "reps-1": reps}, "положительный вес", id=f"kg={kg}-reps={reps}")
+    for kg, reps in [
+        ("0", "8"), ("-10", "8"), ("nan", "8"), ("1e999", "8"),
+        ("50", "0"), ("50", "-1"), ("50", "2.5"), ("50", ""), ("", "8"),
+    ]
+] + [
+    pytest.param({"cycle_start": "2026-02-30"}, "дату цикла", id="invalid-cycle-start"),
+    pytest.param({"deload_week": "2026-02-30"}, "дату цикла", id="invalid-deload"),
+    pytest.param({"program": "back"}, "больше не запланирована", id="unscheduled-program"),
+])
+def test_calendar_rejects_invalid_settings_without_changing_saved_plan(client, tmp_path, coach_form, invalid, message):
+    saved = CoachPlan({"Жим": (75, 9)}, date(2026, 1, 5))
     save_plan(tmp_path, coach_form["program"], saved)
-    response = client.post("/coach/plan", data=coach_form | invalid)
+    response = client.post("/coach/plan", data=coach_form | {"kg-3": "60", "reps-3": "12"} | invalid)
     assert response.status_code == 400
+    assert message in response.text
     assert load_plan(tmp_path, coach_form["program"]) == saved
     assert load_plan(tmp_path, "back") == CoachPlan()
 
@@ -138,5 +135,6 @@ def test_calendar_does_not_persist_a_goal_for_a_duplicate_label(client, tmp_path
     response = client.post("/coach/plan", data=coach_form | {
         "kg-1": "50", "reps-1": "8", "kg-2": "80", "reps-2": "12",
     })
-    assert response.status_code in {303, 400}
-    assert "Жим" not in load_plan(tmp_path, coach_form["program"]).goals
+    assert response.status_code == 400
+    assert "неоднозначного упражнения" in response.text
+    assert load_plan(tmp_path, coach_form["program"]) == CoachPlan()

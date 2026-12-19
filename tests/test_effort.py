@@ -11,11 +11,14 @@ from garmin_train.repositories.journal import Journal
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
 
-def _form(page, activity=71, number=1):
-    url = f"/workouts/{activity}/effort/{number}"
+def _form(page, number=1, *, selected=None):
+    assert page.status_code == 200
+    url = f"{page.request.path}/effort/{number}"
     match = re.search(rf'<form\b[^>]*action="{url}"[^>]*>.*?</form>', page.text, re.DOTALL)
-    assert match, f"Missing effort form for set {number} on {page.request.path} (HTTP {page.status_code})"
-    form = SimpleNamespace(text=match[0], request=page.request)
+    assert match, f"Missing effort form for set {number} on {page.request.path}"
+    form = SimpleNamespace(text=match[0], request=page.request, status_code=page.status_code)
+    if selected is not None:
+        assert f'value="{selected}" selected' in form.text
     return url, {name: field(form, name) for name in ("csrf", "set_version")}
 
 
@@ -48,16 +51,16 @@ def test_effort_is_local_persists_across_resync_and_can_be_cleared(client, tmp_p
     assert source.sync(tmp_path).with_sets == 2
     assert journal.efforts(journal.logs()) == {(71, 2): 1.5}
     assert client.post(url, data=form | {"effort": "RIR:4"}).status_code == 409
+    assert journal.efforts(journal.logs()) == {(71, 2): 1.5}
 
     client = make_client(tmp_path)
     restored = client.get(path)
-    assert 'value="RIR:1.5" selected' in restored.text
-    url, form = _form(restored, number=2)
+    url, form = _form(restored, number=2, selected="RIR:1.5")
     assert client.post(url, data=form | {"effort": "RIR:0"}).status_code == 303
     assert journal.efforts(journal.logs()) == {(71, 2): 0.0}
     page = client.get(path)
     assert "Сохранено: RIR 0 · RPE 10" in page.text
-    url, form = _form(page, number=2)
+    url, form = _form(page, number=2, selected="RIR:0")
     cleared = client.post(url, data=form | {"effort": ""}, follow_redirects=True)
     assert cleared.status_code == 200
     assert "Сохранено:" not in cleared.text
@@ -90,27 +93,39 @@ def test_effort_uses_row_number_and_does_not_follow_changed_measurements(client,
     assert journal.efforts(journal.logs()) == {}
 
 
-@pytest.mark.parametrize("score", [None, "RPE:5.5", "RPE:10.5", "RIR:-0.5", "RIR:4.5", "RIR:1.25", "RIR:NaN", "8"])
-def test_invalid_effort_does_not_overwrite_a_score(client, tmp_path, score):
+@pytest.fixture
+def single_set_journal(tmp_path):
     journal = Journal(tmp_path)
     journal.save(71, {"activity_id": 71, "date": "2026-12-02", "sets": [[1, "Присед", 8, 45, None]]})
+    return journal
+
+
+@pytest.mark.parametrize("score", [None, "RPE:5.5", "RPE:10.5", "RIR:-0.5", "RIR:4.5", "RIR:1.25", "RIR:NaN", "8"])
+def test_invalid_effort_does_not_overwrite_a_score(client, single_set_journal, score):
+    journal = single_set_journal
     url, form = _form(client.get("/workouts/71"))
     assert client.post(url, data=form | {"effort": "RIR:2"}).status_code == 303
-    url, form = _form(client.get("/workouts/71"))
+    url, form = _form(client.get("/workouts/71"), selected="RIR:2")
     if score is not None:
         form["effort"] = score
-    assert client.post(url, data=form).status_code == 400
+    response = client.post(url, data=form)
+    assert response.status_code == 400
+    assert "Выбери оценку из списка" in response.text
     assert journal.efforts(journal.logs()) == {(71, 1): 2.0}
 
 
-def test_effort_requires_csrf_and_rejects_an_outdated_rating_form(client, tmp_path):
-    journal = Journal(tmp_path)
-    journal.save(71, {"activity_id": 71, "date": "2026-12-02", "sets": [[1, "Присед", 8, 45, None]]})
+@pytest.mark.parametrize("csrf", [{}, {"csrf": "wrong"}], ids=["missing", "wrong"])
+def test_effort_requires_csrf(client, single_set_journal, csrf):
+    journal = single_set_journal
     url, form = _form(client.get("/workouts/71"))
-    missing_csrf = {"set_version": form["set_version"], "effort": "RIR:2"}
-    assert client.post(url, data=missing_csrf).status_code == 403
-    assert client.post(url, data=missing_csrf | {"csrf": "wrong"}).status_code == 403
+    data = {"set_version": form["set_version"], "effort": "RIR:2"}
+    assert client.post(url, data=data | csrf).status_code == 403
     assert journal.efforts(journal.logs()) == {}
+
+
+def test_outdated_form_cannot_clear_a_new_rating(client, single_set_journal):
+    journal = single_set_journal
+    url, form = _form(client.get("/workouts/71"))
     assert client.post(url, data=form | {"effort": "RIR:3.5"}).status_code == 303
     assert client.post(url, data=form | {"effort": ""}).status_code == 409
     assert journal.efforts(journal.logs()) == {(71, 1): 3.5}

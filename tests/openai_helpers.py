@@ -1,10 +1,11 @@
 import json
 import time
 from collections import deque
+from contextlib import closing
+from copy import deepcopy
+from http.client import HTTPConnection
 from io import BytesIO
-from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import ProxyHandler, build_opener
 
 import jwt
 import requests
@@ -51,7 +52,8 @@ class OpenAIService:
         assert self.exchange, f"Unexpected HTTP request {method} {url}"
         expected_method, expected_url, status, payload = self.exchange.popleft()
         assert (method, url) == (expected_method, expected_url)
-        self.calls.append(kwargs)
+        # Later tool rounds can mutate the request body after it was sent.
+        self.calls.append(deepcopy(kwargs))
         if callable(payload):
             payload = payload()
         response = requests.Response()
@@ -71,18 +73,25 @@ class OpenAIService:
         fields = {"state": params["state"], "code": "one-time-code", "scope": SCOPES}
         if params["client_id"] == "dynamic_agent_client":
             fields["client_id"] = CLIENT
-        fields.update(callback)
+        fields.update(callback(fields) if callable(callback) else callback)
         url = f"{params['redirect_uri']}?{urlencode(fields, doseq=True)}"
         self.visits.append(self.executor.submit(self.visit, url))
         return True
 
     @staticmethod
     def visit(url):
-        try:
-            with build_opener(ProxyHandler({})).open(url, timeout=3) as response:
-                return response.read()
-        except HTTPError as error:
-            return error.read()
+        target = urlsplit(url)
+        assert target.port
+        # Exercise the real callback without using proxies or following redirects.
+        with closing(HTTPConnection("127.0.0.1", target.port, timeout=3)) as browser:
+            browser.request("GET", f"{target.path}?{target.query}")
+            with browser.getresponse() as response:
+                assert response.status in (200, 400)
+                assert response.headers["Cache-Control"] == "no-store"
+                assert response.headers["Referrer-Policy"] == "no-referrer"
+                body = response.read()
+                assert b"one-time-code" not in body
+                return body
 
     def jwks(self):
         jwk = jwt.algorithms.RSAAlgorithm.to_jwk(self.keys[0].public_key(), as_dict=True)

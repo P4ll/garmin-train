@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from datetime import date, timedelta
 
@@ -10,6 +11,10 @@ from garmin_train.domain.plan import Slot, week_start
 from garmin_train.repositories import files
 from garmin_train.repositories.constants import storage
 from garmin_train.repositories.garmin import GarminRepository
+
+
+def _week_text(page):
+    return " ".join(re.sub(r"<[^>]+>", " ", page.text).split())
 
 
 def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, calendar):
@@ -26,7 +31,8 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, cal
     assert "Расписание сохранено." in saved.text
     assert calendar.week(monday) == (Slot(tuesday, "back"), Slot(thursday, "chest-arm"))
     selected = client.get("/", query_string={"week": monday, "day": thursday})
-    assert 'id="workout-title">Грудь и руки<' in selected.text
+    assert re.search(r"<h2\b[^>]*>\s*Грудь и руки\s*</h2>", selected.text)
+    assert f'href="/gym?day={thursday}"' in selected.text
     assert "Жим лёжа" in selected.text
 
 
@@ -41,10 +47,11 @@ def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp
     page = client.get("/", query_string={"week": friday})
 
     assert page.status_code == 200
-    assert '<span class="entry-source">Факт</span> Ноги и пресс' in page.text
-    assert ('<span class="entry-source">План</span> Грудь и руки' in page.text) is confirmed
-    assert ('Не привязано' in page.text) is confirmed
-    assert "Предложение на неделю" not in page.text
+    text = _week_text(page)
+    assert "Факт Ноги и пресс" in text
+    assert ("План Грудь и руки" in text) is confirmed
+    assert ("Не привязано" in text) is confirmed
+    assert "Предложение на неделю" not in text
 
 
 def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(client, tmp_path, calendar):
@@ -56,15 +63,17 @@ def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(clie
     files.save_workout(tmp_path, 421337, {"date": str(thursday), "activity_id": 421337, "program": title,
                                          "sets": [[1, "T-bar row", 10, 40, None]]})
     page = client.get("/", query_string={"week": monday})
-    assert "Тяги &lt;после работы&gt;" in page.text
+    option = r'<option\b[^>]*\bvalue="421337"'
+    assert re.search(option, page.text)
+    assert f"{thursday:%d.%m} · Тяги &lt;после работы&gt;" in _week_text(page)
     assert "Отметить выполненной" in page.text
 
     linked = submit(client, "/link", day=monday, activity=421337)
 
     assert "Тренировка отмечена выполненной." in linked.text
     assert calendar.week(monday) == (Slot(monday, "back", 421337), Slot(friday, "chest-arm"))
-    assert '<span class="entry-source">Факт</span> Тяги &lt;после работы&gt;' in linked.text
-    assert '<option value="421337"' not in linked.text
+    assert "Факт Тяги &lt;после работы&gt;" in _week_text(linked)
+    assert not re.search(option, linked.text)
 
 
 def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path, calendar):
@@ -81,8 +90,8 @@ def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path
     saved = submit(client, "/steps", day=monday, program=str(program), **{"1": "2,5"})
 
     assert saved.status_code == 200
-    assert 'class="weight">62,5<' in saved.text
-    assert 'value="2,5"' in saved.text
+    assert re.search(r"<td\b[^>]*>\s*62,5\s*</td>", saved.text)
+    assert field(saved, "1") == "2,5"
 
 
 def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, calendar, monkeypatch):
@@ -117,23 +126,24 @@ def test_browser_rejects_other_hosts_and_unverified_form_posts(client, calendar)
     assert "frame-ancestors 'none'" in client.get("/").headers["Content-Security-Policy"]
 
 
-@pytest.mark.parametrize(("query", "codes", "aliases"), [
-    ("жим сидя на хаммере", ("BENCH_PRESS", "SHOULDER_PRESS"), ("от груди", "над головой")),
-    ("несуществующее упражнение", (), ()),
-    ("хамере жим сидя", ("BENCH_PRESS", "SHOULDER_PRESS"), ("от груди", "над головой")),
-    ("жим ле", ("BENCH_PRESS",), ()),
-    ("BENCH_PRESS/BARBELL_BENCH_PRESS", ("BENCH_PRESS/BARBELL_BENCH_PRESS",), ()),
-    (" /_ ", (), ()),
+@pytest.mark.parametrize(("query", "expected"), [
+    ("жим сидя на хаммере", {"BENCH_PRESS": "от груди", "SHOULDER_PRESS": "над головой"}),
+    ("несуществующее упражнение", {}),
+    ("хамере жим сидя", {"BENCH_PRESS": "от груди", "SHOULDER_PRESS": "над головой"}),
+    ("жим ле", {"BENCH_PRESS": None}),
+    ("BENCH_PRESS/BARBELL_BENCH_PRESS", {"BENCH_PRESS/BARBELL_BENCH_PRESS": None}),
+    (" /_ ", {}),
 ])
-def test_editor_search_ranks_names_and_garmin_codes(client, query, codes, aliases):
+def test_editor_search_ranks_names_and_garmin_codes(client, query, expected):
     matches = client.get("/exercises/search", query_string={"q": query}).json["matches"]
-    if not codes:
+    if not expected:
         assert matches == []
         return
-    top = matches[:len(codes)]
-    assert {match["code"] for match in top} == set(codes)
-    for alias in aliases:
-        assert any(alias in match["aliases"] for match in top)
+    top = {match["code"]: match["aliases"] for match in matches[:len(expected)]}
+    assert top.keys() == expected.keys()
+    for code, alias in expected.items():
+        if alias:
+            assert alias in top[code]
 
 
 @pytest.fixture
@@ -216,6 +226,8 @@ def test_restore_requires_exact_backup_and_refuses_modified_remote(client, tmp_p
     assert submit(client, "/restore", backup="../" + backup.name, confirm="71").status_code == 400
     assert submit(client, "/restore", backup=backup.name, confirm="7").status_code == 400
     first = repository.state["sets"]["exerciseSets"][0]
+    assert first["repetitionCount"] == 15
+    assert files.read_workout(tmp_path, 71)["sets"][0][2] == 15
     first["repetitionCount"] = 20
     assert submit(client, "/restore", backup=backup.name, confirm="71").status_code == 400
     assert repository.state["sets"]["exerciseSets"][0]["repetitionCount"] == 20
@@ -236,24 +248,34 @@ def test_browser_refuses_to_overwrite_a_stale_workout(client, tmp_path, recorded
         log = files.read_workout(tmp_path, 71)
         files.save_workout(tmp_path, 71, log | {"revision": "revised"})
 
+    current = files.read_workout(tmp_path, 71)
     result = client.post(path, data=fields | {"reps-1": "11"})
 
     assert result.status_code == 409
     assert "Тренировка изменилась" in result.text
+    assert files.read_workout(tmp_path, 71) == current
     assert not repository.writes
     assert not list((tmp_path / "backups").glob("*.json"))
 
 
-def test_browser_keeps_invalid_draft_and_reports_partial_garmin_write(client, tmp_path, recorded_session):
+def test_browser_keeps_invalid_draft_without_saving(client, tmp_path, recorded_session):
+    _, path, repository = recorded_session
+    original = files.read_workout(tmp_path, 71)
+    draft = {"exercise-1": "SQUAT/GOBLET_SQUAT", "weight-1": "22,5", "reps-1": "-2"}
+
+    invalid = client.post(path, data=editor_form(client.get(path)) | draft)
+
+    assert invalid.status_code == 400
+    assert "Подход 1" in invalid.text
+    assert {key: field(invalid, key) for key in draft} == draft
+    assert not repository.writes
+    assert files.read_workout(tmp_path, 71) == original
+
+
+def test_browser_reports_partial_garmin_write_without_updating_journal(client, tmp_path, recorded_session):
     _, path, repository = recorded_session
     fields = editor_form(client.get(path))
     patch = {"exercise-1": "SQUAT/GOBLET_SQUAT", "weight-1": "22,5"}
-    invalid = client.post(path, data=fields | patch | {"reps-1": "-2"})
-    assert invalid.status_code == 400
-    assert field(invalid, "reps-1") == "-2"
-    assert field(invalid, "weight-1") == "22,5"
-    assert not repository.writes
-
     original_note = repository.state["description"]
     repository.reject_note = True
     partial = client.post(path, data=fields | patch)
@@ -340,7 +362,7 @@ def test_mismatched_txt_program_requires_explicit_assignments(client, recorded_s
     assert "exercises" not in second
 
 
-def test_browser_will_not_apply_a_changed_template_or_load_an_arbitrary_path(client, recorded_session, saved_templates):
+def test_browser_will_not_apply_a_changed_template(client, recorded_session, saved_templates):
     _, path, repository = recorded_session
     template = saved_templates / "legs.txt"
     template.write_text("# Ноги\nПрисед с гирей — 2 [garmin=SQUAT/GOBLET_SQUAT]\n", encoding="utf-8")
@@ -352,4 +374,15 @@ def test_browser_will_not_apply_a_changed_template_or_load_an_arbitrary_path(cli
 
     assert result.status_code == 409
     assert not repository.writes
-    assert client.get(path, query_string={"program": "../legs.txt"}).status_code == 400
+
+
+def test_browser_rejects_a_readable_template_outside_the_library(client, recorded_session, saved_templates):
+    _, path, repository = recorded_session
+    outside = saved_templates.parent / "legs.txt"
+    outside.write_text("# Ноги\nПрисед с гирей — 2 [garmin=SQUAT/GOBLET_SQUAT]\n", encoding="utf-8")
+
+    response = client.get(path, query_string={"program": "../legs.txt"})
+
+    assert response.status_code == 400
+    assert "Выбери программу из папки programs/" in response.text
+    assert not repository.writes

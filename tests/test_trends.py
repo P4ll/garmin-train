@@ -50,7 +50,8 @@ def test_record_must_beat_every_earlier_best(latest: Measurement, record: bool) 
 
 def test_same_day_logs_are_not_prior_data() -> None:
     log = workout(0, (9, 55))
-    result = trend(log, [workout(0, *FLAT, activity_id=99), log], BENCH, exercise_catalog())
+    history = [workout(2, *FLAT), workout(0, *FLAT, activity_id=99), log]
+    result = trend(log, history, BENCH, exercise_catalog())
 
     assert result.previous is None
     assert not result.record
@@ -59,7 +60,9 @@ def test_same_day_logs_are_not_prior_data() -> None:
 
 def test_duplicate_prior_day_cannot_pad_plateau_or_hide_a_heavier_set() -> None:
     history = [workout(3, *FLAT), workout(2, *FLAT), workout(2, *FLAT, activity_id=96)]
-    assert not trend(workout(0, *FLAT), history, BENCH, exercise_catalog()).plateau
+    result = trend(workout(0, *FLAT), history, BENCH, exercise_catalog())
+    assert result.previous is None
+    assert not result.plateau
 
     earlier = [workout(2, (8, 65)), workout(2, *FLAT, activity_id=101)]
     assert not trend(workout(0, (8, 60)), earlier, BENCH, exercise_catalog()).record
@@ -99,7 +102,9 @@ def test_plateau_looks_for_progress_throughout_the_window() -> None:
 
 def test_record_requires_measured_prior_data() -> None:
     history = [workout(2, (None, 55), (8, None))]
-    assert not trend(workout(0, (8, 60)), history, BENCH, exercise_catalog()).record
+    result = trend(workout(0, (8, 60)), history, BENCH, exercise_catalog())
+    assert result.previous == ExerciseSession(TODAY - timedelta(days=2), ((None, 55), (8, None)))
+    assert not result.record
 
 
 @pytest.mark.parametrize("warmup", [

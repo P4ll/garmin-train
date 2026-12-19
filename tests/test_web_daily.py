@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
@@ -26,6 +27,7 @@ def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path
 
     home = client.get("/").text
     assert "2400 кг" in home
+    assert re.findall(r'href="/workouts/(\d+)"', home) == ["6", "5", "4", "3", "2"]
     assert home.count("&lt;Жим&gt;") == 5
     assert "Проверить: 2" in home  # Missing exercise and missing reps in separate sets.
 
@@ -66,10 +68,16 @@ def test_backup_download_restores_journal_without_garmin_token(client, tmp_path)
     assert files.read_workout(restored, 71) == workout
 
 
-def test_display_settings_apply_to_other_pages(client):
+def test_display_settings_apply_to_other_pages(client, tmp_path):
+    files.save_workout(tmp_path, 71, {
+        "date": str(date.today()), "activity_id": 71, "program": "Жим", "sets": [[1, "Жим", 10, 40, 10]],
+    })
     response = submit(client, "/settings", theme="dark", pounds="on")
     assert 'data-theme="dark"' in response.text
-    assert "0 фунт." in client.get("/").text
+    home = client.get("/").text
+    assert 'data-theme="dark"' in home
+    assert "881,85 фунт." in home
+    assert "400 кг" not in home
 
 
 def test_unknown_program_path_cannot_replace_saved_schedule(client, calendar):
@@ -90,15 +98,21 @@ def garmin(monkeypatch):
     return api
 
 
-def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tmp_path, garmin):
+def _rename_preview(client, tmp_path, garmin, current):
     url = "/workouts/71/rename"
     files.save_workout(tmp_path, 71, {"date": "2026-12-02", "activity_id": 71, "program": "Зал", "sets": []})
     garmin.get_activity.return_value = {
-        "activityTypeDTO": {"typeKey": "strength_training"}, "activityName": "Силовая",
+        "activityTypeDTO": {"typeKey": "strength_training"}, "activityName": current,
     }
     preview = submit(client, url, original="Зал", name="Ноги", target="garmin")
-    assert "Силовая" in preview.text and "Ноги" in preview.text
-    data = {key: field(preview, key) for key in ("csrf", "name", "original", "version", "target")}
+    assert preview.status_code == 200
+    assert current in preview.text and "Ноги" in preview.text
+    garmin.set_activity_name.assert_not_called()
+    return url, {key: field(preview, key) for key in ("csrf", "name", "original", "version", "target")}
+
+
+def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tmp_path, garmin):
+    url, data = _rename_preview(client, tmp_path, garmin, "Силовая")
     assert client.post(url, data=data | {"name": "Другое"}).status_code == 409
     garmin.get_activity.return_value["activityName"] = "Изменено на часах"
     assert client.post(url, data=data).status_code == 409
@@ -112,23 +126,24 @@ def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tm
     garmin.set_activity_name.side_effect = rename
     response = client.post(url, data=data, follow_redirects=True)
     garmin.set_activity_name.assert_called_once_with("71", "Ноги")
-    assert response.status_code == 200 and "<h1>Ноги</h1>" in response.text
+    assert response.status_code == 200 and response.request.path == "/workouts/71"
+    assert re.search(r"<h1\b[^>]*>\s*Ноги\s*</h1>", response.text)
     assert files.read_workout(tmp_path, 71)["program"] == "Ноги"
     assert client.post(url, data=data).status_code == 409
     garmin.set_activity_name.assert_called_once()
 
 
-@pytest.mark.parametrize("failure", [None, GarminConnectAuthenticationError("private")])
+@pytest.mark.parametrize("failure", [None, GarminConnectAuthenticationError("private")], ids=["ignored", "auth"])
 def test_unconfirmed_remote_rename_preserves_journal(client, tmp_path, garmin, failure):
-    url = "/workouts/71/rename"
-    files.save_workout(tmp_path, 71, {"date": "2026-12-02", "activity_id": 71, "program": "Зал", "sets": []})
-    garmin.get_activity.return_value = {
-        "activityTypeDTO": {"typeKey": "strength_training"}, "activityName": "Зал",
-    }
+    url, data = _rename_preview(client, tmp_path, garmin, "Зал")
     garmin.set_activity_name.side_effect = failure
-    preview = submit(client, url, original="Зал", name="Ноги", target="garmin")
-    response = submit(client, url, original="Зал", name="Ноги", target="confirm", version=field(preview, "version"))
-    assert response.status_code == 502 and "private" not in response.text
+
+    response = client.post(url, data=data)
+
+    garmin.set_activity_name.assert_called_once_with("71", "Ноги")
+    assert response.status_code == 502
+    assert "Запись не подтверждена" in response.text
+    assert "private" not in response.text
     assert files.read_workout(tmp_path, 71)["program"] == "Зал"
 
 
@@ -197,6 +212,7 @@ def test_mfa_challenge_is_single_use_and_bound_to_one_browser(client, tmp_path, 
 
     other = client.application.test_client()
     assert submit(other, "/settings/garmin", code="1234").status_code == 400
+    login_api.resume_login.assert_not_called()
     assert not token.exists()
     assert "Вход в Garmin выполнен" in submit(client, "/settings/garmin", code="1234").text
     assert token.read_text() == "new-token"
@@ -220,6 +236,7 @@ def test_gym_never_pushes_an_unconfirmed_workout(client, calendar, garmin, uploa
     assert response.status_code == 400
     assert message in response.text
     assert "private" not in response.text
+    garmin.upload_workout.assert_called_once()
     assert [call.args[0] for call in garmin.push_workout_to_device.call_args_list] == pushed
 
 
@@ -235,7 +252,9 @@ def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp
     version = field(page, "version")
     offline = client.get("/gym?offline=1")
     assert "attachment" in offline.headers["Content-Disposition"]
-    assert "<script>alert(1)" not in offline.text
+    for view in (page, offline):
+        assert "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;" in view.text
+        assert "<script>alert(1)" not in view.text
     assert "csrf" not in offline.text
     assert "42,5" in offline.text
     assert "42,5" in client.get("/calendar").text

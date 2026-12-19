@@ -15,6 +15,9 @@ LATEST = {"date_from": None, "date_to": None, "limit": 1, "offset": 0}
     [
         pytest.param("{", id="malformed-json"),
         pytest.param("null", id="not-an-object"),
+        pytest.param("{}", id="missing-fields"),
+        pytest.param(dumps(LATEST | {"notes": True}), id="unexpected-field"),
+        pytest.param(dumps(LATEST | {"limit": True}), id="boolean-limit"),
         pytest.param(dumps(LATEST | {"limit": 7}), id="page-too-large"),
         pytest.param(dumps(LATEST | {"limit": 0}), id="empty-page"),
         pytest.param(dumps(LATEST | {"offset": True}), id="boolean-offset"),
@@ -27,7 +30,7 @@ LATEST = {"date_from": None, "date_to": None, "limit": 1, "offset": 0}
 def test_invalid_journal_queries_return_an_error_without_records(tmp_path, arguments):
     result = read_chat_journal(Journal(tmp_path), TODAY, arguments)
     assert result["error"]
-    assert "workouts" not in result
+    assert set(result) == {"error"}
 
 
 def test_journal_filters_dates_before_paging_and_excludes_private_fields(tmp_path):
@@ -48,15 +51,16 @@ def test_journal_filters_dates_before_paging_and_excludes_private_fields(tmp_pat
     def page(**filters):
         return read_chat_journal(journal, TODAY, dumps(LATEST | filters))
 
-    assert page()["workouts"][0]["program"] == "Архив 71"
+    def expected(ident, recorded, next_offset):
+        workout = {
+            "date": recorded,
+            "program": f"Архив {ident}",
+            "sets": [{"exercise": "Жим", "reps": 10, "kg": 60}],
+        }
+        return {"workouts": [workout], "next_offset": next_offset}
+
+    assert page() == expected(71, str(TODAY), 1)
     archive = {"date_from": day, "date_to": day}
-    assert page(**archive) == {
-        "workouts": [
-            {"date": day, "program": "Архив 100", "sets": [{"exercise": "Жим", "reps": 10, "kg": 60}]}
-        ],
-        "next_offset": 1,
-    }
-    second = page(**archive, offset=1)
-    assert second["workouts"][0]["program"] == "Архив 99"
-    assert second["next_offset"] is None
+    assert page(**archive) == expected(100, day, 1)
+    assert page(**archive, offset=1) == expected(99, day, None)
     assert page(**archive, offset=2) == {"workouts": [], "next_offset": None}

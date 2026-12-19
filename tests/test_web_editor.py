@@ -56,8 +56,16 @@ def test_suggests_best_compatible_program_without_applying_it(tmp_path):
     assert result["suggested_program"] == {"filename": "squat.txt", "name": "Ноги"}
     group, = result["review_groups"]
     assert [row["number"] for row in group["rows"]] == [1, 2]
-    assert group["rows"][0]["fields"]["exercise"].endswith(GOBLET)
-    candidates["tie.txt"] = template(tmp_path / "tie.txt", "Присед", 2, GOBLET)
+    assert group["name"] != "Движение"
+    assert all(row["fields"]["exercise"].endswith(GOBLET) for row in group["rows"])
+
+
+def test_equally_compatible_programs_have_no_suggestion(tmp_path):
+    rows = [active(0, GOBLET), {"setType": "REST"}, active(2, GOBLET)]
+    candidates = {
+        "squat.txt": template(tmp_path / "squat.txt", "Ноги", 2, GOBLET),
+        "tie.txt": template(tmp_path / "tie.txt", "Присед", 2, GOBLET),
+    }
     assert review(tmp_path, rows, templates=candidates)["suggested_program"] is None
 
 
@@ -73,13 +81,13 @@ def test_review_matches_previous_workout_by_exercise_and_set_order(tmp_path):
     result = review(tmp_path, rows)
 
     assert result["previous_day"] == date(2025, 7, 5)
-    first, second, third, unknown = [group["rows"][0] for group in result["review_groups"]]
-    assert [row["previous"] for row in (first, second, third, unknown)] == [
+    reviewed = [row for group in result["review_groups"] for row in group["rows"]]
+    assert [row["previous"] for row in reviewed] == [
         ("11", "20"), ("9", "52.5"), ("10", "22.5"), None,
     ]
-    assert first["issues"] == ["неуверенное распознавание"]
-    assert not second["issues"]
-    assert unknown["issues"] == ["нет метки Garmin", "не записаны повторы"]
+    assert [row["issues"] for row in reviewed] == [
+        ["неуверенное распознавание"], [], [], ["нет метки Garmin", "не записаны повторы"],
+    ]
 
 
 def test_program_review_keeps_original_measurements_for_comparison(tmp_path):
@@ -97,8 +105,11 @@ weight_kg = [23.5]
 
     result = review(tmp_path, rows, program=program, templates={path.name: path})
 
-    row, = result["review_groups"][0]["rows"]
+    group, = result["review_groups"]
+    row, = group["rows"]
+    assert group["name"] == "Присед"
     assert result["suggested_program"] is None
+    assert row["before"]["exercise"].endswith(BACK_SQUAT)
     assert row["fields"]["reps"] == "7"
     assert row["fields"]["weight"] == "23.5"
     assert row["before"]["reps"] == "12"
@@ -110,17 +121,20 @@ def test_remembers_one_correction_but_suppresses_conflicting_targets(tmp_path):
     rows = [active(0, BACK_SQUAT), active(1)]
     before = state(rows)
     after = state([active(0, GOBLET), active(1, GOBLET)])
-    remember_corrections(tmp_path, before, after)
-    remember_corrections(tmp_path, before, after)
+    for _ in range(2):
+        remember_corrections(tmp_path, before, after)
+        result = review(tmp_path, rows)
+        known, unknown = [row for group in result["review_groups"] for row in group["rows"]]
+        assert known["suggestion"].endswith(GOBLET)
+        assert known["fields"]["exercise"].endswith(BACK_SQUAT)
+        assert unknown["suggestion"] is None
 
+    remember_corrections(tmp_path, before, state([active(0, BENCH), active(1)]))
     result = review(tmp_path, rows)
-
-    known, unknown = [group["rows"][0] for group in result["review_groups"]]
-    assert known["suggestion"].endswith(GOBLET)
+    known, unknown = [row for group in result["review_groups"] for row in group["rows"]]
+    assert known["suggestion"] is None
     assert known["fields"]["exercise"].endswith(BACK_SQUAT)
     assert unknown["suggestion"] is None
-    remember_corrections(tmp_path, before, state([active(0, BENCH), active(1)]))
-    assert review(tmp_path, rows)["review_groups"][0]["rows"][0]["suggestion"] is None
 
 
 @pytest.mark.parametrize(("original", "corrected"), [

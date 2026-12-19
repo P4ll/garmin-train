@@ -7,7 +7,7 @@ from garmin_train.cli import handlers
 from garmin_train.repositories import garmin
 
 
-def test_first_login_saves_and_next_launch_reuses_session(tmp_path, monkeypatch, run_cli):
+def test_first_login_saves_and_next_launch_reuses_session(tmp_path, monkeypatch, run_cli, capsys):
     root = tmp_path / "creds"
     monkeypatch.setenv("GARMIN_TRAIN_HOME", str(root))
     first, resumed = Garmin("user@example.test", "password"), Garmin()
@@ -36,10 +36,16 @@ def test_first_login_saves_and_next_launch_reuses_session(tmp_path, monkeypatch,
             patch("builtins.input", return_value="user@example.test"),
             patch.object(handlers, "getpass", return_value="password"),
         ):
-            assert app.main(["activities"]) == 0
+            assert app.main(["--lang", "en", "activities"]) == 0
+        first_output = capsys.readouterr()
         assert root.stat().st_mode & 0o077 == 0
 
         # The next launch has neither a terminal nor credentials to supply.
-        code, _, err = run_cli("activities")
+        code, out, err = run_cli("--lang", "en", "activities")
         assert code == 0, err
         assert resumed.client.di_refresh_token == "refresh-token"
+
+    for stdout, stderr in (first_output, (out, err)):
+        assert "No strength workouts found." in stdout
+        assert "access-token" not in stdout + stderr
+        assert "refresh-token" not in stdout + stderr

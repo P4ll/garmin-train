@@ -58,10 +58,13 @@ sets = 2
     assert "Порядок упражнений изменился" in text
     assert "10 × 22,5" in text and "9 × 22,5" in text and "от плана: № 4" in text
     assert "10 × 50" not in text
+    assert "Подтвердить в календаре" in text
     assert not calendar.linked_activity_ids()
     submit(client, "/link", day=MONDAY, activity=72)
     assert calendar.linked_activity_ids() == {72}
-    assert "Подтвердить в календаре" not in client.get("/workouts/72").text
+    linked = client.get("/workouts/72").text
+    assert "Силовая А" in linked and "4 из 4" in linked and "10 × 22,5" in linked
+    assert "Подтвердить в календаре" not in linked
     assert files.read_workout(tmp_path, 72) == before
 
 
@@ -92,7 +95,9 @@ def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp
     text = client.get("/workouts/2").text
     assert "2 из 3" in text and "Не выполнено" in text
     assert "Неполные данные" in text and "% к прошлой" not in text
-    assert "Нет метки Garmin" in text and 'href="/workouts/2/edit"' in text
+    assert "1440 кг" in text and "Личный рекорд" not in text
+    assert "№ 3 · Нет метки Garmin · нет повторов — возможно, «Тяга»" in text
+    assert 'href="/workouts/2/edit"' in text
 
 
 def test_ambiguous_match_keeps_unplanned_session_local(client, tmp_path, calendar):

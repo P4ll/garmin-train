@@ -1,3 +1,4 @@
+import os
 import tomllib
 
 import pytest
@@ -13,11 +14,13 @@ def test_convert_toml_round_trip_preserves_explicit_codes_and_note_only(run_cli,
         '[[exercises]]\nname = "Goblet Squat"\nsets = 2\ngarmin = "-"\n',
         encoding="utf-8",
     )
+    original_text = source.read_text(encoding="utf-8")
     text, restored = tmp_path / "program.txt", tmp_path / "restored.toml"
     for original, destination in ((source, text), (text, restored)):
         code, _, err = run_cli("convert", original, destination)
         assert code == 0, err
-    assert tomllib.loads(restored.read_text(encoding="utf-8")) == tomllib.loads(source.read_text(encoding="utf-8"))
+    assert source.read_text(encoding="utf-8") == original_text
+    assert tomllib.loads(restored.read_text(encoding="utf-8")) == tomllib.loads(original_text)
 
 
 def test_convert_text_uses_set_counts_saved_codes_and_catalog(run_cli, tmp_path):
@@ -111,7 +114,7 @@ def test_convert_never_publishes_a_partial_program(run_cli, tmp_path, monkeypatc
         raise OSError("Disk full")
 
     with monkeypatch.context() as context:
-        context.setattr(files.os, "fsync", fail_to_sync)
+        context.setattr(os, "fsync", fail_to_sync)
         code, _, err = run_cli("convert", source, target)
     assert code == 1 and "Disk full" in err
     assert list(tmp_path.iterdir()) == [source]

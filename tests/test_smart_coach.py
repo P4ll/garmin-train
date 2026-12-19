@@ -42,9 +42,20 @@ def test_progression_uses_matching_set_positions_without_overriding_fixed_target
     assert changed.set_weights == (62.5, 55)
     fixed = Exercise("Жим", 2, None, ({"weight": 40000, "repetitionCount": 9}, {"repetitionCount": 8}))
     assert set_targets(fixed, rec) == [(9, 40), (8, 55)]
-    for older in (logged(8, weights=(55, 60)), logged(30), logged(-1)):
-        assert set_targets(LIFT, advice([logged(1), older])) == [(None, 60), (None, 55)]
-    assert set_targets(LIFT, advice([logged(1), logged(1)])) == [(None, None), (None, None)]
+
+
+@pytest.mark.parametrize("other", [
+    pytest.param(logged(8, weights=(55, 60)), id="swapped-loads"),
+    pytest.param(logged(30), id="stale"),
+    pytest.param(logged(-1), id="future"),
+])
+def test_incomparable_session_cannot_raise_pyramid_loads(other):
+    assert set_targets(LIFT, advice([logged(1), other])) == [(None, 60), (None, 55)]
+
+
+def test_distinct_same_day_sessions_leave_pyramid_loads_unset():
+    second = logged(1) | {"activity_id": 102}
+    assert set_targets(LIFT, advice([logged(1), second])) == [(None, None), (None, None)]
 
 
 def test_eight_session_window_can_hold_back_an_increase_and_does_not_force_deload():
@@ -63,14 +74,20 @@ def test_effort_applies_to_rated_exercise_only_and_blocks_risky_increase():
     logs[0]["sets"].append([3, "Тяга", 5, 100, 30])
     assert advice(logs, efforts={(101, 3): 0}).set_weights == (62.5, 55)
     assert advice(logs, efforts={(101, 1): 1}).set_weights == (60, 55)
-    assert "deload week" in advice(logs, efforts={(101, 1): 1, (108, 2): 0}).reason
+    strained = advice(logs, efforts={(101, 1): 1, (108, 2): 0})
+    assert "deload week" in strained.reason
+    assert set_targets(LIFT, strained) == [(None, None), (None, None)]
 
 
 def test_plateau_uses_four_comparable_pyramids_not_different_profiles():
     logs = [logged(age, (10, 10)) for age in [1, 7, 14, 21]]
-    assert "one extra rep" in advice(logs).reason
+    plateau = advice(logs)
+    assert "one extra rep" in plateau.reason
+    assert set_targets(LIFT, plateau) == [(None, 60), (None, 55)]
     logs[-1] = logged(21, (10, 10), weights=(55, 60))
-    assert "Plateau" not in advice(logs).reason
+    repeat = advice(logs)
+    assert "Repeat the recorded load" in repeat.reason
+    assert set_targets(LIFT, repeat) == [(None, 60), (None, 55)]
 
 
 def test_goal_requires_both_weight_and_reps_on_the_same_set():
@@ -112,9 +129,12 @@ def test_mixed_targets_are_shared_by_week_gym_watch_chat_review_and_cli(tmp_path
     assert "62,5 / 55 кг" in client.get("/workouts/101").text
     (slot,) = calendar.week(week_start(day))
     calendar.unlink(day, 101, slot.version)
-    for url in ("/calendar", "/gym", "/gym?offline=1"):
+    week = client.get("/calendar").text
+    assert "Цель: 80 кг × 12" in week and "62,5<br>55" in week
+    for url in ("/gym", "/gym?offline=1"):
         text = client.get(url).text
-        assert "Цель: 80 кг × 12" in text and "62,5" in text and "55" in text
+        assert "Цель: 80 кг × 12" in text
+        assert text.index("62,5 × 8–12") < text.index("55 × 8–12")
     title, blocks, _ = gym_workout(calendar, journal, day, day)
     steps = watch_program(title, blocks)["workoutSegments"][0]["workoutSteps"]
     assert [step["weightValue"] for step in steps] == [62500, 55000]

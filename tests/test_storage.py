@@ -160,7 +160,16 @@ def test_failed_json_replace_keeps_previous_record_without_leaving_temp_files(tm
     path = tmp_path / "state.json"
     previous = {"program": "Ноги"}
     files.write_json(path, previous)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Out of range float"):
         files.write_json(path, {"invalid": float("nan")})
     assert files.read_json(path) == previous
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_failed_json_publish_preserves_destination_and_removes_temp_file(tmp_path):
+    destination = tmp_path / "state.json"
+    destination.mkdir()
+    with pytest.raises(OSError):
+        files.write_json(destination, {"program": "Ноги"})
+    assert destination.is_dir()
+    assert list(tmp_path.iterdir()) == [destination]

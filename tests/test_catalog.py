@@ -8,12 +8,20 @@ from garmin_train.domain import programs
 from garmin_train.repositories import files
 
 
-def test_full_catalog_is_browsable_without_sign_in(run_cli):
-    code, out, err = run_cli("catalog", "--tsv")
+def _catalog_tsv(run_cli, *args):
+    code, out, err = run_cli("catalog", *args, "--tsv")
     assert code == 0, err
-    rows = list(csv.reader(io.StringIO(out), delimiter="\t"))
-    codes = {row[0] for row in rows[1:]}
-    assert len(codes) == len(rows) - 1
+    header, *rows = csv.reader(io.StringIO(out), delimiter="\t")
+    assert len(header) == 6
+    for row in rows:
+        assert len(row) == len(header), row
+    return rows
+
+
+def test_full_catalog_is_browsable_without_sign_in(run_cli, no_garmin):
+    rows = _catalog_tsv(run_cli)
+    codes = {row[0] for row in rows}
+    assert len(codes) == len(rows)
     for entry in EXERCISES:
         category, variant = entry["category"], entry["exercise"]
         assert (category if category == variant else f"{category}/{variant}") in codes
@@ -21,18 +29,19 @@ def test_full_catalog_is_browsable_without_sign_in(run_cli):
 
 
 def test_catalog_sorts_by_primary_muscle(run_cli):
-    code, out, err = run_cli("catalog", "--sort", "muscle", "--tsv")
-    assert code == 0, err
-    rows = csv.reader(io.StringIO(out), delimiter="\t")
-    next(rows, None)  # Skip the header.
+    rows = _catalog_tsv(run_cli, "--sort", "muscle")
     groups = [row[4].split(", ")[0] for row in rows]
+    assert "Chest" in groups and "—" in groups
     assert groups == sorted(groups, key=lambda name: (name == "—", name.casefold()))
 
 
-def test_catalog_filters_by_muscle_name_and_code(run_cli):
-    code, out, err = run_cli("catalog", "тяга т-грифа", "--muscle", "широчайшие", "--tsv")
-    assert code == 0, err
-    assert "ROW/T_BAR_ROW\tT-Bar Row\tТяга штанги с одной стороны" in out
+@pytest.mark.parametrize("muscle", ["широчайшие", "LATS"])
+def test_catalog_matches_any_primary_muscle_by_name_or_code(run_cli, muscle):
+    rows = _catalog_tsv(run_cli, "тяга т-грифа", "--muscle", muscle)
+    assert ["ROW/T_BAR_ROW", "T-Bar Row", "Тяга штанги с одной стороны"] in [row[:3] for row in rows]
+
+
+def test_catalog_excludes_exercises_outside_selected_muscle(run_cli):
     code, out, err = run_cli("catalog", "тяга т-грифа", "--muscle", "BICEPS")
     assert code == 0, err
     assert "No exercises found" in out
@@ -52,19 +61,13 @@ def test_catalog_searches_saved_aliases_without_changing_tsv_columns(run_cli, tm
     assert "Гоблет-присед" in out
     assert "Также известно как: присед с гирей у груди" in out
 
-    code, out, err = run_cli("catalog", "присед с гирей", "--tsv")
-    assert code == 0, err
-    headers, *rows = csv.reader(io.StringIO(out), delimiter="\t")
-    assert len(headers) == 6
-    assert all(len(row) == len(headers) for row in rows)
+    rows = _catalog_tsv(run_cli, "присед с гирей")
     assert rows[0][:2] == ["SQUAT/GOBLET_SQUAT", "Goblet Squat"]
 
 
 def test_exact_garmin_code_ranks_above_conflicting_alias(run_cli, tmp_path):
     files.save_aliases(tmp_path, {"squat": "SQUAT/BARBELL_HACK_SQUAT"})
-    code, out, err = run_cli("catalog", "SQUAT", "--tsv")
-    assert code == 0, err
-    codes = [line.split("\t")[0] for line in out.splitlines()[1:]]
+    codes = [row[0] for row in _catalog_tsv(run_cli, "SQUAT")]
     assert codes[0] == "SQUAT"
     assert "SQUAT/BARBELL_HACK_SQUAT" in codes
 
@@ -77,15 +80,13 @@ def test_exact_garmin_code_ranks_above_conflicting_alias(run_cli, tmp_path):
     ("lat raise", "LATERAL_RAISE"),
 ])
 def test_catalog_ranks_exact_reordered_and_misspelled_queries(run_cli, query, first_code):
-    code, out, err = run_cli("catalog", query, "--tsv")
-    assert code == 0, err
-    assert out.splitlines()[1].split("\t")[0] == first_code
+    rows = _catalog_tsv(run_cli, query)
+    assert rows[0][0] == first_code
 
 
 def test_bad_garmin_translation_is_searchable_but_does_not_rename_sets(run_cli):
-    code, out, err = run_cli("catalog", "скручивания с гантелями", "--tsv")
-    assert code == 0, err
-    assert "BENCH_PRESS/DUMBBELL_FLOOR_PRESS\tDumbbell Floor Press" in out
+    rows = _catalog_tsv(run_cli, "скручивания с гантелями")
+    assert ["BENCH_PRESS/DUMBBELL_FLOOR_PRESS", "Dumbbell Floor Press"] in [row[:2] for row in rows]
     _, exercises, _ = programs.parse_text_program(
         "Жим гантелей лёжа на полу\nСкручивания с гантелями\n", "Upper body", {}, files.exercise_catalog(),
     )

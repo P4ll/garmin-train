@@ -77,7 +77,8 @@ def test_register_then_reauthorize_same_account(tmp_path, openai, capsys):
 
 @pytest.mark.parametrize(("callback", "message"), [
     pytest.param({"state": "not-our-state"}, "invalid sign-in callback", id="wrong-state"),
-    pytest.param({"state": ["duplicate", "state"]}, "invalid sign-in callback", id="duplicate-state"),
+    pytest.param(lambda fields: {"state": [fields["state"]] * 2}, "invalid sign-in callback", id="duplicate-state"),
+    pytest.param({"code": ["first", "second"]}, "invalid sign-in callback", id="duplicate-code"),
     pytest.param({"client_id": ""}, "invalid sign-in callback", id="empty-client"),
     pytest.param({"client_id": "dynamic_agent_client"}, "invalid sign-in callback", id="unregistered-client"),
     pytest.param({"error": "access_denied"}, "sign-in was declined", id="declined"),
@@ -130,6 +131,7 @@ def test_invalid_code_restarts_with_issued_client(tmp_path, openai):
     assert [params["client_id"] for params in openai.auth] == ["dynamic_agent_client", CLIENT]
     assert openai.auth[0]["state"] != openai.auth[1]["state"]
     assert "agent_name_hint" not in openai.auth[1]
+    assert state(tmp_path)["subject"] == "user"
 
 
 def test_grant_comes_from_token_exchange_and_can_be_enabled(tmp_path, openai):
@@ -144,6 +146,8 @@ def test_grant_comes_from_token_exchange_and_can_be_enabled(tmp_path, openai):
     openai.authorization()
     chatgpt.login(tmp_path)
     assert openai.auth[-1]["client_id"] == CLIENT and openai.auth[-1]["prompt"] == "consent"
+    openai.reply("Granted")
+    assert chatgpt.explain_plan(tmp_path, SUMMARY) == "Granted"
 
 
 def test_reset_allows_switch_from_ineligible_account(tmp_path, openai):
@@ -197,6 +201,7 @@ def test_refresh_rotates_before_usage_and_sends_only_summary(tmp_path, expired):
     expired.inference(DELTA + COMPLETED)
     assert chatgpt.explain_plan(tmp_path, SUMMARY) == "The prior performance supports this increase."
     assert expired.calls[-1]["headers"]["Authorization"] == "Bearer new-access"
+    assert "PRIVATE DO NOT SEND" not in str(expired.calls)
 
 
 def refresh_during_key_outage(root, service, subject):
@@ -328,6 +333,8 @@ def test_coach_returns_only_the_requested_local_journal_page_to_chatgpt(tmp_path
     first, second = (request["json"] for request in signed_in.calls[-2:])
     assert first["input"] == [{"role": "user", "content": messages[0][1]}]
     assert [tool["name"] for tool in first["tools"]] == ["read_workout_journal"]
+    assert first["store"] is False
+    assert first["parallel_tool_calls"] is False
     assert first["include"] == ["reasoning.encrypted_content"]
     assert second["store"] is False and "previous_response_id" not in second
     assert second["input"][:-1] == [*first["input"], reasoning, call]
@@ -353,22 +360,33 @@ def test_coach_rejects_unavailable_tools_without_reading_journal(tmp_path, signe
     assert ("tools" in signed_in.calls[-1]["json"]) == (journal_read is not None)
 
 
-def test_coach_bounds_journal_reads_and_still_allows_a_final_reply(tmp_path, signed_in):
+@pytest.mark.parametrize("extra_read", [False, True], ids=["final-answer", "fourth-read"])
+def test_coach_bounds_journal_reads_and_still_allows_a_final_reply(tmp_path, signed_in, extra_read):
     def tool_response(offset):
-        call = journal_call(f"call_{offset}", f'{{"offset":{offset}}}')
+        arguments = {"date_from": None, "date_to": None, "limit": 1, "offset": offset}
+        call = journal_call(f"call_{offset}", json.dumps(arguments))
         return frame("response.completed", response={"output": [call]})
 
     signed_in.inference(tool_response(0))
     for offset in (1, 2):
         signed_in.exchange.append(("POST", RESPONSES, 200, tool_response(offset)))
-    signed_in.exchange.append(("POST", RESPONSES, 200, DELTA + COMPLETED))
+    final = tool_response(3) if extra_read else DELTA + COMPLETED
+    signed_in.exchange.append(("POST", RESPONSES, 200, final))
     reads = []
 
     def journal_read(arguments):
         reads.append(json.loads(arguments)["offset"])
         return {"workouts": [], "next_offset": len(reads)}
 
-    reply = chatgpt.coach_reply(tmp_path, (("user", "Что было в журнале?"),), journal_read=journal_read)
-    assert reply == "The prior performance supports this increase."
+    def reply():
+        return chatgpt.coach_reply(tmp_path, (("user", "Что было в журнале?"),), journal_read=journal_read)
+
+    if extra_read:
+        with pytest.raises(ValueError, match="before providing a complete explanation"):
+            reply()
+    else:
+        assert reply() == "The prior performance supports this increase."
     assert reads == [0, 1, 2]
-    assert signed_in.calls[-1]["json"]["tool_choice"] == "none"
+    requests = [call["json"] for call in signed_in.calls if "json" in call]
+    assert all(body.get("tool_choice") != "none" for body in requests[:-1])
+    assert requests[-1]["tool_choice"] == "none"

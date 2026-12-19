@@ -82,6 +82,7 @@ def test_similarity_prefers_the_right_counts_with_the_same_exercises() -> None:
     longer = (Exercise("Squat", 4, None), BENCH, ROW)
 
     assert align(log, longer, CATALOG).score < align(log, PLAN, CATALOG).score
+    assert choose(log, {"Watch title": longer, "Plan A": PLAN}, CATALOG) == "Plan A"
 
 
 def test_replacement_in_the_planned_slot_is_suggested_but_not_matched() -> None:
@@ -126,6 +127,14 @@ def test_choose_refuses_ambiguous_programs_even_when_one_matches_the_title() -> 
     log = workout("Squat", "Squat", "Flat bench", "Row")
 
     assert choose(log, {"Watch title": PLAN, "Plan A": PLAN}, CATALOG) is None
+
+
+def test_choose_refuses_a_near_tie_even_with_one_exact_match() -> None:
+    log = workout(*(["Squat"] * 10))
+    exact = (Exercise("Squat", 10, None),)
+    similar = (Exercise("Squat", 11, None),)
+
+    assert choose(log, {"Watch title": exact, "Plan A": similar}, CATALOG) is None
 
 
 def test_choose_refuses_weak_evidence_even_when_the_title_matches() -> None:

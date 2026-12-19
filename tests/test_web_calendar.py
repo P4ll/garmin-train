@@ -19,14 +19,15 @@ def _record(root, day, activity, title):
 def _action(client, route, day):
     page = client.get("/", query_string={"week": day, "day": day})
     assert page.status_code == 200
-    form = re.search(rf'<form method="post" action="{route}"[^>]*>(.*?)</form>', page.text, re.DOTALL)
-    assert form is not None
-    return dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]+)"', form[1]))
+    form = re.search(rf'<form\b(?=[^>]*method="post")[^>]*action="{route}"[^>]*>(.*?)</form>', page.text, re.DOTALL)
+    assert form is not None, f"Missing POST form for {route}"
+    return dict(re.findall(r'<input\b(?=[^>]*type="hidden")(?=[^>]*name="(\w+)")[^>]*value="([^"]+)"', form[1]))
 
 
 def test_calendar_confirms_proposed_days_without_opening_editor(client, calendar):
     monday = week_start(date.today()) + timedelta(days=7)
-    proposal = plan.propose_week(calendar, monday)
+    calendar.save_schedule(["mon", "fri"], ["back", "legs"])
+    proposal = (Slot(monday, "back"), Slot(monday + timedelta(days=4), "legs"))
     page = client.get("/calendar", query_string={"week": monday})
     values = {str(slot.day): field(page, str(slot.day)) for slot in proposal}
 
@@ -48,7 +49,7 @@ def test_library_previews_replacement_without_losing_other_days(client, calendar
     assert calendar.week(monday) == (Slot(monday, "back"), Slot(friday, "legs"))
     assignments = {}
     for day, options in re.findall(r'<select[^>]+name="([0-9-]+)"[^>]*>(.*?)</select>', preview.text, re.DOTALL):
-        if selected := re.search(r'<option value="([^"]+)" selected', options):
+        if selected := re.search(r'<option\b(?=[^>]*\bselected\b)[^>]*value="([^"]+)"', options):
             assignments[day] = unescape(selected[1])
     saved = client.post("/week", data={
         "csrf": field(preview, "csrf"), "week": field(preview, "week"), **assignments,
@@ -80,7 +81,7 @@ def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client,
     page = client.get("/month?month=2024-02")
 
     assert page.status_code == 200
-    assert page.text.count('<time datetime="2024-02-') == 29
+    assert re.findall(r'datetime="2024-02-(\d\d)"', page.text) == [f"{day:02}" for day in range(1, 30)]
     assert 'href="/month?month=2024-01"' in page.text
     assert 'href="/month?month=2024-03"' in page.text
     day_link = re.search(r'href="([^"]+\?week=2024-02-29&amp;day=2024-02-29#day-2024-02-29)"', page.text)
@@ -94,8 +95,9 @@ def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client,
     assert "Уже март" not in page.text
     assert "form-action 'self'" in page.headers["Content-Security-Policy"]
 
-    week = client.get(day_link[1].replace("&amp;", "&"))
-    assert '<span class="entry-source">Факт</span> Тяги &lt;после работы&gt;' in week.text
+    week = client.get(unescape(day_link[1]))
+    assert week.status_code == 200
+    assert "Факт Тяги &lt;после работы&gt;" in " ".join(re.sub(r"<[^>]+>", " ", week.text).split())
     assert 'href="/workouts/4/edit"' in week.text
     assert 'href="/workouts/4"' in week.text
 
@@ -111,7 +113,9 @@ def test_month_wraps_year_and_disables_out_of_range_navigation(client):
     last = client.get("/month?month=9998-12")
     assert first.status_code == last.status_code == 200
     assert "Предыдущий месяц" not in first.text
+    assert 'href="/month?month=2000-02"' in first.text
     assert "Следующий месяц" not in last.text
+    assert 'href="/month?month=9998-11"' in last.text
     assert "пока нет подтверждённого плана" in first.text
 
 
@@ -132,12 +136,34 @@ def test_move_across_weeks_does_not_restore_source_proposal(client, calendar):
     assert calendar.week(source) == ()
     assert calendar.week(week_start(target)) == (Slot(target, "back"), Slot(target + timedelta(days=1), "legs"))
     old_week = client.get("/", query_string={"week": source})
+    assert "Нет запланированных занятий" in old_week.text
     assert "Предложение на неделю" not in old_week.text
     assert 'action="/week/move"' not in old_week.text
     assert client.post("/week/move", data={**action, "target": target + timedelta(days=2)}).status_code == 409
 
 
-def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path, calendar):
+@pytest.mark.parametrize(("target", "status"), [
+    pytest.param("2024-02-30", 400, id="invalid-date"),
+    pytest.param("2024-02-26", 400, id="same-day"),
+    pytest.param("2024-03-04", 409, id="occupied"),
+])
+def test_rejected_move_keeps_both_weeks(client, calendar, target, status):
+    source = date(2024, 2, 26)
+    occupied = date(2024, 3, 4)
+    plan.save_week(calendar, source, {source: "back"})
+    plan.save_week(calendar, occupied, {occupied: "legs"})
+    action = _action(client, "/week/move", source)
+
+    response = client.post("/week/move", data={**action, "target": target})
+
+    assert response.status_code == status
+    if status == 409:
+        assert "уже запланирована" in response.text
+    assert calendar.week(source) == (Slot(source, "back"),)
+    assert calendar.week(occupied) == (Slot(occupied, "legs"),)
+
+
+def test_move_rejects_unverified_or_changed_source(client, tmp_path, calendar):
     source = week_start(date.today()) + timedelta(days=7)
     occupied = source + timedelta(days=7)
     free = occupied + timedelta(days=1)
@@ -145,11 +171,8 @@ def test_move_rejects_unverified_occupied_or_changed_source(client, tmp_path, ca
     plan.save_week(calendar, occupied, {occupied: "legs"})
     action = _action(client, "/week/move", source)
     assert client.post("/week/move", data={"day": source, "target": free, "version": action["version"]}).status_code == 403
-    assert client.post("/week/move", data={**action, "target": "2024-02-30"}).status_code == 400
-    assert client.post("/week/move", data={**action, "target": source}).status_code == 400
-    collision = client.post("/week/move", data={**action, "target": occupied})
-    assert collision.status_code == 409
-    assert "уже запланирована" in collision.text
+    assert calendar.week(source) == (Slot(source, "back"),)
+    assert calendar.week(occupied) == (Slot(occupied, "legs"),)
 
     plan.save_week(calendar, source, {source: "back"})  # Replaced even though the program label is unchanged.
     assert client.post("/week/move", data={**action, "target": free}).status_code == 409

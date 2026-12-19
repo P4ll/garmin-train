@@ -3,6 +3,7 @@ import os
 import re
 import stat
 from datetime import date, timedelta
+from html import unescape
 
 import pytest
 from web_helpers import field
@@ -30,11 +31,20 @@ def _save(client, page, rows, *, name="Жим и тяга", target="/programs/ne
     })
 
 
+def _builder(page):
+    form = re.search(r"<form\b[^>]*\bdata-program-builder\b[^>]*>(.*?)</form>", page.text, re.DOTALL)
+    assert form, f"Missing program form on {page.request.path}"
+    return form[1]
+
+
+def _values(form, key):
+    return re.findall(rf'<input\b(?=[^>]*\bdata-{key}\b)[^>]*\bvalue="([^"]*)"', form)
+
+
 def test_create_and_edit_private_program_preserves_order_and_planned_values(client, tmp_path):
     page = client.get("/programs/new")
     assert page.status_code == 200
     assert client.post("/programs/new", data={"name": "Жим"}).status_code == 403
-    assert client.get("/exercises/search", query_string={"q": _BENCH}).json["matches"][0]["code"] == _BENCH
     rows = [
         _row(rest="90", pairs=(("12", "17,125"), ("", "0"), ("-", "-"))),
         _row("Моя разминка", code="-", pairs=(("0", ""),)),
@@ -56,8 +66,11 @@ def test_create_and_edit_private_program_preserves_order_and_planned_values(clie
 
     edit_url = f"/programs/{filename}/edit"
     edit = client.get(edit_url)
-    assert edit.status_code == 200 and 'data-rest value="90"' in edit.text
-    assert 'data-weight value="17.125"' in edit.text and 'data-weight value="-"' in edit.text
+    assert edit.status_code == 200
+    form = _builder(edit)
+    assert _values(form, "rest") == ["90", ""]
+    assert _values(form, "weight") == ["17.125", "0.0", "-", ""]
+    assert _values(form, "reps") == ["12", "", "-", "0"]
     updated = _save(client, edit, rows[::-1], name="Новый порядок", target=edit_url)
     assert updated.status_code == 303
     updated_name, reordered = load_program(path, tmp_path)
@@ -73,7 +86,7 @@ def saved_program(client, tmp_path):
     return f"/programs/{filename}/edit", path
 
 
-def test_library_previews_personal_exercises_and_schedules_by_filename(client, tmp_path):
+def test_library_previews_personal_exercises_and_schedules_by_filename(client, tmp_path, calendar):
     saved = _save(client, client.get("/programs/new"), [_row("Жим <узкий>", pairs=(("8", "40"), ("6", "42")))])
     library = client.get(saved.location)
     assert "Жим &lt;узкий&gt;" in library.text
@@ -83,9 +96,19 @@ def test_library_previews_personal_exercises_and_schedules_by_filename(client, t
     preview = client.get("/calendar", query_string={"week": day, "program": filename})
 
     assert preview.status_code == 200
-    assert 'id="workout-title">Жим и тяга<' in preview.text
-    assert 'class="weight">40<br>42<' in preview.text
-    assert filename in user_programs(tmp_path)
+    assert re.search(r"<h2\b[^>]*>\s*Жим и тяга\s*</h2>", preview.text)
+    assert re.search(r"<td\b[^>]*>\s*40\s*<br\s*/?>\s*42\s*</td>", preview.text)
+    options = re.search(rf'<select\b[^>]*name="{day}"[^>]*>(.*?)</select>', preview.text, re.DOTALL)
+    assert options
+    selected = re.search(r'<option\b(?=[^>]*\bselected\b)[^>]*value="([^"]+)"', options[1])
+    assert selected
+    program = unescape(selected[1])
+    assert program == str(user_programs(tmp_path)[filename])
+    saved = client.post("/week", data={
+        "csrf": field(preview, "csrf"), "week": field(preview, "week"), str(day): program,
+    })
+    assert saved.status_code == 303
+    assert calendar.scheduled_workouts(day, day) == {day: ("Жим и тяга", False)}
 
 
 def test_stale_edit_keeps_newer_program_and_shows_draft(client, saved_program):
@@ -95,7 +118,8 @@ def test_stale_edit_keeps_newer_program_and_shows_draft(client, saved_program):
     current = path.read_bytes()
     stale = _save(client, old, [_row("Мой черновик")], target=edit_url)
     assert stale.status_code == 409
-    assert "Мой черновик" in stale.text and "Открыть актуальную версию" in stale.text
+    assert _values(_builder(stale), "exercise-name") == ["Мой черновик"]
+    assert "Открыть актуальную версию" in stale.text
     assert path.read_bytes() == current
 
 
@@ -146,12 +170,13 @@ def test_journal_import_uses_contiguous_runs_and_does_not_copy_active_duration_a
     assert client.get("/programs/new?activity_id=999").status_code == 404
     assert client.get("/programs/new?activity_id=999999999999999999999").status_code == 404
     page = client.get("/programs/new?activity_id=91")
-    assert page.status_code == 200 and "Из зала" in page.text
-    form = page.text.split("</form>", 1)[0]
-    assert re.findall(r'data-set-count value="(\d+)"', form) == ["2", "1", "1"]
+    assert page.status_code == 200 and field(page, "name") == "Из зала"
+    form = _builder(page)
+    assert _values(form, "set-count") == ["2", "1", "1"]
     assert re.findall(r'data-code="([^"]+)"', form) == [_BENCH, "-", _BENCH]
-    assert re.findall(r'data-rest value="([^"]*)"', form) == [""] * 3
-    assert 'data-reps value="8"' in form and 'data-weight value="32.5"' in form
+    assert _values(form, "rest") == [""] * 3
+    assert _values(form, "reps") == ["8", "7", "", "6"]
+    assert _values(form, "weight") == ["32.5", "30", "0", ""]
 
 
 @pytest.mark.parametrize("rows", [
@@ -174,16 +199,22 @@ def test_non_program_paths_and_symlinks_are_never_loaded(client, tmp_path):
     directory = tmp_path / "programs"
     directory.mkdir()
     external = tmp_path / "outside.toml"
-    external.write_text("Outside the programs directory", encoding="utf-8")
+    content = 'name="Outside"\n[[exercises]]\nname="Жим"\ngarmin="-"\nsets=1\n'
+    external.write_text(content, encoding="utf-8")
     (directory / "linked.toml").symlink_to(external)
     (directory / ".hidden.toml").write_text("Not a program", encoding="utf-8")
     assert not user_programs(tmp_path)
     for url in ("/programs/linked.toml/edit", "/programs/linked.toml/duplicate", "/programs/%2e%2e%2foutside.toml/edit"):
         assert client.get(url).status_code == 404
-    directory.rename(tmp_path / "other-programs")
-    directory.symlink_to(tmp_path / "other-programs", target_is_directory=True)
+    assert external.read_text(encoding="utf-8") == content
+
+
+def test_symlinked_program_directory_cannot_receive_new_files(client, tmp_path):
+    outside = tmp_path / "other-programs"
+    outside.mkdir()
+    (tmp_path / "programs").symlink_to(outside, target_is_directory=True)
     assert _save(client, client.get("/programs/new"), [_row()]).status_code == 503
-    assert external.read_text(encoding="utf-8") == "Outside the programs directory"
+    assert not list(outside.iterdir())
 
 
 @pytest.mark.parametrize("rest", ["-1", "true", "1.0", '"90"'])
