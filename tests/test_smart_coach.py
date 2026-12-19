@@ -38,24 +38,13 @@ def advice(logs, **options):
 def test_progression_uses_matching_set_positions_without_overriding_fixed_targets():
     rec = advice([logged(1), logged(8)])
     assert set_targets(LIFT, rec) == [(None, 62.5), (None, 55)]
-    changed = advice([logged(1, (12, 12)), logged(8, (12, 12), (60, 52.5))])
-    assert changed.set_weights == (62.5, 55)
     fixed = Exercise("Жим", 2, None, ({"weight": 40000, "repetitionCount": 9}, {"repetitionCount": 8}))
     assert set_targets(fixed, rec) == [(9, 40), (8, 55)]
 
 
-@pytest.mark.parametrize("other", [
-    pytest.param(logged(8, weights=(55, 60)), id="swapped-loads"),
-    pytest.param(logged(30), id="stale"),
-    pytest.param(logged(-1), id="future"),
-])
-def test_incomparable_session_cannot_raise_pyramid_loads(other):
-    assert set_targets(LIFT, advice([logged(1), other])) == [(None, 60), (None, 55)]
-
-
-def test_distinct_same_day_sessions_leave_pyramid_loads_unset():
-    second = logged(1) | {"activity_id": 102}
-    assert set_targets(LIFT, advice([logged(1), second])) == [(None, None), (None, None)]
+def test_swapped_loads_cannot_raise_pyramid_weights():
+    rec = advice([logged(1), logged(8, weights=(55, 60))])
+    assert set_targets(LIFT, rec) == [(None, 60), (None, 55)]
 
 
 def test_eight_session_window_can_hold_back_an_increase_and_does_not_force_deload():

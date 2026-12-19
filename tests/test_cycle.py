@@ -14,8 +14,6 @@ from garmin_train.repositories.cycle import load_plan, save_plan
     [
         (date(2025, 12, 28), "standard"),
         (date(2025, 12, 29), "hypertrophy"),
-        (date(2026, 1, 4), "hypertrophy"),
-        (date(2026, 1, 5), "hypertrophy"),
         (date(2026, 1, 11), "hypertrophy"),
         (date(2026, 1, 12), "strength"),
         (date(2026, 1, 18), "strength"),

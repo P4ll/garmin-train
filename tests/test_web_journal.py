@@ -71,19 +71,14 @@ def test_empty_journal_and_unmatched_search_have_distinct_messages(client, tmp_p
     assert "Тренировки не найдены" in client.get("/journal?q=ноги").text
 
 
-def test_journal_search_treats_percent_as_literal(client, tmp_path):
-    _save(tmp_path, 1, "2026-11-02", "Верх", [[1, "Подъём 100%", 8, 25, None]])
-    _save(tmp_path, 2, "2026-11-02", "Верх", [[1, "Подъём 100 кг", 8, 25, None]])
-    assert _workout_links(client.get("/journal", query_string={"q": "%"}).text) == [1]
-
-
-def test_journal_pagination_preserves_casefolded_search_and_inclusive_dates(client, tmp_path):
+def test_journal_pagination_preserves_literal_casefolded_search_and_inclusive_dates(client, tmp_path):
     with_set = [[1, "Подъём 100%", 8, 25, None]]
     for ident in range(101, 123):
         _save(tmp_path, ident, "2026-11-02", f"Верх {ident}", with_set)
     _save(tmp_path, 123, "2026-11-01", "До периода", with_set)
     _save(tmp_path, 124, "2026-11-03", "После периода", with_set)
     _save(tmp_path, 125, "2026-11-02", "Спина без подходов")
+    _save(tmp_path, 126, "2026-11-02", "Верх", [[1, "Подъём 100 кг", 8, 25, None]])
     filters = {"q": "ПОДЪЕМ 100%", "date_from": "2026-11-02", "date_to": "2026-11-02"}
 
     first = client.get("/journal", query_string=filters)

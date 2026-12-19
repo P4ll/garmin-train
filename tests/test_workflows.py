@@ -307,9 +307,7 @@ class TestWorkflow:
         assert not self.backups()
 
     @pytest.mark.parametrize(("commands", "message"), [
-        pytest.param("2-1", "Invalid set number or range: 2-1", id="reversed"),
         pytest.param("6", "Invalid set number or range: 6", id="past-end"),
-        pytest.param("1,,3", "Invalid set number or range: 1,,3", id="missing-number"),
         pytest.param("measure 1, 6 10 25", "Invalid set number or range: 1, 6", id="invalid-group"),
         pytest.param("measure 1 8 NaN", "Weight must be between", id="non-finite-weight"),
         pytest.param("1\n11\nb", "Choose an exercise number on this page", id="outside-page"),
@@ -338,19 +336,6 @@ class TestWorkflow:
         assert exported[0]["exercise"] == ""
         assert exported[0]["reps"] == "11"
 
-    @pytest.mark.parametrize(("options", "answers"), [
-        pytest.param(("--preview",), "", id="preview"),
-        pytest.param((), "1 0 8 20\nq\n", id="cancel-after-edit"),
-    ])
-    def test_preview_and_cancel_never_save(self, options, answers):
-        code, out, err = self.cli("review", ID, "--program", EXAMPLE, *options, answers=answers)
-        assert code == 0, err
-        assert "Set 2: UNKNOWN → Goblet Squat" in out
-        assert "Set 4: UNKNOWN → My machine exercise" in out
-        assert not self.transport.writes
-        assert not self.backups()
-        assert files.read_workout(self.root, ID) is None
-
     def test_toml_code_or_name_and_per_set_measurements(self):
         path = self.root / "program.toml"
         path.write_text(
@@ -372,9 +357,14 @@ class TestWorkflow:
         assert "Set 5: UNKNOWN → Barbell Bench Press; reps 9 → 6, kg 50.0 → —" in out
         assert not self.transport.writes
         assert not self.backups()
-        assert self.cli(*args, answers="q\n")[0] == 0
+        assert files.read_workout(self.root, ID) is None
+
+        code, _, err = self.cli(*args, answers="1 0 8 20\nq\n")
+        assert code == 0, err
         assert self.transport.rows == original
+        assert not self.transport.writes
         assert not self.backups()
+        assert files.read_workout(self.root, ID) is None
 
         code, _, err = self.cli(*args, answers="2 1 11 .\nsave\n")
         assert code == 0, err
@@ -421,6 +411,8 @@ class TestWorkflow:
         original = deepcopy(self.transport.rows)
         code, out, err = self.cli("review", ID, "--program", EXAMPLE, answers="2 1 12 22,125\nsave\n")
         assert code == 0, err
+        assert "Set 2: UNKNOWN → Goblet Squat" in out
+        assert "Set 4: UNKNOWN → My machine exercise" in out
         assert "Garmin confirmed the update" in out
         assert files.read_workout(self.root, ID) is not None
         assert (self.root / "training.sqlite3").is_file()

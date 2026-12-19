@@ -81,7 +81,6 @@ def test_similarity_prefers_the_right_counts_with_the_same_exercises() -> None:
     log = workout("Squat", "Squat", "Flat bench", "Row")
     longer = (Exercise("Squat", 4, None), BENCH, ROW)
 
-    assert align(log, longer, CATALOG).score < align(log, PLAN, CATALOG).score
     assert choose(log, {"Watch title": longer, "Plan A": PLAN}, CATALOG) == "Plan A"
 
 

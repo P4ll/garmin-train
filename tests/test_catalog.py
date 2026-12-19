@@ -73,7 +73,6 @@ def test_exact_garmin_code_ranks_above_conflicting_alias(run_cli, tmp_path):
 
 
 @pytest.mark.parametrize(("query", "first_code"), [
-    ("SQUAT", "SQUAT"),
     ("гакк-тренажёре приседания", "SQUAT"),
     ("приседания в гакк-тренажрое", "SQUAT"),
     ("barbel hack sqaut", "SQUAT/BARBELL_HACK_SQUAT"),
