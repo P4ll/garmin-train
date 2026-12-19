@@ -106,12 +106,11 @@ if (results) {
 if (editor?.querySelector('[data-editor-tools]')) setupEditor(editor);
 
 function setupEditor(form) {
-  const groups = [...form.querySelectorAll('.editor-group')];
-  const rows = [...form.querySelectorAll('[data-set]')];
-  const fields = [...form.querySelectorAll('[data-default]')];
+  const groups = form.querySelectorAll('.editor-group');
+  const rows = form.querySelectorAll('[data-set]');
+  const fields = form.querySelectorAll('[data-default]');
   const filter = form.querySelector('[data-doubt-filter]');
-  const bulk = form.querySelector('[data-bulk-editor]');
-  const bulkMessage = bulk.querySelector('[data-bulk-message]');
+  const bulkMessage = form.querySelector('[data-bulk-message]');
   const draftStatus = form.querySelector('[data-draft-status]');
   const key = `${draftPrefix(form.dataset.editWorkout)}${form.dataset.program}`;
   const version = form.elements.version.value;
@@ -166,8 +165,10 @@ function setupEditor(form) {
 
   function storeDraft() {
     highlightChanges();
-    const values = Object.fromEntries(fields.filter((field) => field.value !== field.dataset.default)
-      .map((field) => [field.name, field.value]));
+    const values = {};
+    for (const field of fields) {
+      if (field.value !== field.dataset.default) values[field.name] = field.value;
+    }
     try {
       if (Object.keys(values).length) {
         localStorage.setItem(key, JSON.stringify({ version, values }));
@@ -239,8 +240,8 @@ function setupEditor(form) {
       const previous = setFields(rows[Number(row.dataset.set) - 2]);
       setFields(row).forEach((field, i) => {
         const source = previous[i];
-        field.value = i && source.value.trim() === '.' ? source.dataset.before :
-          !i && !program && !source.value.trim() ? source.dataset.before : source.value;
+        const useBefore = i === 0 ? !program && !source.value.trim() : source.value.trim() === '.';
+        field.value = useBefore ? source.dataset.before : source.value;
       });
     } else if (button.matches('[data-use-suggestion]')) {
       setFields(button.closest('[data-set]'))[0].value = button.dataset.useSuggestion;
@@ -298,8 +299,8 @@ function setupEditor(form) {
 
 for (const form of document.querySelectorAll('form[data-loading]')) {
   const button = form.querySelector('button[type=submit]');
-  const label = button?.querySelector('span') ?? button;
-  if (!label) continue;
+  if (!button) continue;
+  const label = button.querySelector('span') ?? button;
   const idle = label.textContent;
   form.addEventListener('submit', (event) => {
     if (event.defaultPrevented) return;

@@ -13,12 +13,11 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
 }
 .journal-filters, .journal-dates { align-items: end; }
-.journal-filters, .journal-actions, .progress-filters { margin-bottom: 24px; }
+.journal-filters, .journal-actions { margin-bottom: 24px; }
 .journal-filters label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .journal-filters > label { flex: 1 1 220px; }
 .journal-filters :is(input, select) { min-width: 0; width: 100%; min-height: 44px; font-size: 16px; font-weight: 400; }
 .journal-screen .button, .effort-list select { min-height: 44px; }
-.journal-screen summary { cursor: pointer; }
 .journal-list, .review-metrics, .review-callout, .review-exercises, .workout-effort, .workout-source, .progress-panel {
   border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
 }

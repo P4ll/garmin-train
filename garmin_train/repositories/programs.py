@@ -101,9 +101,8 @@ def _new_path(directory: Path, name: str) -> Path:
     stem = re.sub(r"[^a-zа-яё0-9_-]+", "-", name.casefold()).strip("_-")[:64] or "program"
     if re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[0-9]", stem):
         stem = f"program-{stem}"
-    occupied = {path.name.casefold() for path in directory.iterdir()} | {
-        f"{Path(filename).stem.casefold()}.toml" for filename in files.program_template_paths()
-    }
+    occupied = {path.name.casefold() for path in directory.iterdir()}
+    occupied.update(f"{path.stem.casefold()}.toml" for path in files.program_template_paths().values())
     filename = f"{stem}.toml"
     number = 2
     while filename in occupied:

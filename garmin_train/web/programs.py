@@ -10,6 +10,7 @@ from typing import TypedDict, cast
 from flask import Flask, abort, flash, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
 
+from garmin_train.domain.activity import valid_activity_id
 from garmin_train.domain.catalog import format_code
 from garmin_train.domain.programs import Exercise
 from garmin_train.i18n import tr
@@ -56,9 +57,10 @@ def _draft(exercises: Sequence[Exercise]) -> list[_DraftRow]:
 
 
 def _journal_draft(root: Path, activity_id: str) -> tuple[str, list[_DraftRow]]:
-    if not re.fullmatch(r"[0-9]{1,19}", activity_id) or not 0 < int(activity_id) < 2**63:
+    if not re.fullmatch(r"[0-9]{1,19}", activity_id):
         abort(404)
-    if (log := files.read_workout(root, int(activity_id))) is None:
+    ident = int(activity_id)
+    if not valid_activity_id(ident) or (log := files.read_workout(root, ident)) is None:
         abort(404)
     catalog = files.exercise_catalog()
     note_only, keys = set(log.get("note_only") or ()), log.get("label_keys") or ()
@@ -138,7 +140,9 @@ def _entry(row: _DraftRow, number: int) -> dict[str, object]:
             raise ValueError(
                 f"Упражнение {number}, подход {index}: {tr('Weight must be a number in kg.')}"
             ) from None
-    return entry | {"reps": reps, "weight_kg": weights}
+    entry["reps"] = reps
+    entry["weight_kg"] = weights
+    return entry
 
 
 def register(app: Flask, root: Path) -> None:

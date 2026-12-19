@@ -21,23 +21,26 @@
     const sets = card.querySelector('[data-sets]');
     while (sets.children.length > count.valueAsNumber) sets.lastElementChild.remove();
     while (sets.children.length < count.valueAsNumber) sets.append(setTemplate.content.cloneNode(true));
-    Array.from(sets.children).forEach((set, index) => {
-      const number = index + 1;
+    let number = 0;
+    for (const set of sets.children) {
+      number++;
       set.querySelector('[data-set-number]').textContent = String(number);
       set.querySelector('[data-reps]').setAttribute('aria-label', `Подход ${number}: повторы`);
       set.querySelector('[data-weight]').setAttribute('aria-label', `Подход ${number}: вес, кг`);
-    });
+    }
   }
 
   function refreshOrder(announcement) {
-    Array.from(list.children).forEach((card, index) => {
+    const count = list.children.length;
+    for (let index = 0; index < count; index++) {
+      const card = list.children[index];
       card.querySelector('[data-position]').textContent = String(index + 1).padStart(2, '0');
       card.querySelector('[data-move="up"]').setAttribute('aria-disabled', String(index === 0));
-      card.querySelector('[data-move="down"]').setAttribute('aria-disabled', String(index === list.children.length - 1));
-    });
-    form.querySelector('[data-empty]').hidden = list.children.length > 0;
-    add.disabled = list.children.length >= Number(form.dataset.maxExercises);
-    save.disabled = list.children.length === 0;
+      card.querySelector('[data-move="down"]').setAttribute('aria-disabled', String(index === count - 1));
+    }
+    form.querySelector('[data-empty]').hidden = count > 0;
+    add.disabled = count >= Number(form.dataset.maxExercises);
+    save.disabled = count === 0;
     if (announcement) orderStatus.textContent = announcement;
   }
 
@@ -103,7 +106,7 @@
         results.append(item);
       }
       searchStatus.textContent = !matches.length ? 'Ничего не найдено.' : more ? 'Уточни запрос для других вариантов.' : '';
-    } catch (error) {
+    } catch {
       if (search === controller) searchStatus.textContent = 'Поиск не удался. Измени запрос или укажи своё название.';
     }
   }
@@ -201,7 +204,7 @@
     }));
   });
 
-  Array.from(list.children).forEach(refreshSets);
+  for (const card of list.children) refreshSets(card);
   refreshOrder();
   add.hidden = false;
   save.hidden = false;

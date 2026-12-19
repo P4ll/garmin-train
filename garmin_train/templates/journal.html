@@ -9,11 +9,12 @@
     </div>
     <a class="button secondary" href="{{ url_for('progress_view') }}">Прогресс по упражнениям</a>
   </header>
+  {% set filtered = filters.q or filters.date_from or filters.date_to %}
   <form class="journal-filters" method="get" action="{{ url_for('journal') }}">
     <label>Тренировка или упражнение <input type="search" name="q" value="{{ filters.q }}" placeholder="Например, жим"></label>
     {{ dates(filters) }}
     <button class="button primary" type="submit">Найти</button>
-    {% if filters.values()|select|list %}<a class="button secondary" href="{{ url_for('journal') }}">Сбросить</a>{% endif %}
+    {% if filtered %}<a class="button secondary" href="{{ url_for('journal') }}">Сбросить</a>{% endif %}
   </form>
   {% if error %}
     <p class="notice error" role="alert">{{ error }}</p>
@@ -47,7 +48,7 @@
         {% endfor %}
       </ul>
     {% else %}
-      <p class="notice">{% if page > 1 %}На этой странице нет тренировок.{% elif filters.values()|select|list %}Тренировки не найдены. Измени даты или название.{% else %}В локальном журнале пока нет тренировок.{% endif %}</p>
+      <p class="notice">{% if page > 1 %}На этой странице нет тренировок.{% elif filtered %}Тренировки не найдены. Измени даты или название.{% else %}В локальном журнале пока нет тренировок.{% endif %}</p>
     {% endif %}
     {% if page > 1 or has_more %}
       <nav class="journal-pagination" aria-label="Страницы журнала">

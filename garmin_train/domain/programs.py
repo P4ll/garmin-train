@@ -115,7 +115,7 @@ def parse_text_program(
 
     codes = _matching_codes({key for _, key, _, _ in parsed if key is not None}, aliases, catalog)
     exercises = [
-        Exercise(name, count, code or (codes.get(key) if key is not None else None))
+        Exercise(name, count, code if key is None else codes.get(key))
         for name, key, count, code in parsed
     ]
     return title, exercises, numbered

@@ -68,10 +68,11 @@ def _highlight(
         return None
     first, last = next(iter(daily)), next(reversed(daily))
     points = []
-    if first != last:
+    span = (last - first).days
+    if span:
         low, high = min(daily.values()), max(daily.values())
         for day, value in daily.items():
-            x = 6 + 288 * (day - first).days / (last - first).days
+            x = 6 + 288 * (day - first).days / span
             y = 88 - 78 * (value - low) / (high - low) if high != low else 49
             points.append((round(x, 2), round(y, 2)))
     return _Highlight(name, first, last, daily[first], daily[last], points)

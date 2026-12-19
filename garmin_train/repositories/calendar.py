@@ -106,15 +106,12 @@ class Calendar:
     def confirmed_week(self, monday: date) -> tuple[bool, tuple[Slot, ...]]:
         with self._database() as db:
             slots = _read_week(db, monday)
-            confirmed = (
-                bool(slots)
-                or db.execute(
-                    "SELECT 1 FROM calendar_weeks WHERE monday = ?",
-                    (monday.isoformat(),),
-                ).fetchone()
-                is not None
-            )
-            return confirmed, slots
+            if slots:
+                return True, slots
+            row = db.execute(
+                "SELECT 1 FROM calendar_weeks WHERE monday = ?", (monday.isoformat(),)
+            ).fetchone()
+            return row is not None, slots
 
     def scheduled_workouts(self, start: date, end: date) -> dict[date, tuple[str, bool]]:
         with self._database() as db:

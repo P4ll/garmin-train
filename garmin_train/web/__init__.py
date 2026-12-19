@@ -41,7 +41,7 @@ def create_app(root: Path) -> Flask:
     @app.template_filter()
     def display_weight(value: float) -> str:
         options = cast(preferences.Preferences, g.settings)
-        return f"{round(value / 0.45359237, 2) if options.get('pounds') else value:g}".replace(".", ",")
+        return kg(round(value / 0.45359237, 2) if options.get("pounds") else value)
 
     schedule = Calendar(root)
     history = Journal(root)

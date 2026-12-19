@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from math import isfinite
 from typing import TYPE_CHECKING, NotRequired, TypedDict, TypeGuard
 
-from garmin_train.domain.catalog import ExerciseCode
+from garmin_train.domain.catalog import ExerciseCode, format_code
 from garmin_train.domain.constants.activity import (
     ACTIVE_SET,
     NOTE_END,
@@ -87,7 +87,7 @@ def _recorded_code(row: ExerciseSet) -> _RecordedCode:
 
 
 def recorded_name(row: ExerciseSet) -> str:
-    return "/".join(filter(None, _recorded_code(row)))
+    return format_code(_recorded_code(row))
 
 
 def set_label_key(row: ExerciseSet) -> SetLabelKey | None:
@@ -165,11 +165,10 @@ def parse_integer(value: str, error: str) -> int:
 def parse_measurements(fields: Sequence[str]) -> Measurements:
     updated = {}
     if fields and fields[0] != ".":
-        updated["repetitionCount"] = (
-            None if fields[0] == "-" else parse_integer(fields[0], "Reps must be an integer.")
-        )
-        if updated["repetitionCount"] is not None and updated["repetitionCount"] < 0:
+        reps = None if fields[0] == "-" else parse_integer(fields[0], "Reps must be an integer.")
+        if reps is not None and reps < 0:
             raise ValueError(tr("Reps must be non-negative."))
+        updated["repetitionCount"] = reps
     if len(fields) == 2 and fields[1] != ".":
         if fields[1] == "-":
             updated["weight"] = -1

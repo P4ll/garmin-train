@@ -36,11 +36,11 @@ def _activity_id(item: object) -> int:
 
 
 def _metadata(item: Mapping[str, object], activity_id: int, start: date, end: date) -> tuple[date, str] | None:
-    raw_kind = item.get("activityType")
-    kind = cast("Mapping[str, object]", raw_kind)
-    if not isinstance(raw_kind, dict) or not isinstance(kind.get("typeKey"), str):
+    kind = item.get("activityType")
+    type_key = cast("Mapping[str, object]", kind).get("typeKey") if isinstance(kind, dict) else None
+    if not isinstance(type_key, str):
         raise ValueError(tr("Invalid Garmin activity type."))
-    if kind["typeKey"] != STRENGTH:
+    if type_key != STRENGTH:
         return None
     started = item.get("startTimeLocal")
     if not isinstance(started, str) or len(started) < 11:
@@ -109,14 +109,17 @@ def _merge_workout_log(
     prior: WorkoutLog | None,
 ) -> WorkoutLog | None:
     day, title = metadata
-    old_note_only = prior.get("note_only") if prior else None
-    previous_sets: dict[tuple[int | str | None, ...] | None, WorkoutSet] = {}
+    previous_sets: dict[tuple[int | str | None, ...] | None, WorkoutSet]
     if prior:
+        old_note_only = prior.get("note_only")
         previous_sets = {
             tuple(key): row
             for key, row in zip(prior.get("label_keys", ()), prior.get("sets", ()))
             if key is not None
         }
+    else:
+        old_note_only = None
+        previous_sets = {}
     sets: list[WorkoutSet] = []
     keys: list[StoredLabelKey | None] = []
     note_only: set[int] = set()

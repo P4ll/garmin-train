@@ -26,14 +26,12 @@
         </li>
       {% endfor %}
     </ol>
-  {% else %}
-    {% if not draft %}
-      <div class="chat-examples" hidden>
-        <button type="button" class="button secondary">Как прошла последняя тренировка?</button>
-        <button type="button" class="button secondary">Какие веса взять на следующую?</button>
-        <button type="button" class="button secondary">Где у меня остановился прогресс?</button>
-      </div>
-    {% endif %}
+  {% elif not draft %}
+    <div class="chat-examples" hidden>
+      <button type="button" class="button secondary">Как прошла последняя тренировка?</button>
+      <button type="button" class="button secondary">Какие веса взять на следующую?</button>
+      <button type="button" class="button secondary">Где у меня остановился прогресс?</button>
+    </div>
   {% endif %}
 
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}

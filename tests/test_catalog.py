@@ -23,7 +23,8 @@ def test_full_catalog_is_browsable_without_sign_in(run_cli):
 def test_catalog_sorts_by_primary_muscle(run_cli):
     code, out, err = run_cli("catalog", "--sort", "muscle", "--tsv")
     assert code == 0, err
-    rows = list(csv.reader(io.StringIO(out), delimiter="\t"))[1:]
+    rows = csv.reader(io.StringIO(out), delimiter="\t")
+    next(rows, None)  # Skip the header.
     groups = [row[4].split(", ")[0] for row in rows]
     assert groups == sorted(groups, key=lambda name: (name == "—", name.casefold()))
 

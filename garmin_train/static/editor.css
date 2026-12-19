@@ -20,7 +20,7 @@
 .editor :is([data-doubt-filter], [data-select-set]) { width: 1.125rem; min-height: 1.125rem; margin: 0; accent-color: var(--accent); }
 .editor-group > header { border-block: 1px solid var(--line); background: var(--canvas); }
 .editor-group h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
-.editor-group .edit-row { align-items: start; padding-block: 13px 8px; }
+.editor-group .edit-row { grid-template-columns: 70px minmax(0, 1fr) 90px 110px; align-items: start; padding-block: 13px 8px; }
 .editor-group .edit-row:last-child { border-bottom: 0; }
 .editor-group .edit-row[data-doubtful] { box-shadow: inset 3px 0 var(--warning); }
 .editor .edit-row :is(input, select).changed {
@@ -33,12 +33,10 @@
 .editor .edit-number label:not([hidden]) { display: inline-flex; min-width: 32px; min-height: 44px; align-items: center; justify-content: center; cursor: pointer; }
 .editor .edit-number span { white-space: nowrap; }
 .editor-row-notes { grid-column: 2 / -1; display: flex; gap: 2px 16px; align-items: center; flex-wrap: wrap; }
-.editor-row-notes:empty { display: none; }
 .editor-row-notes .editor-doubt { color: var(--warning); }
 .editor-row-notes button, .editor-suggestion a { white-space: normal; }
 .editor-text-button { min-height: 44px; border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 650; padding: 4px 0; text-align: start; text-decoration: underline; }
 .editor-text-button:hover { color: var(--accent-hover); }
-.editor-group .edit-row { grid-template-columns: 70px minmax(0, 1fr) 90px 110px; }
 .editor .bulk-editor:not([hidden]) { display: block; border-top: 1px solid var(--line); }
 .editor .bulk-editor summary { font-size: 14px; font-weight: 700; }
 .editor .bulk-editor p { margin-top: 8px; }
@@ -46,7 +44,7 @@
 .editor-bulk-fields > div { position: relative; min-width: 0; }
 .editor .exercise-results button { min-height: 44px; }
 .editor .edit-actions { border-top: 1px solid var(--line); }
-.editor .edit-actions p { color: var(--muted); font-size: 13px; max-width: 52ch; }
+.editor .edit-actions p { max-width: 52ch; }
 @media (min-width: 701px) {
   .editor-group .edit-row { padding-block: 9px; gap: 3px 12px; }
   .editor-group .edit-row:not(:first-child) label:not([data-row-check]) {
@@ -87,5 +85,4 @@
   .editor-toolbar, .editor-group > header, .editor-empty { padding-inline: 12px; }
   .editor .edit-actions > div { width: 100%; }
   .editor .edit-actions button { flex: 1; }
-  .editor .edit-number label:not([hidden]) { min-width: 32px; }
 }

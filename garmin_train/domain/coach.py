@@ -118,7 +118,7 @@ def recommend(
                     reason = f"{_goal_progress(sessions, *goal)} {reason}"
         if phase != "standard":
             reason = f"{tr(PHASE_LABELS[phase])} · {reason}"
-        uniform = bool(loads) and len(set(loads)) == 1
+        uniform = bool(loads) and loads.count(loads[0]) == len(loads)
         result.append(
             Recommendation(
                 exercise.name, count, target, loads[0] if uniform else None, reason, () if uniform else loads
@@ -213,7 +213,7 @@ def _prescribe(
         )
     if _hard(latest) or (prior and _hard(prior)):
         return loads, tr("Near failure recently. Repeat the weight with at least two reps in reserve.")
-    mixed = len(set(loads)) > 1
+    mixed = loads.count(loads[0]) != len(loads)
     if previous and previous != loads and not mixed:
         return (), tr(STARTING_LOAD_REASON)
 

@@ -35,7 +35,7 @@ def watch_program(title: str, blocks: Iterable[GymBlock]) -> dict[str, object]:
         exercise = block["exercise"]
         targets = block["targets"]
         count = cast(int, exercise.count)  # Gym blocks contain counted exercises.
-        for index, (reps, weight) in enumerate(targets):
+        for number, (reps, weight) in enumerate(targets, 1):
             step = add(3, "interval", 10, "reps", reps) if reps else add(3, "interval", 1, "lap.button", None)
             description = exercise.name
             if not reps and (rep_range := block["rec"].rep_range):
@@ -49,7 +49,7 @@ def watch_program(title: str, blocks: Iterable[GymBlock]) -> dict[str, object]:
                     weightValue=round(weight * 1000),
                     weightUnit={"unitId": 8, "unitKey": "kilogram", "factor": 1000.0},
                 )
-            if exercise.rest_seconds and index + 1 < count:
+            if exercise.rest_seconds and number < count:
                 add(5, "rest", 2, "time", exercise.rest_seconds)
     return {
         "workoutName": title,

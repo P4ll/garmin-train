@@ -20,12 +20,11 @@ def sunday():
 def test_calendar_uses_configured_days_then_respects_explicit_week_dates(run_cli, tmp_path):
     config = tmp_path / "plan.toml"
     config.write_text('weekdays = ["tue", "thu"]\nprograms = ["back", "legs"]\n', encoding="utf-8")
-    monday = NEXT_MONDAY
-    tuesday = monday + timedelta(days=1)
-    thursday = monday + timedelta(days=3)
-    saturday = monday + timedelta(days=5)
+    tuesday = NEXT_MONDAY + timedelta(days=1)
+    thursday = NEXT_MONDAY + timedelta(days=3)
+    saturday = NEXT_MONDAY + timedelta(days=5)
 
-    code, preview, err = run_cli("plan", "--week", monday)
+    code, preview, err = run_cli("plan", "--week", NEXT_MONDAY)
     assert code == 0, err
     assert f"{tuesday} | back | proposed" in preview
     assert f"{thursday} | legs | proposed" in preview
@@ -33,7 +32,7 @@ def test_calendar_uses_configured_days_then_respects_explicit_week_dates(run_cli
     code, _, err = run_cli("plan", "set", f"{saturday}=legs")
     assert code == 0, err
     config.write_text('weekdays = ["wed"]\nprograms = ["back"]\n', encoding="utf-8")
-    code, saved, err = run_cli("plan", "--week", monday)
+    code, saved, err = run_cli("plan", "--week", NEXT_MONDAY)
     assert code == 0, err
     assert saved.splitlines() == [f"{saturday} | legs | planned"]
 
@@ -59,14 +58,13 @@ def test_plan_set_honors_week_in_either_option_position(run_cli, calendar, args)
 
 
 def test_plan_set_rejects_conflicting_weeks_without_saving(run_cli, calendar):
-    week = NEXT_MONDAY
-    following = week + timedelta(days=7)
+    following = NEXT_MONDAY + timedelta(days=7)
 
-    code, _, err = run_cli("plan", "--week", week, "set", "--week", following)
+    code, _, err = run_cli("plan", "--week", NEXT_MONDAY, "set", "--week", following)
 
     assert code == 1
     assert "select different weeks" in err
-    assert not calendar.week(week)
+    assert not calendar.week(NEXT_MONDAY)
     assert not calendar.week(following)
 
 

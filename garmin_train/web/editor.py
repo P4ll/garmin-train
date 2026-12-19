@@ -201,8 +201,10 @@ def remember_corrections(root: Path, before: ActivitySets, after: ActivitySets) 
             continue
         source, target = recorded_name(first), recorded_name(second)
         if source in catalog and source != "UNKNOWN":
-            pairs.add((source, target if target in catalog else source))
-            if target in catalog and target not in (source, "UNKNOWN"):
+            if target not in catalog:
+                target = source
+            pairs.add((source, target))
+            if target not in (source, "UNKNOWN"):
                 changed.add(source)
     if changed:
         save_corrections(root, (pair for pair in pairs if pair[0] in changed))
@@ -249,7 +251,7 @@ def review_context(
     def group_key(field: tuple[int, dict[str, str]]) -> int | str:
         index, _ = field
         choice = program.assignments[index] if program else None
-        return choice if choice else codes[index]
+        return choice or codes[index]
 
     groups = []
     occurrences: Counter[tuple[str, str]] = Counter()

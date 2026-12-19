@@ -10,7 +10,7 @@ from garmin_train.repositories.garmin import (
 
 def parse_day(value: str) -> date:
     day = date.fromisoformat(value)
-    if not date(2000, 1, 1) <= day < date(9999, 1, 1):
+    if not 2000 <= day.year <= 9998:
         raise ValueError("Выбери дату с 2000 по 9998 год.")
     return day
 

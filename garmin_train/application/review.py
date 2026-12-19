@@ -1,4 +1,4 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -92,7 +92,7 @@ def _review_sets(log: WorkoutLog, plans: list[ReviewPlan], catalog: Catalog) -> 
     planned_exercises = plan[2] if plan else []
     alignment = matching.align(log, planned_exercises, catalog) if planned_exercises else None
     grouped: list[list[WorkoutSet]] = [[] for _ in planned_exercises]
-    extras: dict[str, int] = {}
+    extras: defaultdict[str, list[WorkoutSet]] = defaultdict(list)
     check = []
     for i, row in enumerate(log["sets"]):
         index = alignment.assignments[i] if alignment else None
@@ -101,19 +101,16 @@ def _review_sets(log: WorkoutLog, plans: list[ReviewPlan], catalog: Catalog) -> 
         if unknown or not row[2] or (alignment and index is None):
             suggestion = alignment.suggestions.get(i) if alignment else None
             check.append((row, planned_exercises[suggestion].name if suggestion is not None else None))
-        if index is None:
-            if unknown:
-                continue
-            if label not in extras:
-                extras[label] = len(grouped)
-                grouped.append([])
-            index = extras[label]
-        grouped[index].append(row)
+        if index is not None:
+            grouped[index].append(row)
+        elif not unknown:
+            extras[label].append(row)
 
     exercises = planned_exercises.copy() if extras else planned_exercises
-    for label, index in extras.items():
+    for label, rows in extras.items():
         code = parse_code(label, label, catalog) if label in catalog else None
-        exercises.append(Exercise(label, len(grouped[index]), code))
+        exercises.append(Exercise(label, len(rows), code))
+        grouped.append(rows)
 
     names = Counter(normalize(ex.name) for ex in exercises)
     comparable = [names[normalize(ex.name)] == 1 and not is_warmup(ex) for ex in exercises]
@@ -171,7 +168,7 @@ def review_workout(
     catalog = journal.catalog()
     data = _review_sets(log, plans, catalog)
     plan, exercises = data.plan, data.exercises
-    planned_exercises = plan[2] if plan else []
+    planned_exercise_count = len(plan[2]) if plan else 0
     day = date.fromisoformat(log["date"])
     increments = journal.weight_steps(plan[0].program) if plan else {}
     steps = {i: increments[ex.name] for i, ex in enumerate(exercises, 1) if ex.name in increments}
@@ -182,7 +179,7 @@ def review_workout(
     blocks = []
     matched = total = 0
     for i, (exercise, actual, rec) in enumerate(zip(exercises, data.grouped, advice, strict=True)):
-        planned = exercise.count if i < len(planned_exercises) else None
+        planned = exercise.count if i < planned_exercise_count else None
         if planned:
             total += planned
             matched += min(planned, len(actual))

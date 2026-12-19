@@ -39,7 +39,7 @@ def plateau(sessions: Sequence[ExerciseSession]) -> bool:
                 return False
             total += reps
         totals.append(total)
-    return max(totals[1:]) <= totals[0]
+    return max(totals) == totals[0]
 
 
 def record_days(sessions: Sequence[ExerciseSession]) -> set[date]:

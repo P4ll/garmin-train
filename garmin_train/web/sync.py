@@ -29,11 +29,12 @@ def register(app: Flask, root: Path, journal: WorkoutStore) -> None:
         else:
             end = today
             target = url_for("settings" if "start" in request.form else "home")
-        start = end - DEFAULT_LOOKBACK
         if "start" in request.form or "end" in request.form:
             start, end = parse_day(request.form.get("start", "")), parse_day(request.form.get("end", ""))
             if not start <= end <= today:
                 raise ValueError("Выбери период от первой даты до последней, не позже сегодняшнего дня.")
+        else:
+            start = end - DEFAULT_LOOKBACK
         if not sync_lock.acquire(blocking=False):
             if auto:
                 return "", 204

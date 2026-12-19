@@ -188,6 +188,7 @@
   </section>
 
   <section id="workout" class="workout" aria-labelledby="workout-title">
+    {% set can_train = not editing and focus and focus.activity_id is none and focus.day >= today and not coach_error %}
     <header class="workout-heading">
       <div class="workout-meta">
         <p class="eyebrow">{{ 'Выбранная тренировка' if requested else 'Следующая тренировка' }}</p>
@@ -196,7 +197,7 @@
       <h2 id="workout-title">{{ title or ('План нагрузки' if focus else 'Нет предстоящих занятий') }}</h2>
       {% if editing %}<p>После сохранения недели нагрузка пересчитается по выбранным программам.</p>
       {% elif focus_proposed %}<p>Предварительный расчёт · неделя ещё не подтверждена</p>{% endif %}
-      {% if not editing and focus and focus.activity_id is none and focus.day >= today and not coach_error %}
+      {% if can_train %}
         <a class="button primary workout-gym-link" href="{{ url_for('gym', day=focus.day) }}">Открыть в зале <span aria-hidden="true">→</span></a>
       {% endif %}
     </header>
@@ -212,15 +213,16 @@
           {% for exercise in recommendations %}
             <tr>
               {% set planned = targets.get(loop.index0) %}
+              {% set rep_range = exercise.rep_range|join('–') if exercise.rep_range else '—' %}
               <th scope="row"><span>{{ exercise.name }}</span>
                 {% if workout.exercises[loop.index0].measurements %}<small>Цели программы имеют приоритет.</small>{% endif %}
               </th>
               <td>{{ exercise.sets }}</td>
               {% if planned %}
-                <td>{% for reps, _ in planned %}{{ reps if reps is not none else (exercise.rep_range|join('–') if exercise.rep_range else '—') }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+                <td>{% for reps, _ in planned %}{{ reps if reps is not none else rep_range }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
                 <td class="weight">{% for _, weight in planned %}{{ weight|display_weight if weight is not none else '—' }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
               {% else %}
-                <td>{% if exercise.rep_range %}{{ exercise.rep_range[0] }}–{{ exercise.rep_range[1] }}{% else %}—{% endif %}</td>
+                <td>{{ rep_range }}</td>
                 <td class="weight">{{ exercise.weight_kg|display_weight if exercise.weight_kg is not none else '—' }}</td>
               {% endif %}
             </tr>
@@ -236,7 +238,7 @@
           {% endfor %}
         </dl>
       </section>
-      {% if not editing and focus.activity_id is none and focus.day >= today %}
+      {% if can_train %}
         <details class="step-settings">
           <summary>Настроить шаги веса</summary>
           <form method="post" action="{{ url_for('save_steps') }}" class="steps-form">

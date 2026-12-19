@@ -147,11 +147,12 @@ def coach_workout(root: Path, program: str | None, increments: tuple[str, ...], 
     lines = []
     for number, (planned, exercise) in enumerate(workout.pairs(), 1):
         reps = f"{exercise.rep_range[0]}–{exercise.rep_range[1]}" if exercise.rep_range else "—"
-        weight = f"{exercise.weight_kg:g} kg" if exercise.weight_kg is not None else "—"
         if planned.measurements or exercise.set_weights:
             targets = coach.set_targets(planned, exercise)
             reps = " / ".join(str(n) if n is not None else reps for n, _ in targets)
             weight = " / ".join(f"{kg:g} kg" if kg is not None else "—" for _, kg in targets)
+        else:
+            weight = f"{exercise.weight_kg:g} kg" if exercise.weight_kg is not None else "—"
         line = tr(
             "{number}. {name} | sets: {sets} | reps: {reps} | weight: {weight} | {reason}",
             number=number,
