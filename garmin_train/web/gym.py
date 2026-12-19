@@ -59,7 +59,8 @@ def register(app: Flask, root: Path, calendar: Schedule, journal: TrainingHistor
             html = render_template(
                 "gym_offline.html",
                 **context,
-                css=(static / "training.css").read_text(encoding="utf-8"),
+                offline=True,
+                css="\n".join((static / name).read_text(encoding="utf-8") for name in ("training.css", "gym.css")),
                 script=(static / "gym.js").read_text(encoding="utf-8"),
             )
             return Response(html, headers={"Content-Disposition": f'attachment; filename="gym-{day}.html"'})

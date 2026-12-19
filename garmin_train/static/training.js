@@ -1,3 +1,15 @@
+const question = document.getElementById('chat-question');
+const examples = document.querySelector('.chat-examples');
+if (examples && question) {
+  examples.hidden = false;
+  examples.addEventListener('click', ({ target }) => {
+    if (!target.matches('button')) return;
+    question.value = target.textContent;
+    question.focus();
+  });
+  question.addEventListener('input', () => { examples.hidden = Boolean(question.value); });
+}
+
 const draftPrefix = (activity) => `garmin-train:editor:${activity}:`;
 const savedActivity = document.querySelector('[data-saved-activity]')?.dataset.savedActivity;
 if (savedActivity) {
@@ -132,7 +144,28 @@ function setupEditor(form) {
     form.querySelector('[data-filter-empty]').hidden = !filter.checked || doubtful > 0;
   }
 
+  function change(field) {
+    const before = field.dataset.before;
+    let after = field.value.trim();
+    if (field.name.startsWith('exercise-')) {
+      if (program) {
+        if (!after || after === '0') return;
+        after = field.selectedOptions[0].textContent.trim();
+      } else if (!after || before.endsWith(` · ${after.toUpperCase()}`)) return;
+    } else {
+      if (after === '.') return;
+      if (after === '-') after = '';
+      const numeric = field.name.startsWith('reps-') ? /^\d+$/ : /^\d+(?:[.,]\d+)?$/;
+      if (before && numeric.test(after) && Number(after.replace(',', '.')) === Number(before)) return;
+    }
+    if (after !== before) return `${before || '—'} → ${after || '—'}`;
+  }
+  function highlightChanges() {
+    for (const field of fields) field.classList.toggle('changed', Boolean(change(field)));
+  }
+
   function storeDraft() {
+    highlightChanges();
     const values = Object.fromEntries(fields.filter((field) => field.value !== field.dataset.default)
       .map((field) => [field.name, field.value]));
     try {
@@ -166,6 +199,7 @@ function setupEditor(form) {
     } catch {
       tellDraft('Не удалось загрузить черновик из этого браузера.');
     }
+    highlightChanges();
   }
   filterRows();
   filter.addEventListener('change', filterRows);
@@ -230,20 +264,10 @@ function setupEditor(form) {
     for (const row of rows) {
       const edits = [];
       setFields(row).forEach((field, i) => {
-        const before = field.dataset.before;
-        let after = field.value.trim();
-        if (i === 0) {
-          after = program ? (after === '0' ? before : field.selectedOptions[0].textContent.trim()) : after || before;
-          if (after === before || (!program && before.endsWith(` · ${after.toUpperCase()}`))) return;
-        } else {
-          if (after === '.') return;
-          if (after === '-') after = '';
-          const numeric = i === 1 ? /^\d+$/ : /^\d+(?:[.,]\d+)?$/;
-          if (after === before || (before && numeric.test(after) &&
-              Number(after.replace(',', '.')) === Number(before))) return;
-        }
+        const difference = change(field);
+        if (!difference) return;
         const line = document.createElement('li');
-        line.textContent = `${labels[i]}: ${before || '—'} → ${after || '—'}`;
+        line.textContent = `${labels[i]}: ${difference}`;
         edits.push(line);
       });
       if (edits.length) {

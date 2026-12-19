@@ -2,14 +2,15 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from functools import cache
 from typing import cast
 
 from garmin_train.application.ports import TrainingHistory
-from garmin_train.domain import coach, matching, trends
+from garmin_train.domain import coach, matching, progress, trends
 from garmin_train.domain.activity import kg
-from garmin_train.domain.catalog import Catalog, normalize, parse_code
+from garmin_train.domain.catalog import Catalog, ExerciseCode, normalize, parse_code
 from garmin_train.domain.plan import Slot
-from garmin_train.domain.programs import Exercise, program_name
+from garmin_train.domain.programs import Exercise, is_warmup, program_name
 from garmin_train.domain.workout import WorkoutLog, WorkoutSet
 
 type ReviewPlan = tuple[Slot, str, list[Exercise], bool]
@@ -76,15 +77,17 @@ def _volume_change(current: float | None, previous: WorkoutLog) -> float | None:
     return round((current / baseline - 1) * 100, 1)
 
 
-def review_workout(
-    log: WorkoutLog,
-    history: Sequence[WorkoutLog],
-    plans: list[ReviewPlan],
-    journal: TrainingHistory,
-    efforts: dict[tuple[int, int], float],
-) -> Review:
-    """History is newest first, through the activity's local day, including the activity."""
-    catalog = journal.catalog()
+@dataclass(frozen=True)
+class _ReviewSets:
+    plan: ReviewPlan | None
+    exercises: list[Exercise]
+    grouped: list[list[WorkoutSet]]
+    comparable: list[bool]
+    check: list[tuple[WorkoutSet, str | None]]
+    reordered: bool
+
+
+def _review_sets(log: WorkoutLog, plans: list[ReviewPlan], catalog: Catalog) -> _ReviewSets:
     plan = select_plan(log, plans, catalog)
     planned_exercises = plan[2] if plan else []
     alignment = matching.align(log, planned_exercises, catalog) if planned_exercises else None
@@ -112,6 +115,63 @@ def review_workout(
         code = parse_code(label, label, catalog) if label in catalog else None
         exercises.append(Exercise(label, len(grouped[index]), code))
 
+    names = Counter(normalize(ex.name) for ex in exercises)
+    comparable = [names[normalize(ex.name)] == 1 and not is_warmup(ex) for ex in exercises]
+    return _ReviewSets(plan, exercises, grouped, comparable, check, bool(alignment and alignment.reordered))
+
+
+@dataclass(frozen=True)
+class WorkoutSummary:
+    volume: float | None
+    partial: bool
+    records: int
+    problems: int
+
+
+def summarize_workouts(
+    logs: Sequence[WorkoutLog],
+    history: Sequence[WorkoutLog],
+    plans: dict[int, list[ReviewPlan]],
+    catalog: Catalog,
+) -> dict[int, WorkoutSummary]:
+    @cache
+    def records(name: str, code: ExerciseCode | None) -> set[date] | None:
+        try:
+            sessions = progress.exercise_sessions(
+                history, name, catalog=catalog, start=date.min, end=date.max, code=code
+            )
+        except ValueError:
+            # A later ambiguous name must not invalidate an earlier workout.
+            return None
+        return trends.record_days(sessions)
+
+    summaries = {}
+    for log in logs:
+        ident = log["activity_id"]
+        data = _review_sets(log, plans.get(ident, []), catalog)
+        day = date.fromisoformat(log["date"])
+        count = 0
+        for exercise, comparable in zip(data.exercises, data.comparable, strict=True):
+            if comparable:
+                days = records(exercise.name, exercise.code)
+                count += day in days if days is not None else trends.trend(log, history, exercise, catalog).record
+        volume, partial = trends.volume(log)
+        summaries[ident] = WorkoutSummary(volume, partial, count, len(data.check))
+    return summaries
+
+
+def review_workout(
+    log: WorkoutLog,
+    history: Sequence[WorkoutLog],
+    plans: list[ReviewPlan],
+    journal: TrainingHistory,
+    efforts: dict[tuple[int, int], float],
+) -> Review:
+    """History is newest first, through the activity's local day, including the activity."""
+    catalog = journal.catalog()
+    data = _review_sets(log, plans, catalog)
+    plan, exercises = data.plan, data.exercises
+    planned_exercises = plan[2] if plan else []
     day = date.fromisoformat(log["date"])
     increments = journal.weight_steps(plan[0].program) if plan else {}
     steps = {i: increments[ex.name] for i, ex in enumerate(exercises, 1) if ex.name in increments}
@@ -121,8 +181,7 @@ def review_workout(
     )
     blocks = []
     matched = total = 0
-    names = Counter(normalize(ex.name) for ex in exercises)
-    for i, (exercise, actual, rec) in enumerate(zip(exercises, grouped, advice, strict=True)):
+    for i, (exercise, actual, rec) in enumerate(zip(exercises, data.grouped, advice, strict=True)):
         planned = exercise.count if i < len(planned_exercises) else None
         if planned:
             total += planned
@@ -138,7 +197,7 @@ def review_workout(
         ]
         stats = (
             trends.trend(log, history, exercise, catalog)
-            if names[normalize(exercise.name)] == 1
+            if data.comparable[i]
             else trends.Trend(None, False, False)
         )
         name = catalog.get(exercise.name, {}).get("name_ru") or exercise.name
@@ -167,8 +226,8 @@ def review_workout(
         blocks,
         matched,
         total,
-        bool(alignment and alignment.reordered),
-        check,
+        data.reordered,
+        data.check,
         volume,
         partial,
         change,

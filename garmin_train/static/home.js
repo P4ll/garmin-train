@@ -12,7 +12,7 @@ if ('Notification' in window && window.isSecureContext && Notification.permissio
     if (!due && !review) return;
     const key = [new Date().toDateString(), !!due, review?.querySelector('a').pathname].join(':');
     if (localStorage.getItem('last-reminder') === key) return;
-    const body = [due && 'Сегодня тренировка по плану.', review && 'Есть подходы без названия.'].filter(Boolean).join(' ');
+    const body = [due && 'Сегодня тренировка по плану.', review && 'Есть подходы для проверки.'].filter(Boolean).join(' ');
     try {
       new Notification('garmin-train', { body, tag: 'daily' });
       localStorage.setItem('last-reminder', key);

@@ -1,0 +1,18 @@
+{% macro icon(name, size=20) -%}
+{% set paths = {
+  'today': 'M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
+  'calendar': 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m3 0h1M7 17h1m4 0h1',
+  'journal': 'M6 3h14v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM4 19a2 2 0 0 1 2-2h14M8 8h8m-8 4h5',
+  'progress': 'M3 18l6-7 4 3 8-9m-6 0h6v6',
+  'programs': 'M2 12h20M4 8v8m16-8v8M7 5v14M17 5v14',
+  'coach': 'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5ZM19 2v4m-2-2h4',
+  'settings': 'M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm6 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  'more': 'M4 12h.1m7.9 0h.1m7.9 0h.1',
+  'watch': 'M8 5l1-3h6l1 3M8 19l1 3h6l1-3M9 5h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4Zm3 4v3l2 1',
+  'sync': 'M3 4v6h6m12 10v-6h-6M3 10a9 9 0 0 1 16-4m2 8a9 9 0 0 1-16 4',
+  'arrow': 'M4 12h16m-6-6 6 6-6 6',
+  'check': 'm4 12 5 5L20 6',
+  'play': 'M6 4l13 8-13 8Z'
+} %}
+<svg aria-hidden="true" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="{{ 'currentColor' if name == 'play' else 'none' }}" stroke="currentColor" stroke-width="{{ 3.5 if name == 'more' else 1.8 }}" stroke-linecap="round" stroke-linejoin="round"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}

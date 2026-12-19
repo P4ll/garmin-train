@@ -5,23 +5,29 @@
 {% endblock %}
 
 {% block content %}
-<header class="page-heading month-heading">
+<header class="page-heading">
   <div>
-    <p class="eyebrow">Тренировочный календарь · Месяц</p>
+    <p class="eyebrow">Календарь</p>
     <h1 id="month-title">{{ title }}</h1>
   </div>
-  <nav class="month-nav" aria-label="Навигация по месяцам">
-    {% if previous %}<a class="button secondary" href="{{ url_for('month', month=previous) }}" aria-label="Предыдущий месяц">←</a>{% endif %}
-    <a class="button secondary" href="{{ url_for('month') }}">Текущий месяц</a>
-    {% if following %}<a class="button secondary" href="{{ url_for('month', month=following) }}" aria-label="Следующий месяц">→</a>{% endif %}
-    <a class="button secondary" href="{{ url_for('index', week=week) }}">Неделя</a>
+  <nav class="calendar-views" aria-label="Вид календаря">
+    <a href="{{ url_for('index', week=week) }}">Неделя</a>
+    <span aria-current="page">Месяц</span>
   </nav>
 </header>
-<ul class="month-legend" aria-label="Обозначения">
-  <li><span class="month-mark plan" aria-hidden="true">П</span> План</li>
-  <li><span class="month-mark done" aria-hidden="true">✓</span> Выполнено</li>
-  <li><span class="month-mark fact" aria-hidden="true">Ф</span> Факт</li>
-</ul>
+<div class="calendar month">
+  <header class="calendar-heading">
+    <ul class="month-legend" aria-label="Обозначения">
+      <li><span class="month-mark plan" aria-hidden="true">П</span> План</li>
+      <li><span class="month-mark done" aria-hidden="true">✓</span> Выполнено</li>
+      <li><span class="month-mark fact" aria-hidden="true">Ф</span> Факт</li>
+    </ul>
+    <nav class="week-nav" aria-label="Навигация по месяцам">
+      {% if previous %}<a href="{{ url_for('month', month=previous) }}" aria-label="Предыдущий месяц">←</a>{% endif %}
+      <a class="today-link" href="{{ url_for('month') }}">Текущий месяц</a>
+      {% if following %}<a href="{{ url_for('month', month=following) }}" aria-label="Следующий месяц">→</a>{% endif %}
+    </nav>
+  </header>
 <table class="month-grid" aria-labelledby="month-title">
   <thead>
     <tr>
@@ -68,6 +74,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 <p class="month-note">
   {% if not scheduled and not recorded %}На этот месяц пока нет подтверждённого плана и записей Garmin. {% endif %}
   Выбери день, чтобы открыть его неделю и изменить план.

@@ -18,11 +18,14 @@ Open [127.0.0.1:8765](http://127.0.0.1:8765/) and sign in to Garmin in Settings.
 
 ## Using the web app
 
-- Home shows the next workout and recent records. Opening it refreshes the past 14 days at most every 15 minutes. Change this or import a different period in Settings. Browser reminders are opt-in and checked on the home page.
+- Today shows the next workout and coaching advice, or a review after today's workout is imported. It also highlights the daily maximum weight for a frequent exercise over the past 90 days. On mobile, find Programs, Chat and Settings under More.
+- Opening Today refreshes the past 14 days at most every 15 minutes. Change this or import a different period in Settings. Browser reminders are opt-in and checked on the home page.
 - Browse workouts offline in Journal. Filter by dates or exercise, open a workout, and select an exercise to see its progress. Review edits before saving them to Garmin. To undo an edit, open Settings and select its backup.
+- Open a workout in Journal and choose Rename. Saving only in the journal works offline and keeps the name across imports. To rename the Garmin activity too, review its current and new names and confirm. This does not rename the planned program.
 - After sync, open a workout from Home or Journal for a local review. It compares recorded sets with the linked plan or suggests a match within seven days. Confirm the link yourself. New plans retain the program targets from week confirmation; older entries use the current template. A record means a better set by weight, then reps, compared with earlier days. Coaching suggestions do not change the program.
 - Create or copy a program in Programs or start from a recorded workout. Set per-set targets and rest, then schedule it in Calendar. Moving and unlinking sessions only affect the local plan.
-- Open a session for the gym view and rest timer. Download a self-contained HTML copy for your phone and transfer it privately. The file includes previous results. For full access, use SSH local forwarding as described in Settings; never expose the unauthenticated server directly to the network.
+- Mark a set complete to advance and start the rest timer. Shorten, extend or skip the rest. These marks reset on reload and are never sent to Garmin. Record the actual workout on your watch.
+- Download a self-contained HTML copy for your phone and transfer it privately. The file includes previous results. For full access, use SSH local forwarding as described in Settings; never expose the unauthenticated server directly to the network.
 - Sending a program creates a new Garmin Connect workout and requests delivery to the last synced device. Confirm only once and sync the watch. Check the Connect library before retrying an interrupted upload.
 - Sign in to ChatGPT from Settings. Chat history is stored locally. The SQLite download contains the journal, calendar and conversations, not tokens, program files or edit backups.
 

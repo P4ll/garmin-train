@@ -1,33 +1,139 @@
-<section class="coach-chat" data-player>
-  <header class="page-heading"><div><p class="eyebrow">{{ day.strftime('%d.%m') }} · {{ 'План' if confirmed else 'Предложение' }}</p><h1>{{ title }}</h1></div></header>
-  {% for block in blocks %}
-    {% set ex = block.exercise %}
-    <article class="workout settings-panel" data-exercise data-rest="{{ ex.rest_seconds if ex.rest_seconds is not none else 90 }}">
-      <p class="eyebrow">Упражнение {{ loop.index }} из {{ blocks|length }}</p>
-      <h2>{{ ex.name }}</h2>
-      <div data-original>
-        <table class="prescription"><thead><tr><th>Подход</th><th>Повторы</th><th>{{ weight_unit }}</th></tr></thead>
-          <tbody>{% for reps, weight in block.targets %}
-            <tr><th>{{ loop.index }}</th><td>{{ reps if reps is not none else (block.rec.rep_range|join('–') if block.rec.rep_range else '—') }}</td><td class="weight">{{ weight|display_weight if weight is not none else '—' }}</td></tr>
-          {% endfor %}</tbody>
-        </table>
-        {% if block.last %}<p>В прошлый раз · {{ block.last.day.strftime('%d.%m') }}<br>
-          {% for reps, weight in block.last.measurements %}{{ reps or '—' }} × {{ weight|display_weight if weight is not none else '—' }} {{ weight_unit }}{{ ' · ' if not loop.last }}{% endfor %}</p>{% endif %}
-        {% if ex.measurements %}<p>Цели заданы в программе. Они имеют приоритет над советом тренера.</p>{% endif %}
-        <p>{{ block.rec.reason }}</p>
-      </div>
-      <p data-substitute hidden>Временная замена. Подбери комфортную нагрузку заново.</p>
-      <details><summary>Заменить на сегодня</summary>
-        <label>Другое упражнение<input type="text" maxlength="160" data-alternative placeholder="Очисти, чтобы вернуть план"></label>
-      </details>
-      {% if not loop.last %}<p>Далее: <strong>{{ blocks[loop.index].exercise.name }}</strong></p>{% endif %}
-    </article>
-  {% endfor %}
-  <div data-gym-controls hidden>
-    <div class="recent-heading"><button type="button" class="button secondary" data-back>Назад</button><button type="button" class="button primary" data-next>Далее</button></div>
-    <div class="calendar settings-panel">
-      <h2><output data-time>Отдых</output></h2>
-      <div class="settings-row"><label>Секунды<input type="number" min="1" required data-seconds></label><button class="button secondary" type="button" data-timer>Начать отдых</button></div>
+<section class="gym" data-player>
+  <header class="gym-header">
+    {% if not offline %}
+      <a class="gym-exit" href="{{ url_for('home') }}" aria-label="На главную">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+      </a>
+    {% endif %}
+    <div class="gym-title">
+      <p>{{ day.strftime('%d.%m') }} · {{ 'План' if confirmed else 'Предложение' }}{% if offline %} · Без сети{% endif %}</p>
+      <h1>{{ title }}</h1>
     </div>
+    <label class="gym-picker" data-js hidden>
+      <span data-position></span> / {{ blocks|length }}
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      <select aria-label="Перейти к упражнению" data-jump>
+        {% for block in blocks %}<option>{{ loop.index }}. {{ block.exercise.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="gym-track" data-track aria-hidden="true" data-js hidden>
+      {% for block in blocks %}<span></span>{% endfor %}
+    </div>
+  </header>
+
+  <div class="gym-stage">
+    <div data-work>
+      {% for block in blocks %}
+        {% set ex = block.exercise %}
+        {% set rest = ex.rest_seconds if ex.rest_seconds is not none else 90 %}
+        {% set previous = block.last.measurements if block.last else () %}
+        {% set rep_range = block.rec.rep_range|join('–') if block.rec.rep_range else none %}
+        <article data-exercise data-rest="{{ rest }}" data-number="{{ loop.index }}">
+          <p class="eyebrow" data-label>Упражнение {{ loop.index }} из {{ blocks|length }}</p>
+          <h2 tabindex="-1">{{ ex.name }}</h2>
+          <noscript><p>{{ 'Отдых: ' ~ rest ~ ' с' if rest else 'Без отдыха' }}</p></noscript>
+          <div data-original>
+            {% for reps, weight in block.targets %}
+              {% set count = reps if reps is not none else rep_range %}
+              {% set last_weight = previous[loop.index0][1] if loop.index <= previous|length else none %}
+              <div class="gym-goal" data-goal hidden>
+                <p class="gym-load">
+                  {% if weight is not none %}<span><b>{{ weight|display_weight }}</b> {{ weight_unit }}</span>{% endif %}
+                  {% if weight is not none and count is not none %}<span class="gym-times">×</span>{% endif %}
+                  {% if count is not none %}<span><b>{{ count }}</b> повт.</span>{% endif %}
+                  {% if weight is none and count is none %}<strong>Без заданной нагрузки</strong>{% endif %}
+                </p>
+                {% if weight is not none and last_weight is not none %}
+                  <p class="gym-change">{% if weight == last_weight %}Вес как в прошлый раз{% else %}{{ '+' if weight > last_weight }}{{ (weight - last_weight)|display_weight }} {{ weight_unit }} к прошлой тренировке{% endif %}</p>
+                {% elif weight is none and count is not none %}<p>Вес не задан</p>{% endif %}
+              </div>
+            {% endfor %}
+            <table class="gym-sets" aria-label="Вес ({{ weight_unit }}) × повторы">
+              <thead><tr>
+                <th scope="col">№</th>
+                <th scope="col">Прошлый раз{% if block.last %} · {{ block.last.day.strftime('%d.%m') }}{% endif %}</th>
+                <th scope="col">План, {{ weight_unit }} × повт.</th>
+              </tr></thead>
+              <tbody>
+                {% for i in range([block.targets|length, previous|length]|max) %}
+                  <tr{% if i < block.targets|length %} data-set{% endif %}>
+                    <th scope="row">{{ loop.index }}</th>
+                    <td>{% if i < previous|length %}
+                      {% set prev_reps, prev_weight = previous[i] %}
+                      {{ prev_weight|display_weight if prev_weight is not none else '—' }} × {{ prev_reps if prev_reps is not none else '—' }}
+                    {% else %}—{% endif %}</td>
+                    <td>{% if i < block.targets|length %}
+                      {% set reps, weight = block.targets[i] %}
+                      {{ weight|display_weight if weight is not none else '—' }} × {{ reps if reps is not none else rep_range or '—' }}
+                    {% else %}—{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <p class="gym-substitute" data-substitute hidden>Временная замена. Подбери комфортную нагрузку заново.</p>
+          <div class="gym-tools">
+            <details data-original>
+              <summary>Почему такой план</summary>
+              {% if ex.measurements %}<p>Цели заданы в программе. Они имеют приоритет над советом тренера.</p>{% endif %}
+              <p>{{ block.rec.reason }}</p>
+            </details>
+            <details data-js hidden>
+              <summary>Заменить</summary>
+              <label>Вместо «{{ ex.name }}» на сегодня
+                <input type="text" autocomplete="off" maxlength="160" data-alternative placeholder="Название упражнения">
+              </label>
+              <p>Очисти поле, чтобы вернуть план.</p>
+            </details>
+          </div>
+        </article>
+      {% endfor %}
+      <div data-gym-controls data-js hidden>
+        <div class="gym-actions">
+          <button type="button" class="button secondary" aria-label="Назад на один подход" data-back>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+          </button>
+          <button type="button" class="button primary" data-complete>Подход выполнен</button>
+          <button type="button" class="button secondary" aria-label="Далее на один подход" data-next>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>
+          </button>
+        </div>
+        <p class="gym-next" data-next-name></p>
+        <div class="gym-manual">
+          <label>Отдых <input type="number" inputmode="numeric" min="0" required data-seconds> с</label>
+          <button class="button secondary" type="button" data-timer>Начать отдых</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="gym-rest" data-resting hidden>
+      <h2 class="eyebrow" tabindex="-1">Отдых</h2>
+      <div class="gym-dial">
+        <svg aria-hidden="true" viewBox="0 0 100 100">
+          <circle cx="50" cy="50" r="47"/>
+          <circle cx="50" cy="50" r="47" pathLength="100" stroke-dasharray="100" data-arc/>
+        </svg>
+        <span role="timer" data-time></span>
+        <span>из <span data-duration></span></span>
+      </div>
+      <div class="gym-adjust">
+        <button type="button" class="button secondary" data-adjust="-15">−15 с</button>
+        <button type="button" class="button secondary" data-adjust="15">+15 с</button>
+      </div>
+      <p data-upcoming></p>
+      <p class="gym-preview" data-preview></p>
+      <button type="button" class="button primary" data-skip>Пропустить отдых</button>
+    </section>
+
+    <section class="gym-finish" data-finish hidden>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
+      <h2 tabindex="-1"></h2>
+      <p data-total></p>
+      <p>Отметки остались только на этой странице. Сохрани тренировку на часах.</p>
+      <button type="button" class="button secondary" data-return>Вернуться к плану</button>
+      {% if not offline %}<a href="{{ url_for('home') }}" class="button primary">На главную</a>{% endif %}
+    </section>
   </div>
+  <p class="gym-hint" data-js hidden>Отметки управляют таймером и не записываются в Garmin.</p>
+  <p class="sr-only" role="status" data-status></p>
 </section>

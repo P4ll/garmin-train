@@ -3,6 +3,13 @@
 {%- endmacro %}
 <section aria-labelledby="review-title" class="workout-review">
   <h2 id="review-title">Разбор тренировки</h2>
+  <dl class="journal-metrics review-metrics">
+    <div><dt>{{ 'По плану' if review.total else 'Подходы' }}</dt><dd>{% if review.total %}{{ review.matched }} из {{ review.total }}{% else %}{{ log.sets|length }}{% endif %}</dd></div>
+    <div><dt>Объём</dt><dd>{% if review.volume is not none %}{{ review.volume|display_weight }} {{ weight_unit }}{% else %}—{% endif %}
+      {% if review.change is not none %}<small>{{ '%+.1f'|format(review.change)|replace('.', ',') }}% к прошлой</small>{% elif review.partial %}<small>Неполные данные</small>{% endif %}</dd></div>
+    <div><dt>Рекорды</dt><dd{% if review.records %} class="journal-record"{% endif %}>{{ review.records }}</dd></div>
+    <div><dt>Проверить</dt><dd{% if review.check %} class="journal-issue"{% endif %}>{{ review.check|length }}</dd></div>
+  </dl>
   {% if review.plan %}
     {% set slot, title, _, frozen = review.plan %}
     <div class="review-plan">
@@ -18,54 +25,74 @@
     </div>
     {% if not review.total %}<p class="journal-muted">Шаблон недоступен. Показаны только записанные подходы.</p>
     {% elif not frozen %}<p class="journal-muted">Исходный план не сохранился. Сравнение с текущей версией программы.</p>{% endif %}
-    {% if review.reordered %}<p>Порядок упражнений изменился.</p>{% endif %}
   {% else %}
     <p class="journal-muted">План не определён. Для сравнения <a href="{{ url_for('index', week=log.date) }}">свяжи запись с занятием в календаре</a>.</p>
   {% endif %}
-  <dl class="journal-metrics review-metrics">
-    <div><dt>{{ 'По плану' if review.total else 'Подходы' }}</dt><dd>{% if review.total %}{{ review.matched }} из {{ review.total }}{% else %}{{ log.sets|length }}{% endif %}</dd></div>
-    <div><dt>Объём</dt><dd>{% if review.volume is not none %}{{ review.volume|display_weight }} {{ weight_unit }}{% else %}—{% endif %}
-      {% if review.change is not none %}<small>{{ '%+.1f'|format(review.change)|replace('.', ',') }}% к прошлой</small>{% elif review.partial %}<small>Неполные данные</small>{% endif %}</dd></div>
-    <div><dt>Рекорды</dt><dd>{{ review.records }}</dd></div>
-  </dl>
   {% if review.previous %}
     <p class="journal-compare">Предыдущая с тем же названием: <a href="{{ url_for('workout_detail', activity_id=review.previous.activity_id) }}">{{ day_tag(review.previous.date) }}</a>.
       Подходов: {{ review.previous.sets|length }} тогда, {{ log.sets|length }} сейчас.</p>
   {% endif %}
-  {% if review.check %}
-    <aside class="notice review-check">
-      <strong>Проверить подходы · {{ review.check|length }}</strong>
-      {% for row, suggestion in review.check %}
-        <p>№ {{ row[0] }} · {{ row[1] if row[1] and row[1]|upper != 'UNKNOWN' else 'Нет метки Garmin' }}{% if not row[2] %} · нет повторов{% endif %}{% if suggestion %} — возможно, «{{ suggestion }}»{% endif %}</p>
+  {% if review.total %}
+    {% set differences %}
+      {% if review.reordered %}<li>Порядок упражнений изменился.</li>{% endif %}
+      {% for block in review.exercises %}
+        {% if block.deviations or block.rows|length != block.planned %}
+          <li><a href="#exercise-{{ loop.index }}">{{ block.name }}</a> ·
+            {% if not block.planned %}Вне плана.{% elif not block.rows %}Не выполнено.
+            {% elif block.rows|length != block.planned %}{{ 'Меньше подходов' if block.rows|length < block.planned else 'Больше подходов' }}: {{ block.rows|length }} из {{ block.planned }}.{% endif %}
+            {% if block.deviations %}Вес или повторы отличаются от плана: № {{ block.deviations|join(', ') }}.{% endif %}
+          </li>
+        {% endif %}
       {% endfor %}
+    {% endset %}
+    {% if differences|trim %}
+      <section class="review-callout"><h3>Отклонения от плана</h3><ul>{{ differences }}</ul></section>
+    {% endif %}
+  {% endif %}
+  {% if review.check %}
+    <aside class="review-callout">
+      <h3>Проверить подходы · {{ review.check|length }}</h3>
+      <ul>
+        {% for row, suggestion in review.check %}
+          <li>№ {{ row[0] }} · {{ row[1] if row[1] and row[1]|upper != 'UNKNOWN' else 'Нет метки Garmin' }}{% if not row[2] %} · нет повторов{% endif %}{% if suggestion %} — возможно, «{{ suggestion }}»{% endif %}</li>
+        {% endfor %}
+      </ul>
       <p><a href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">Проверить в редакторе</a> · В Garmin ничего не изменится до сохранения.</p>
     </aside>
   {% endif %}
   {% if review.exercises %}
-    <p class="eyebrow">Повторы × вес, {{ weight_unit }}</p>
-    {% for block in review.exercises %}
-      <section class="review-block">
-        <header>
-          <h3>{{ block.name }}</h3>
-          {% if block.trend.record %}<strong>Личный рекорд</strong>{% elif block.trend.plateau %}<strong>Без прогресса 4 занятия</strong>{% endif %}
-          {% if block.planned and block.rows|length != block.planned %}
-            <span>{{ 'Не выполнено' if not block.rows else 'Меньше подходов' if block.rows|length < block.planned else 'Больше подходов' }}</span>
-          {% elif review.total and not block.planned %}<span>Вне плана</span>{% endif %}
-        </header>
-        <dl>
-          {% if block.planned %}
-            <dt>План</dt><dd>{% if block.targets %}{% for reps, weight in block.targets %}{{ measure(reps, weight) }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}Подходов: {{ block.planned }}{% endif %}</dd>
+    <div class="review-heading">
+      <h2>Упражнения</h2>
+      <p class="journal-muted">Повторы × вес, {{ weight_unit }}</p>
+    </div>
+    <div class="review-exercises">
+      {% for block in review.exercises %}
+        <section class="review-block" id="exercise-{{ loop.index }}">
+          <header>
+            <h3>{{ block.name }}</h3>
+            {% if block.trend.record %}<strong class="journal-record">Личный рекорд</strong>{% elif block.trend.plateau %}<strong class="journal-issue">Без прогресса 4 занятия</strong>{% endif %}
+            {% set name = block.rows[0][1] if block.rows else block.name %}
+            {% if name %}{{ progress_link(name, block.name) }}{% endif %}
+          </header>
+          {% if block.advice and block.advice.rep_range %}
+            {% set advice = block.advice %}
+            <div class="review-advice">
+              <b>Следующий раз{% if advice.weight_kg is not none %} · {{ advice.weight_kg|display_weight }} {{ weight_unit }}{% elif advice.set_weights %} · {{ advice.set_weights|map('display_weight')|join(' / ') }} {{ weight_unit }}{% endif %}</b>
+              <span>{{ advice.sets }} × {{ advice.rep_range[0] }}–{{ advice.rep_range[1] }} повт.</span>
+              <p>{{ advice.reason }}</p>
+            </div>
           {% endif %}
-          {% if block.trend.previous %}
-            <dt>{{ block.trend.previous.day.strftime('%d.%m') }}</dt><dd>{% for reps, weight in block.trend.previous.measurements %}{{ measure(reps, weight) }}{{ ' · ' if not loop.last }}{% endfor %}</dd>
-          {% endif %}
-          <dt>Факт</dt><dd><b>{% for row in block.rows %}{{ measure(row[2], row[3]) }}{{ ' · ' if not loop.last }}{% else %}—{% endfor %}</b></dd>
-        </dl>
-        {% if block.deviations %}<p>Вес или повторы отличаются от плана: № {{ block.deviations|join(', ') }}.</p>{% endif %}
-        {% if block.advice and block.advice.rep_range %}
-          <p class="review-advice"><b>Следующий раз{% if block.advice.weight_kg is not none %} · {{ block.advice.weight_kg|display_weight }} {{ weight_unit }}{% elif block.advice.set_weights %} · {{ block.advice.set_weights|map('display_weight')|join(' / ') }} {{ weight_unit }}{% endif %}.</b> {{ block.advice.reason }}</p>
-        {% endif %}
-      </section>
-    {% endfor %}
+          <dl>
+            <dt>Факт</dt><dd><b>{% for row in block.rows %}{{ measure(row[2], row[3]) }}{{ ' · ' if not loop.last }}{% else %}—{% endfor %}</b></dd>
+            {% if block.planned %}
+              <dt>План</dt><dd>{% if block.targets %}{% for reps, weight in block.targets %}{{ measure(reps, weight) }}{{ ' · ' if not loop.last }}{% endfor %}{% else %}Подходов: {{ block.planned }}{% endif %}</dd>
+            {% endif %}
+            {% if block.trend.previous %}
+              <dt>{{ block.trend.previous.day.strftime('%d.%m') }}</dt><dd>{% for reps, weight in block.trend.previous.measurements %}{{ measure(reps, weight) }}{{ ' · ' if not loop.last }}{% endfor %}</dd>
+            {% endif %}
+          </dl>
+        </section>
+      {% endfor %}
+    </div>
   {% endif %}
 </section>

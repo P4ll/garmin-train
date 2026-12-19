@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import Iterator, Sequence
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import groupby
 from pathlib import Path
@@ -196,17 +197,18 @@ def register(app: Flask, root: Path) -> None:
 
     @app.get("/programs")
     def programs_list() -> str:
-        def summaries(paths: dict[str, Path]) -> Iterator[tuple[str, str, int | None]]:
+        def summaries(paths: dict[str, Path]) -> Iterator[tuple[str, str, list[Exercise] | None]]:
             for filename, path in paths.items():
                 try:
                     name, exercises = load_counted_program(root, str(path))
                 except (OSError, ValueError):
                     yield filename, path.stem, None
                 else:
-                    yield filename, name, len(exercises)
+                    yield filename, name, exercises
 
         return render_template(
             "programs.html",
+            today=date.today(),
             user=summaries(user_programs(root)),
             builtins=summaries(files.program_template_paths()),
         )

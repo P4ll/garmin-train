@@ -4,7 +4,7 @@
 <section class="coach-chat" aria-labelledby="chat-title">
   <header class="page-heading">
     <div>
-      <p class="eyebrow">Тренировочный журнал</p>
+      <p class="eyebrow">ChatGPT</p>
       <h1 id="chat-title">Чат с тренером</h1>
     </div>
     <a class="back-link" href="{{ url_for('chat_history') }}">История чатов</a>
@@ -27,7 +27,13 @@
       {% endfor %}
     </ol>
   {% else %}
-    <p class="chat-example">Например: «Что я делал на последней тренировке?» или «Какие веса взять на следующую?»</p>
+    {% if not draft %}
+      <div class="chat-examples" hidden>
+        <button type="button" class="button secondary">Как прошла последняя тренировка?</button>
+        <button type="button" class="button secondary">Какие веса взять на следующую?</button>
+        <button type="button" class="button secondary">Где у меня остановился прогресс?</button>
+      </div>
+    {% endif %}
   {% endif %}
 
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}

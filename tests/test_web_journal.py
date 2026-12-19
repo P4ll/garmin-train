@@ -1,9 +1,13 @@
 import re
+from datetime import date
 from html import unescape
 from xml.etree import ElementTree
 
 import pytest
+from garmin_helpers import GarminReads
+from web_helpers import field
 
+from garmin_train.application import plan
 from garmin_train.repositories import files
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
@@ -22,6 +26,40 @@ def _workout_links(html):
 def _svg(html, metric):
     match = re.search(rf'<svg[^>]*aria-labelledby="{metric}-title"[^>]*>.*?</svg>', html, re.DOTALL)
     return ElementTree.fromstring(match.group()) if match else None
+
+
+def test_local_rename_survives_sync_without_changing_sets_or_plan(client, tmp_path, calendar):
+    day = date(2026, 12, 2)
+    api = GarminReads({11: {"exerciseSets": [
+        {"setType": "ACTIVE", "messageIndex": 0, "repetitionCount": 8, "weight": 45000},
+    ]}})
+    assert api.sync(tmp_path).with_sets == 1
+    plan.save_week(calendar, date(2026, 11, 30), {day: "back"})
+    plan.link_activity(calendar, day, 11)
+    before = files.read_workout(tmp_path, 11)
+    page = client.get("/workouts/11")
+    form = {"target": "journal", "name": "  Спина <вечер>  ", "original": field(page, "original")}
+    url = "/workouts/11/rename"
+    assert client.post(url, data=form).status_code == 403
+    form["csrf"] = field(page, "csrf")
+    saved = client.post(url, data=form, follow_redirects=True)
+    assert saved.status_code == 200 and "<h1>Спина &lt;вечер&gt;</h1>" in saved.text
+    assert client.post(url, data=form | {"name": "Старая вкладка"}).status_code == 409
+    assert api.sync(tmp_path).with_sets == 1
+    after = files.read_workout(tmp_path, 11)
+    assert after["sets"] == before["sets"] and after["program"] == "Спина <вечер>"
+    assert _workout_links(client.get("/journal?q=вечер").text) == [11]
+    assert calendar.scheduled_workouts(day, day)[day] == ("Спина", True)
+    assert "Спина &lt;вечер&gt;" in client.get("/calendar?week=2026-12-02").text
+
+
+@pytest.mark.parametrize("name", [" ", "День\nног", "x" * 161, "Жим\x00"])
+def test_invalid_rename_keeps_title(client, tmp_path, name):
+    _save(tmp_path, 12, "2026-12-02", "До")
+    page = client.get("/workouts/12")
+    form = {"csrf": field(page, "csrf"), "target": "journal", "original": "До", "name": name}
+    assert client.post("/workouts/12/rename", data=form).status_code == 400
+    assert files.read_workout(tmp_path, 12)["program"] == "До"
 
 
 def test_journal_empty_and_literal_casefolded_search_with_inclusive_pagination(client, tmp_path):
@@ -46,6 +84,27 @@ def test_journal_empty_and_literal_casefolded_search_with_inclusive_pagination(c
     assert _workout_links(client.get("/journal?q=спина").text) == [125]
     assert _workout_links(client.get("/journal?q=%25").text) == [124, *range(122, 103, -1)]
     assert "Тренировки не найдены" in client.get("/journal?q=ноги").text
+
+
+def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client, tmp_path, calendar):
+    day = date(2026, 11, 2)
+    template = tmp_path / "gym.txt"
+    template.write_text("# Зал\nМоя тяга — 1 подход\n", encoding="utf-8")
+    plan.save_week(calendar, day, {day: str(template)})
+    _save(tmp_path, 10, "2026-11-01", "Раньше", [[1, "Моя тяга", 8, 20, None]])
+    _save(tmp_path, 11, str(day), "Зал", [
+        [1, "Моя тяга", 7, 25, None], [2, "Другое", 4, 10, None], [3, "UNKNOWN", None, None, 30],
+    ])
+    plan.link_activity(calendar, day, 11)
+    _save(tmp_path, 12, "2026-11-03", "Позже", [[1, "Моя тяга", 10, 50, None]])
+
+    page = client.get("/journal?q=Зал").text
+    assert _workout_links(page) == [11]
+    assert "215 кг" in page and "Объём неполный" in page
+    assert "Рекорды: 1" in page and "Проверить: 2" in page
+
+    _save(tmp_path, 13, str(day), "В тот же день", [[1, "Моя тяга", 6, 20, None]])
+    assert "Рекорды: 1" not in client.get("/journal?q=Зал").text
 
 
 @pytest.mark.parametrize(("path", "params"), [
@@ -147,6 +206,18 @@ def test_progress_handles_unknown_metrics_and_formats_preferred_units(client, tm
     assert _svg(text, "weight").find("title").text.endswith("фунт.")
     assert len(_svg(text, "volume").findall("circle")) == 2
     assert _workout_links(text) == [102, 101]
+
+
+def test_progress_offers_recorded_variants_and_inspects_only_the_selected_one(client, tmp_path):
+    for ident, variant in [(11, "BARBELL_BENCH_PRESS"), (12, "DUMBBELL_BENCH_PRESS")]:
+        _save(tmp_path, ident, f"2026-11-{ident}", "Жим", [[1, "Мой особый жим", 4, 10, None]],
+              note_only=[], label_keys=[[1, None, "BENCH_PRESS", variant]])
+    response = client.get("/progress")
+    assert response.status_code == 200
+    assert 'value="BENCH_PRESS/BARBELL_BENCH_PRESS"' in response.text
+    assert 'value="BENCH_PRESS/DUMBBELL_BENCH_PRESS"' in response.text
+    assert _workout_links(response.text) == [12]
+    assert _svg(response.text, "volume").find("circle/title").text == "12.11.2026 · 40 кг"
 
 
 def test_progress_does_not_merge_ambiguous_exercises(client, tmp_path):

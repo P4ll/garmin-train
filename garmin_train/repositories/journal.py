@@ -86,6 +86,15 @@ class Journal:
     def save(self, activity_id: int, log: WorkoutLog | None) -> None:
         files.save_workout(self.root, activity_id, log)
 
+    def rename(self, activity_id: int, name: str, *, from_garmin: bool) -> None:
+        # A backup made before the rename must not silently restore the old name.
+        patch = {"program": name, "program_from_garmin": True if from_garmin else None, "revision": None}
+        with files.training_database(self.root) as db:
+            db.execute(
+                "UPDATE workouts SET details = json_patch(details, ?) WHERE activity_id = ?",
+                (json.dumps(patch), activity_id),
+            )
+
     def backup(
         self, activity_id: int, before: ActivityState, after: ActivityState, prior: WorkoutLog | None, revision: str
     ) -> Path:

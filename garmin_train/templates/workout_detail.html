@@ -7,19 +7,33 @@
     <div>
       <p class="eyebrow">Тренировка · {{ day_tag(log.date) }}</p>
       <h1>{{ log.program or 'Тренировка без названия' }}</h1>
+      <details class="rename-workout">
+        <summary>Переименовать</summary>
+        <form class="journal-filters" method="post" action="{{ url_for('rename_workout', activity_id=log.activity_id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="original" value="{{ log.program }}">
+          <label>Название тренировки
+            <input name="name" value="{{ log.program }}" maxlength="160" required>
+          </label>
+          <button type="submit" class="button primary" name="target" value="journal">Сохранить в журнале</button>
+          <button type="submit" class="button secondary" name="target" value="garmin">Изменить и в Garmin…</button>
+        </form>
+        <p class="journal-muted">Локальное название сохранится при синхронизации. Для записи в Garmin потребуется подтверждение.</p>
+        {% if log.revision %}<p class="journal-issue">После смены названия откат последней правки из старой резервной копии будет заблокирован.</p>{% endif %}
+      </details>
     </div>
   </header>
   <div class="journal-actions">
+    {% if effort_versions %}<a class="button primary" href="#workout-effort">Оценить подходы</a>{% endif %}
     <a class="button secondary" href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">Править в Garmin</a>
     <a class="button secondary" href="{{ request.script_root }}/programs/new?activity_id={{ log.activity_id }}">Создать программу</a>
-    {% if effort_versions %}<a class="button secondary" href="#workout-effort">Оценить подходы</a>{% endif %}
   </div>
   {% if review %}
     {% include 'workout_review.html' %}
     {% if effort_versions %}
-      <section class="workout-effort" id="workout-effort" aria-labelledby="effort-title">
-        <h2 id="effort-title">Усилие в подходах</h2>
-        <p class="journal-muted">Оцени рабочие подходы для умного тренера. RIR — сколько повторов оставалось в запасе; RPE 10 — без запаса. Оценки сохраняются только здесь, не в Garmin.</p>
+      <details class="workout-effort">
+        <summary>Усилие в подходах · {{ effort_versions|length }}</summary>
+        <p class="journal-muted" id="workout-effort">Оцени рабочие подходы для умного тренера. RIR — сколько повторов оставалось в запасе; RPE 10 — без запаса. Оценки сохраняются только здесь, не в Garmin.</p>
         <ul class="effort-list">
           {% for number, name, reps, weight, duration in log.sets if number in effort_versions %}
             {% set saved = efforts.get((log.activity_id, number)) %}
@@ -55,7 +69,7 @@
             </li>
           {% endfor %}
         </ul>
-      </section>
+      </details>
     {% endif %}
     <details class="workout-source">
       <summary>Исходные подходы · {{ log.sets|length }}</summary>
@@ -64,7 +78,7 @@
         <section class="journal-group" aria-labelledby="group-{{ loop.index }}">
           <header>
             <h2 id="group-{{ loop.index }}">{{ name or 'Упражнение без названия' }}</h2>
-            {% if name %}<a href="{{ url_for('progress_view', exercise=name) }}" aria-label="Прогресс: {{ name }}">Прогресс →</a>{% endif %}
+            {% if name %}{{ progress_link(name, name) }}{% endif %}
           </header>
           <table class="journal-sets" aria-labelledby="group-{{ loop.index }}">
             <thead><tr><th scope="col">Подход</th><th scope="col">Повторы</th><th scope="col">Вес, {{ weight_unit }}</th><th scope="col">Время, с</th></tr></thead>

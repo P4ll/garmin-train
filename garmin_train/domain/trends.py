@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -41,6 +42,19 @@ def plateau(sessions: Sequence[ExerciseSession]) -> bool:
     return max(totals[1:]) <= totals[0]
 
 
+def record_days(sessions: Sequence[ExerciseSession]) -> set[date]:
+    """A shared day sets a baseline but cannot award a record to an individual workout."""
+    counts = Counter(session.day for session in sessions)
+    records = set()
+    prior = None
+    for entry in exercise_progress(sessions):
+        if entry.best is not None and (prior is None or entry.best > prior):
+            if prior is not None and counts[entry.day] == 1:
+                records.add(entry.day)
+            prior = entry.best
+    return records
+
+
 def trend(log: WorkoutLog, history: Sequence[WorkoutLog], exercise: Exercise, catalog: Catalog) -> Trend:
     empty = Trend(None, False, False)
     if is_warmup(exercise):
@@ -66,10 +80,8 @@ def trend(log: WorkoutLog, history: Sequence[WorkoutLog], exercise: Exercise, ca
     previous = sessions[-1] if len(sessions) == 1 or sessions[-2].day != sessions[-1].day else None
     if current is None:
         return Trend(previous, False, False)
-    best = exercise_progress((current,))[0].best
-    prior = max((entry.best for entry in exercise_progress(sessions) if entry.best is not None), default=None)
-    record = best is not None and prior is not None and best > prior
     sessions.append(current)
+    record = day in record_days(sessions)
     return Trend(previous, record, not record and plateau(sessions))
 
 

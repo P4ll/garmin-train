@@ -2,6 +2,7 @@ import json
 import os
 import re
 import stat
+from datetime import date, timedelta
 
 import pytest
 from web_helpers import field
@@ -70,6 +71,21 @@ def saved_program(client, tmp_path):
     assert _save(client, client.get("/programs/new"), [_row()]).status_code == 303
     (filename, path), = user_programs(tmp_path).items()
     return f"/programs/{filename}/edit", path
+
+
+def test_library_previews_personal_exercises_and_schedules_by_filename(client, tmp_path):
+    saved = _save(client, client.get("/programs/new"), [_row("Жим <узкий>", pairs=(("8", "40"), ("6", "42")))])
+    library = client.get(saved.location)
+    assert "Жим &lt;узкий&gt;" in library.text
+    filename = field(library, "program")
+    day = date.today() + timedelta(days=7)
+
+    preview = client.get("/calendar", query_string={"week": day, "program": filename})
+
+    assert preview.status_code == 200
+    assert 'id="workout-title">Жим и тяга<' in preview.text
+    assert 'class="weight">40<br>42<' in preview.text
+    assert filename in user_programs(tmp_path)
 
 
 def test_stale_edit_keeps_newer_program_and_shows_draft(client, saved_program):

@@ -1,0 +1,32 @@
+{% extends 'journal_layout.html' %}
+{% block title %}Переименовать тренировку{% endblock %}
+{% block content %}
+<article class="journal-screen rename-preview">
+  <a class="back-link" href="{{ back_url }}">← К тренировке</a>
+  <header class="page-heading editor-heading">
+    <div>
+      <p class="eyebrow">{{ day_tag(log.date) }} · Garmin {{ log.activity_id }}</p>
+      <h1>Переименовать тренировку?</h1>
+    </div>
+  </header>
+  <section class="calendar settings-panel">
+    <p>Изменится только название этой записи в журнале и в Garmin Connect.</p>
+    <dl>
+      <dt>Сейчас в Garmin</dt><dd>{{ current or 'Без названия' }}</dd>
+      {% if log.program != current %}<dt>В журнале</dt><dd>{{ log.program or 'Без названия' }}</dd>{% endif %}
+      <dt>Новое название</dt><dd>{{ name }}</dd>
+    </dl>
+    <form method="post" data-loading="Переименование…">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="original" value="{{ log.program }}">
+      <input type="hidden" name="name" value="{{ name }}">
+      <input type="hidden" name="target" value="confirm">
+      <input type="hidden" name="version" value="{{ version }}">
+      <div class="settings-row">
+        <button class="button primary" type="submit">Подтвердить в Garmin</button>
+        <a class="button secondary" href="{{ back_url }}">Отмена</a>
+      </div>
+    </form>
+  </section>
+</article>
+{% endblock %}

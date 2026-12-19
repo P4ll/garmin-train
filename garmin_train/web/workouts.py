@@ -1,3 +1,5 @@
+from hashlib import sha256
+from json import dumps
 from pathlib import Path
 from secrets import compare_digest
 from sqlite3 import Error as SQLiteError
@@ -43,6 +45,62 @@ def register(app: Flask, root: Path, journal: Journal) -> None:
             ],
             "more": len(rows) > limit,
         }
+
+    @app.post("/workouts/<int:activity_id>/rename")
+    def rename_workout(activity_id: int) -> ResponseReturnValue:
+        if not valid_activity_id(activity_id):
+            abort(404)
+        back_url = url_for("workout_detail", activity_id=activity_id)
+
+        def error(message: str, status: int) -> tuple[str, int]:
+            return render_template("error.html", message=message, back_url=back_url), status
+
+        name = request.form.get("name", "").strip()
+        target = request.form.get("target")
+        if not name or len(name) > 160 or not name.isprintable():
+            return error("Укажи название тренировки одной строкой, до 160 символов.", 400)
+        if target not in ("journal", "garmin", "confirm"):
+            return error("Выбери, где изменить название тренировки.", 400)
+
+        with journal.lock(activity_id):
+            log = journal.read(activity_id)
+            if log is None:
+                abort(404)
+            original = log.get("program", "")
+            if original != request.form.get("original"):
+                return error("Название в журнале уже изменилось. Открой тренировку заново.", 409)
+            remote = target != "journal"
+            if remote:
+                try:
+                    garmin = connect_garmin(root)
+                    current = garmin.activity_name(activity_id)
+                except GARMIN_ERRORS:
+                    return error("Не удалось прочитать название в Garmin. Журнал не изменён.", 502)
+                version = sha256(dumps([activity_id, original, current, name]).encode()).hexdigest()
+                if target == "garmin":
+                    return render_template(
+                        "rename_workout.html", log=log, current=current, name=name, version=version, back_url=back_url,
+                    )
+                if version != request.form.get("version"):
+                    return error("Название изменилось после предпросмотра. Проверь тренировку заново.", 409)
+                if current != name:
+                    try:
+                        garmin.save_activity_name(activity_id, name)
+                        confirmed = garmin.activity_name(activity_id) == name
+                    except (*GARMIN_ERRORS, ValueError):
+                        confirmed = False
+                    if not confirmed:
+                        return error("Запись не подтверждена. Журнал не изменён. Проверь название в Garmin.", 502)
+            if original != name:
+                try:
+                    journal.rename(activity_id, name, from_garmin=remote)
+                except (OSError, SQLiteError):
+                    if remote:
+                        return error("Название в Garmin подтверждено, но журнал не обновлён. Повтори локально.", 503)
+                    raise
+
+        flash("Название подтверждено в Garmin и журнале." if remote else "Название сохранено в журнале.", "success")
+        return redirect(back_url, 303)
 
     @app.route("/workouts/<int:activity_id>/edit", methods=["GET", "POST"])
     def edit_activity(activity_id: int) -> ResponseReturnValue:

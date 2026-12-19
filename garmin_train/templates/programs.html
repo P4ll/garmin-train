@@ -3,20 +3,38 @@
 {% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='programs.css') }}">{% endblock %}
 {% macro listing(programs, editable) %}
   <ul class="programs-index">
-    {% for filename, name, size in programs %}
+    {% for filename, name, exercises in programs %}
       <li class="programs-index-row">
-        <div>
-          <strong>{{ name }}</strong>
-          <p class="programs-muted">{{ 'Упражнений: ' ~ size if size is not none else 'Не удалось прочитать программу' }}</p>
-        </div>
-        {% if size is not none %}
-          <div class="programs-actions">
+        <h3>{{ name }}</h3>
+        {% if exercises is none %}
+          <p class="programs-muted">Не удалось прочитать программу</p>
+        {% else %}
+          <p class="programs-muted">Упражнений: <b>{{ exercises|length }}</b> · Подходов: <b>{{ exercises|sum(attribute='count') }}</b></p>
+          <details class="programs-preview">
+            <summary>Состав программы</summary>
+            <ol>
+              {% for exercise in exercises %}
+                <li><span>{{ exercise.name }}</span><b>{{ exercise.count }} подх.</b></li>
+              {% endfor %}
+            </ol>
+          </details>
+          <p class="programs-sample">{{ exercises[:3]|map(attribute='name')|join(' · ') }}{% if exercises|length > 3 %}…{% endif %}</p>
+          <div class="programs-card-actions">
+            <details class="programs-schedule">
+              <summary class="button secondary" aria-label="В календарь: {{ name }}">В календарь <span aria-hidden="true">＋</span></summary>
+              <form action="{{ url_for('index') }}" method="get">
+                <input type="hidden" name="program" value="{{ filename }}">
+                <label>Дата тренировки
+                  <input type="date" name="week" value="{{ today }}" min="{{ today }}" max="9998-12-31" required>
+                </label>
+                <button class="button primary" type="submit">Открыть неделю</button>
+                <p class="programs-muted">Проверь и подтверди неделю в календаре.</p>
+              </form>
+            </details>
             {% if editable %}
-              <a class="button secondary" href="{{ url_for('program_edit', filename=filename) }}"
-                 aria-label="Редактировать: {{ name }}">Редактировать</a>
+              <a href="{{ url_for('program_edit', filename=filename) }}" aria-label="Редактировать: {{ name }}">Редактировать</a>
             {% endif %}
-            <a class="button secondary" href="{{ url_for('program_duplicate', filename=filename) }}"
-               aria-label="Дублировать: {{ name }}">Дублировать</a>
+            <a href="{{ url_for('program_duplicate', filename=filename) }}" aria-label="Дублировать: {{ name }}">Дублировать</a>
           </div>
         {% endif %}
       </li>
@@ -29,9 +47,8 @@
 <section class="programs-screen">
   <header class="page-heading programs-heading">
     <div>
-      <p class="eyebrow">План тренировок</p>
+      <p class="eyebrow">Библиотека тренировок</p>
       <h1>Программы</h1>
-      <p class="programs-muted">Собери тренировку и выбери её в календаре.</p>
     </div>
     <a class="button primary" href="{{ url_for('program_new') }}">Создать программу</a>
   </header>

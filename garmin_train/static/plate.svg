@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" fill="none">
+  <defs>
+    <linearGradient id="rim" x2=".75" y2="1">
+      <stop stop-color="#c0c5c7"/><stop offset=".16" stop-color="#626769"/><stop offset=".38" stop-color="#303237"/><stop offset=".64" stop-color="#16181a"/><stop offset="1" stop-color="#484b50"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".6" y2="1">
+      <stop stop-color="#4b5053"/><stop offset=".55" stop-color="#24282a"/><stop offset="1" stop-color="#141517"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1=".5" x2="1" y2=".3">
+      <stop stop-color="#575b5d"/><stop offset=".28" stop-color="#bec3c6"/><stop offset=".53" stop-color="#f6f8f8"/><stop offset=".8" stop-color="#6e7478"/><stop offset="1" stop-color="#ddd"/>
+    </linearGradient>
+    <path id="arc" d="M54 160a106 106 0 0 1 212 0"/>
+    <g id="plate">
+      <circle cx="160" cy="160" r="152" fill="url(#face)" stroke="url(#rim)" stroke-width="3"/>
+      <circle cx="160" cy="160" r="141" stroke="#181b1e" stroke-width="8"/>
+      <circle cx="160" cy="160" r="139" stroke="url(#rim)" stroke-width="2"/>
+      <circle cx="160" cy="160" r="129" stroke="#a8adb2" opacity=".48" stroke-width="5" stroke-dasharray="1.2 5.55"/>
+      <circle cx="160" cy="160" r="87" stroke="#151719" stroke-width="8"/>
+      <circle cx="160" cy="160" r="82" fill="#1d2022" stroke="url(#rim)" stroke-width="2"/>
+      <circle cx="160" cy="160" r="62" fill="url(#face)" stroke="url(#rim)" stroke-width="4"/>
+      <circle cx="160" cy="160" r="39" fill="url(#steel)" stroke="#141619" stroke-width="5"/>
+      <circle cx="160" cy="160" r="24" fill="#101113" stroke="url(#rim)" stroke-width="3"/>
+      <g font-family="Arial,sans-serif" font-weight="900" fill="#c0f64d" text-anchor="middle">
+        <text font-size="17" letter-spacing="5"><textPath href="#arc" startOffset="50%">GARMIN TRAIN</textPath></text>
+        <text font-size="17" letter-spacing="5" transform="rotate(180 160 160)"><textPath href="#arc" startOffset="50%">STRENGTH</textPath></text>
+      </g>
+      <path d="M44 147h21m-21 10h21m-21 10h21m190-20h21m-21 10h21m-21 10h21" stroke="#c0f64d" stroke-width="5"/>
+    </g>
+  </defs>
+  <g transform="translate(163 158) rotate(32) scale(.82 1) translate(-160 -160)">
+    <circle cx="186" cy="160" r="152" fill="url(#rim)" stroke="#151719" stroke-width="3"/>
+    <circle cx="177" cy="160" r="152" fill="url(#rim)" stroke="#c0f64d" stroke-width="3"/>
+    <use href="#plate" transform="rotate(-62 160 160)"/>
+  </g>
+</svg>

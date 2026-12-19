@@ -6,7 +6,7 @@
 <div class="workspace">
   <div>
     <section id="garmin" class="calendar settings-panel">
-      <h2>Garmin Connect</h2>
+      <h2>{{ icon('watch', 22) }} Garmin Connect</h2>
       <p>{{ 'Сессия сохранена' if connected else 'Нет сохранённой сессии' }}{% if status.success %} · Синхронизация: {{ status.success }} ({{ status.period }}){% endif %}</p>
       {% if status.error %}<p role="alert">{{ status.error }}</p>{% endif %}
       <details{% if not connected or mfa or status.error %} open{% endif %}>
@@ -31,14 +31,14 @@
       </form>
     </section>
     <section class="calendar settings-panel" id="chatgpt">
-      <h2>ChatGPT</h2><p>{{ 'Сессия сохранена' if chat_connected else 'Не подключён' }}. Вход откроется в браузере на компьютере.</p>
+      <h2>{{ icon('coach', 22) }} ChatGPT</h2><p>{{ 'Сессия сохранена' if chat_connected else 'Не подключён' }}. Вход откроется в браузере на компьютере.</p>
       <form method="post" action="{{ url_for('login_chatgpt') }}" data-loading="Ожидаем вход…">{{ csrf_input() }}
         <button type="submit" class="button secondary"><span>Войти в ChatGPT</span></button>
       </form>
     </section>
   </div>
   <div>
-    <section class="calendar settings-panel"><h2>Приложение</h2>
+    <section class="calendar settings-panel"><h2>{{ icon('settings', 22) }} Приложение</h2>
       <form method="post">{{ csrf_input() }}
         <label>Оформление<select name="theme">{% for key,name in [('auto','Как в системе'),('light','Светлое'),('dark','Тёмное')] %}<option value="{{ key }}"{% if key == theme %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
         <label><input type="checkbox" name="auto"{% if g.settings.get('auto', true) %} checked{% endif %}> При открытии главной обновлять последние 14 дней, не чаще раза в 15 минут</label>
@@ -46,7 +46,7 @@
         <button type="submit" class="button primary">Сохранить настройки</button>
       </form>
     </section>
-    <section class="calendar settings-panel"><h2>Расписание</h2>
+    <section class="calendar settings-panel"><h2>{{ icon('calendar', 22) }} Расписание</h2>
       <form method="post" action="{{ url_for('save_schedule') }}">{{ csrf_input() }}
         <fieldset><legend>Дни тренировок</legend>{% for day in weekdays %}<label><input type="checkbox" name="weekday" value="{{ day }}"{% if loop.index0 in days %} checked{% endif %}> {{ day_names[loop.index0] }}</label>{% endfor %}</fieldset>
         <fieldset><legend>Программы для предложений</legend>{% for ref, name in choices.items() %}<label><input type="checkbox" name="program" value="{{ ref }}"{% if ref in selected %} checked{% endif %}> {{ name }}</label>{% endfor %}</fieldset>
@@ -65,7 +65,7 @@
       <p><a href="/restore">Отменить правки в Garmin</a></p>
       <p>Копия SQLite содержит журнал, календарь и чаты. Токены и файлы программ в неё не входят.</p>
       <form method="post" action="{{ url_for('database_backup') }}">{{ csrf_input() }}<button class="button secondary" type="submit">Скачать копию базы</button></form>
-      {% if can_stop %}<form method="post" action="{{ url_for('stop') }}">{{ csrf_input() }}<button class="button secondary" type="submit">Остановить приложение</button></form>{% endif %}
+      {% if can_stop %}<form method="post" action="{{ url_for('stop') }}">{{ csrf_input() }}<button class="button secondary stop" type="submit">Остановить приложение</button></form>{% endif %}
     </section>
   </div>
 </div>

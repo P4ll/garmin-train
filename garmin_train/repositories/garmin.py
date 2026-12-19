@@ -127,6 +127,15 @@ class GarminRepository:
             raise ValueError(tr("Activity {activity_id} is not a strength workout.", activity_id=activity_id))
         return cast(_GarminActivity, activity)
 
+    def activity_name(self, activity_id: int) -> str:
+        name = self._strength_activity(activity_id).get("activityName")
+        if name is not None and not isinstance(name, str):
+            raise ValueError(tr("Invalid Garmin activity name."))
+        return name or ""
+
+    def save_activity_name(self, activity_id: int, name: str) -> None:
+        self._api.set_activity_name(str(activity_id), name)
+
     def read_activity_description(self, activity_id: int) -> str:
         description = self._strength_activity(activity_id).get("description")
         if description is not None and not isinstance(description, str):

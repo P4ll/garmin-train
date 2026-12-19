@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date
 from itertools import groupby
 from operator import itemgetter
@@ -8,9 +9,14 @@ from typing import Literal, NotRequired, TypedDict, cast
 from flask import Flask, abort, redirect, render_template, request, url_for
 from flask.typing import ResponseReturnValue
 
-from garmin_train.application.review import review_workout
+from garmin_train.application.review import (
+    WorkoutSummary,
+    review_workout,
+    summarize_workouts,
+)
 from garmin_train.domain import progress
 from garmin_train.domain.activity import valid_activity_id
+from garmin_train.domain.catalog import Catalog, format_code
 from garmin_train.domain.workout import WorkoutLog
 from garmin_train.repositories import files
 from garmin_train.repositories.calendar import Calendar
@@ -39,8 +45,9 @@ class _HistoryRow(TypedDict):
 class _Chart(TypedDict):
     metric: _Metric
     label: str
-    points: list[tuple[float, float]]
+    points: list[tuple[float, float, _HistoryRow]]
     top: NotRequired[float]
+    bottom: NotRequired[float]
     path: NotRequired[str]
     first: NotRequired[date]
     last: NotRequired[date]
@@ -69,11 +76,42 @@ def _page() -> int:
     raise ValueError("Укажи положительный номер страницы.")
 
 
-def _history(root: Path, exercise: str, start: date, end: date) -> list[_HistoryRow]:
-    journal = Journal(root)
+def workout_summaries(
+    logs: Sequence[WorkoutLog],
+    calendar: Calendar,
+    journal: Journal,
+    *,
+    history: Sequence[WorkoutLog] | None = None,
+) -> dict[int, WorkoutSummary]:
+    days = {log["activity_id"]: date.fromisoformat(log["date"]) for log in logs if log["sets"]}
+    if history is None:
+        history = calendar.workouts(date.min, max(days.values())) if days else []
+    return summarize_workouts(logs, history, calendar.review_plans_for(days), journal.catalog())
+
+
+def _exercise_choices(workouts: list[WorkoutLog], catalog: Catalog) -> dict[str, str]:
+    choices: dict[str, str] = {}
+    for log in workouts:
+        keys = log.get("label_keys") if "note_only" in log else None
+        for i, row in enumerate(log["sets"]):
+            label = cast(str, row[1] or "").strip()
+            if not label or label.upper() == "UNKNOWN":
+                continue
+            # A renamed label may describe several distinct Garmin variants.
+            if keys and label not in catalog and (key := keys[i]) and row[0] not in log["note_only"]:
+                code = format_code(cast(Sequence[str | None], key[2:]))
+                if "/" in code and code in catalog:
+                    choices[code] = catalog[code]["name_ru"] or code
+            if label not in choices:
+                choices[label] = catalog.get(label, {}).get("name_ru") or label
+    return choices
+
+
+def _history(
+    workouts: list[WorkoutLog], journal: Journal, exercise: str, start: date, end: date
+) -> list[_HistoryRow]:
     catalog = journal.catalog()
     code = progress.resolve_exercise(exercise, catalog, journal.read_aliases)
-    workouts = files.journal_workouts(root, start, end)
     sessions = progress.exercise_sessions(workouts, exercise, catalog=catalog, start=start, end=end, code=code)
     days = progress.exercise_progress(sessions)
     if not days:
@@ -121,10 +159,12 @@ def _history(root: Path, exercise: str, start: date, end: date) -> list[_History
 
 
 def _chart(history: list[_HistoryRow], metric: _Metric, label: str) -> _Chart:
-    maximum = max((value for row in history if (value := row[metric]) is not None), default=None)
-    if maximum is None:
+    top = max((value for row in history if (value := row[metric]) is not None), default=None)
+    if top is None:
         return {"metric": metric, "label": label, "points": []}
-    top = maximum or 1
+    bottom = min(value for row in history if (value := row[metric]) is not None)
+    if bottom == top:
+        bottom, top = 0, top or 1
     first, last = history[0]["day"], history[-1]["day"]
     span = (last - first).days
     points, commands = [], []
@@ -134,15 +174,16 @@ def _chart(history: list[_HistoryRow], metric: _Metric, label: str) -> _Chart:
         if value is None:
             pen = "M"
             continue
-        x = round(52 + 260 * (row["day"] - first).days / span, 2) if span else 182
-        y = round(108 - 92 * (value / top), 2)
-        points.append((x, y))
+        x = round(1000 * (row["day"] - first).days / span, 2) if span else 500
+        y = round(200 * (top - value) / (top - bottom), 2)
+        points.append((x, y, row))
         commands.append(f"{pen}{x},{y}")
         pen = "L"
     return {
         "metric": metric,
         "label": label,
         "top": top,
+        "bottom": bottom,
         "points": points,
         "path": " ".join(commands),
         "first": first,
@@ -162,12 +203,24 @@ def register(app: Flask, root: Path, calendar: Calendar, journal_store: Journal)
         logs = files.journal_workouts(
             root, start, end, search=filters["q"], limit=PAGE_SIZE + 1, offset=(page - 1) * PAGE_SIZE
         )
-        entries = [
-            (log, list(dict.fromkeys(row[1] for row in log["sets"] if row[1]))[:3]) for log in logs[:PAGE_SIZE]
-        ]
-        return render_template(
-            "journal.html", filters=filters, entries=entries, page=page, has_more=len(logs) > PAGE_SIZE
-        )
+        has_more = len(logs) > PAGE_SIZE
+        if has_more:
+            logs.pop()
+        summaries = workout_summaries(logs, calendar, journal_store)
+        catalog = journal_store.catalog()
+        entries = []
+        for log in logs:
+            names: list[str] = []
+            for row in log["sets"]:
+                label = cast(str, row[1] or "")
+                if label and label.upper() != "UNKNOWN":
+                    name = catalog.get(label, {}).get("name_ru") or label
+                    if name not in names:
+                        names.append(name)
+                        if len(names) == 3:
+                            break
+            entries.append((log, names, summaries[log["activity_id"]]))
+        return render_template("journal.html", filters=filters, entries=entries, page=page, has_more=has_more)
 
     @app.get("/workouts/<int:activity_id>")
     def workout_detail(activity_id: int) -> str:
@@ -208,12 +261,23 @@ def register(app: Flask, root: Path, calendar: Calendar, journal_store: Journal)
     @app.get("/progress")
     def progress_view() -> str | tuple[str, int]:
         filters = {key: request.args.get(key, "").strip() for key in ("exercise", "date_from", "date_to")}
+        workouts = calendar.workouts(date.min, date.max)
+        choices = _exercise_choices(workouts, journal_store.catalog())
+        automatic = not filters["exercise"]
         try:
             start, end = _dates(filters["date_from"], filters["date_to"])
-            history = _history(root, filters["exercise"], start, end) if filters["exercise"] else []
+            if automatic and choices:
+                filters["exercise"] = next(iter(choices))
+            history = _history(workouts, journal_store, filters["exercise"], start, end) if filters["exercise"] else []
         except ValueError as error:
-            return render_template("progress.html", filters=filters, error=str(error)), 400
+            if automatic and filters["exercise"]:
+                # A non-unique recent name isn't a bad user query.
+                filters["exercise"] = ""
+                return render_template("progress.html", filters=filters, choices=choices)
+            return render_template("progress.html", filters=filters, choices=choices, error=str(error)), 400
         charts = [_chart(history, cast(_Metric, metric), label) for metric, label in METRICS] if history else []
+        selected = next((chart["metric"] for chart in charts if chart["points"]), "weight")
         return render_template(
-            "progress.html", filters=filters, history=reversed(history), charts=charts, metrics=METRICS
+            "progress.html", filters=filters, choices=choices, history=reversed(history), charts=charts,
+            metrics=METRICS, selected=selected,
         )

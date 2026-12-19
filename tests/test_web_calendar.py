@@ -1,7 +1,9 @@
 import re
 from datetime import date, timedelta
+from html import unescape
 
 import pytest
+from web_helpers import field
 
 from garmin_train.application import plan
 from garmin_train.domain.plan import Slot, week_start
@@ -20,6 +22,50 @@ def _action(client, route, day):
     form = re.search(rf'<form method="post" action="{route}"[^>]*>(.*?)</form>', page.text, re.DOTALL)
     assert form is not None
     return dict(re.findall(r'type="hidden" name="(\w+)" value="([^"]+)"', form[1]))
+
+
+def test_calendar_confirms_proposed_days_without_opening_editor(client, calendar):
+    monday = week_start(date.today()) + timedelta(days=7)
+    proposal = plan.propose_week(calendar, monday)
+    page = client.get("/calendar", query_string={"week": monday})
+    values = {str(slot.day): field(page, str(slot.day)) for slot in proposal}
+
+    saved = client.post("/week", data={"csrf": field(page, "csrf"), "week": field(page, "week"), **values})
+
+    assert saved.status_code == 303
+    assert calendar.week(monday) == proposal
+
+
+def test_library_previews_replacement_without_losing_other_days(client, calendar):
+    monday = week_start(date.today()) + timedelta(days=7)
+    friday = monday + timedelta(days=4)
+    plan.save_week(calendar, monday, {monday: "back", friday: "legs"})
+
+    preview = client.get("/calendar", query_string={"week": friday, "program": "shulders.txt"})
+
+    assert preview.status_code == 200
+    assert "Вместо «Ноги»" in preview.text
+    assert calendar.week(monday) == (Slot(monday, "back"), Slot(friday, "legs"))
+    assignments = {}
+    for day, options in re.findall(r'<select[^>]+name="([0-9-]+)"[^>]*>(.*?)</select>', preview.text, re.DOTALL):
+        if selected := re.search(r'<option value="([^"]+)" selected', options):
+            assignments[day] = unescape(selected[1])
+    saved = client.post("/week", data={
+        "csrf": field(preview, "csrf"), "week": field(preview, "week"), **assignments,
+    })
+    assert saved.status_code == 303
+    assert calendar.week(monday) == (Slot(monday, "back"), Slot(friday, "shulders"))
+
+
+def test_library_requires_known_filename_and_day_without_recording(client, calendar, tmp_path):
+    today = date.today()
+    outside = tmp_path / "other.txt"
+    outside.write_text("# Сторонняя программа\nТяга — 3 подхода\n", encoding="utf-8")
+    assert client.get("/calendar", query_string={"week": today, "program": str(outside)}).status_code == 400
+
+    _record(tmp_path, today, 21, "Утренняя тренировка")
+    assert client.get("/calendar", query_string={"week": today, "program": "back.txt"}).status_code == 400
+    assert calendar.week(week_start(today)) == ()
 
 
 def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client, tmp_path, calendar):

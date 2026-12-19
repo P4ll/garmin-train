@@ -1,30 +1,39 @@
+{% from 'icons.html' import icon %}
 <!doctype html>
 <html lang="ru" data-theme="{{ theme }}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}Моя неделя{% endblock %} · garmin-train</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='training.css') }}">
   <script defer src="{{ url_for('static', filename='training.js') }}"></script>
   {% block head %}{% endblock %}
 </head>
-<body{% if saved_activity %} data-saved-activity="{{ saved_activity }}"{% endif %}>
+<body class="{% block body_class %}{% endblock %}"{% if saved_activity %} data-saved-activity="{{ saved_activity }}"{% endif %}>
+  {% block navigation %}
   <header class="topbar">
-    <div class="shell topbar-inner">
-      <a class="wordmark" href="{{ url_for('home') }}">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22">
-          <path d="M2 12h20M6 6v12m12-12v12M9 8v8m6-8v8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-        </svg>
-        garmin-train
-      </a>
-      <nav aria-label="Разделы">
-        {% for path, title in [('/', 'Главная'), ('/calendar', 'Календарь'), ('/journal', 'Журнал'), ('/programs', 'Программы'), ('/progress', 'Прогресс'), ('/coach/chat', 'Чат с тренером'), ('/settings', 'Настройки')] %}
-          {% set active = request.path == path or path == '/journal' and request.path.startswith('/workouts/') or path == '/calendar' and request.path in ('/month', '/gym') or path == '/programs' and request.path.startswith('/programs/') %}
-          <a class="topbar-link" href="{{ path }}"{% if active %} aria-current="page"{% endif %}>{{ title }}</a>
-        {% endfor %}
-      </nav>
-    </div>
+    <a class="wordmark" href="{{ url_for('home') }}">
+      <span>{{ icon('programs', 26) }}</span>garmin-train
+    </a>
+    {% set path = request.path %}
+    {% set calendar_page = path in ('/calendar', '/month') or path == '/' and ('day' in request.args or 'week' in request.args) %}
+    {% macro link(url, key, title, active) %}
+      <a class="topbar-link" href="{{ url }}"{% if active %} aria-current="page"{% endif %}>{{ icon(key) }}{{ title }}</a>
+    {% endmacro %}
+    <nav aria-label="Разделы">
+      {{ link('/', 'today', 'Сегодня', path == '/' and not calendar_page) }}
+      {{ link('/calendar', 'calendar', 'Календарь', calendar_page) }}
+      {{ link('/journal', 'journal', 'Журнал', path == '/journal' or path.startswith('/workouts/')) }}
+      {{ link('/progress', 'progress', 'Прогресс', path == '/progress') }}
+      <button class="topbar-link more-toggle" type="button" popovertarget="more-nav">{{ icon('more') }}Ещё</button>
+      <div id="more-nav" popover>
+        {{ link('/programs', 'programs', 'Программы', path.startswith('/programs')) }}
+        {{ link('/coach/chat', 'coach', 'Чат с тренером', path.startswith('/coach/')) }}
+        {{ link('/settings', 'settings', 'Настройки', path in ('/settings', '/restore')) }}
+      </div>
+    </nav>
   </header>
+  {% endblock %}
   <main class="shell main-content">
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% for category, message in messages %}

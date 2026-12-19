@@ -53,13 +53,13 @@
   </li>
 {% endmacro %}
 {% block content %}
-<section class="programs-screen">
+<section class="programs-screen programs-builder">
   <a class="back-link" href="{{ url_for('programs_list') }}">← К программам</a>
   <header class="page-heading editor-heading programs-heading">
     <div>
       <p class="eyebrow">{{ source or 'Конструктор программ' }}</p>
       <h1>{{ title }}</h1>
-      <p>Упражнения и план подходов сохраняются только на этом устройстве.</p>
+      <p class="programs-muted">Упражнения и план подходов сохраняются только на этом устройстве.</p>
     </div>
   </header>
   {% if error %}
@@ -82,16 +82,14 @@
       <input type="text" name="name" value="{{ name }}" maxlength="160" required placeholder="Например, Спина и плечи">
     </label>
     <section class="programs-section" aria-labelledby="program-exercises">
-      <div class="programs-editor-heading">
-        <h2 id="program-exercises">Упражнения</h2>
-        <button class="button secondary" type="button" data-add hidden>Добавить упражнение</button>
-      </div>
-      <p class="programs-muted">Отдых указан между подходами. Пустые повторы и вес не подставляются; знак «-» очищает значение при применении к записи.</p>
-      <p class="programs-empty" data-empty{% if rows %} hidden{% endif %}>Здесь появятся упражнения в порядке выполнения.</p>
+      <h2 id="program-exercises">Упражнения</h2>
+      <p class="programs-muted">Отдых — между подходами. Пустое поле оставит значение в записи без изменений, знак «-» очистит его.</p>
+      <p class="programs-empty" data-empty{% if rows %} hidden{% endif %}>Добавь упражнение из каталога Garmin или введи своё название.</p>
       <ol class="programs-exercises" data-exercises>
         {% for row in rows %}{{ exercise(row) }}{% endfor %}
       </ol>
       <p class="sr-only" role="status" data-order-status></p>
+      <button class="button secondary programs-add" type="button" data-add hidden><span aria-hidden="true">＋</span> Добавить упражнение</button>
     </section>
     <div class="programs-actions programs-save">
       <button class="button primary" type="submit" data-save hidden>Сохранить программу</button>

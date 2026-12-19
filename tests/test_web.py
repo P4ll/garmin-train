@@ -42,7 +42,7 @@ def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp
 
     assert page.status_code == 200
     assert '<span class="entry-source">Факт</span> Ноги и пресс' in page.text
-    assert ('value="chest-arm" selected' in page.text) is confirmed
+    assert ('<span class="entry-source">План</span> Грудь и руки' in page.text) is confirmed
     assert ('Не привязано' in page.text) is confirmed
     assert "Предложение на неделю" not in page.text
 

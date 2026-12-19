@@ -27,7 +27,23 @@ def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path
     home = client.get("/").text
     assert "2400 кг" in home
     assert home.count("&lt;Жим&gt;") == 5
-    assert "Проверить: 1" in home
+    assert "Проверить: 2" in home  # Missing exercise and missing reps in separate sets.
+
+
+def test_home_switches_to_review_and_compares_daily_maxima(client, tmp_path, calendar, no_garmin):
+    today = date.today()
+    plan.save_week(calendar, week_start(today), {today: "back"})
+    assert "Начать тренировку" in client.get("/").text
+    for number, age, kg in [(1, 90, 100), (2, 6, 40), (3, 0, 45), (4, 0, 42)]:
+        files.save_workout(tmp_path, number, {
+            "date": str(today - timedelta(days=age)), "activity_id": number,
+            "program": "Силовая", "sets": [[1, "Тяга для теста", 8, kg, None]],
+        })
+    page = client.get("/").text
+    assert "Записано сегодня" in page and "Начать тренировку" not in page
+    assert "Разбор тренировки" in page and f'href="/gym?day={today}"' in page
+    assert "Тяга для теста: от 40 до 45 кг" in page and "+5 кг" in page
+    assert calendar.week(week_start(today))[0].activity_id is None
 
 
 def test_backup_download_restores_journal_without_garmin_token(client, tmp_path):
@@ -72,6 +88,48 @@ def garmin(monkeypatch):
     api = Mock()
     monkeypatch.setattr(GarminRepository, "resume", lambda root: GarminRepository(api))
     return api
+
+
+def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tmp_path, garmin):
+    url = "/workouts/71/rename"
+    files.save_workout(tmp_path, 71, {"date": "2026-12-02", "activity_id": 71, "program": "Зал", "sets": []})
+    garmin.get_activity.return_value = {
+        "activityTypeDTO": {"typeKey": "strength_training"}, "activityName": "Силовая",
+    }
+    preview = submit(client, url, original="Зал", name="Ноги", target="garmin")
+    assert "Силовая" in preview.text and "Ноги" in preview.text
+    data = {key: field(preview, key) for key in ("csrf", "name", "original", "version", "target")}
+    assert client.post(url, data=data | {"name": "Другое"}).status_code == 409
+    garmin.get_activity.return_value["activityName"] = "Изменено на часах"
+    assert client.post(url, data=data).status_code == 409
+    garmin.set_activity_name.assert_not_called()
+    assert files.read_workout(tmp_path, 71)["program"] == "Зал"
+
+    def rename(ident, name):
+        garmin.get_activity.return_value["activityName"] = name
+
+    garmin.get_activity.return_value["activityName"] = "Силовая"
+    garmin.set_activity_name.side_effect = rename
+    response = client.post(url, data=data, follow_redirects=True)
+    garmin.set_activity_name.assert_called_once_with("71", "Ноги")
+    assert response.status_code == 200 and "<h1>Ноги</h1>" in response.text
+    assert files.read_workout(tmp_path, 71)["program"] == "Ноги"
+    assert client.post(url, data=data).status_code == 409
+    garmin.set_activity_name.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [None, GarminConnectAuthenticationError("private")])
+def test_unconfirmed_remote_rename_preserves_journal(client, tmp_path, garmin, failure):
+    url = "/workouts/71/rename"
+    files.save_workout(tmp_path, 71, {"date": "2026-12-02", "activity_id": 71, "program": "Зал", "sets": []})
+    garmin.get_activity.return_value = {
+        "activityTypeDTO": {"typeKey": "strength_training"}, "activityName": "Зал",
+    }
+    garmin.set_activity_name.side_effect = failure
+    preview = submit(client, url, original="Зал", name="Ноги", target="garmin")
+    response = submit(client, url, original="Зал", name="Ноги", target="confirm", version=field(preview, "version"))
+    assert response.status_code == 502 and "private" not in response.text
+    assert files.read_workout(tmp_path, 71)["program"] == "Зал"
 
 
 def test_automatic_import_requests_two_weeks_and_throttles_repeated_visits(client, tmp_path, garmin):

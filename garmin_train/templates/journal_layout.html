@@ -9,6 +9,10 @@
   <time datetime="{{ day }}">{{ parts[2] }}.{{ parts[1] }}.{{ parts[0] }}</time>
 {%- endmacro %}
 
+{% macro progress_link(name, label) -%}
+  <a class="journal-progress-link" href="{{ url_for('progress_view', exercise=name) }}" aria-label="Прогресс: {{ label }}">Прогресс →</a>
+{%- endmacro %}
+
 {% macro dates(filters) %}
   <div class="journal-dates">
     <label>С даты <input type="date" name="date_from" value="{{ filters.date_from }}"></label>

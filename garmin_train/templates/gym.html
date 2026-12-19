@@ -1,14 +1,27 @@
 {% extends 'base.html' %}
-{% block head %}<script defer src="{{ url_for('static', filename='gym.js') }}"></script>{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='gym.css') }}">
+  <script defer src="{{ url_for('static', filename='gym.js') }}"></script>
+{% endblock %}
+{% block navigation %}{% endblock %}
+{% block body_class %}gym-mode{% endblock %}
 {% block title %}{{ title }} · Зал{% endblock %}
 {% block content %}
 {% include 'gym_player.html' %}
-<section class="coach-chat">
-  <details class="calendar settings-panel"><summary>На телефон без подключения к компьютеру</summary>
-    <p>Скачай занятие и передай файл на телефон через AirDrop или кабель. В нём только этот план и прошлые результаты, без паролей и чатов. Открой в браузере с JavaScript. Не публикуй файл.</p>
+<section class="gym-export" aria-label="Взять план с собой">
+  <details>
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+      Скачать для зала
+    </summary>
+    <p>Передай HTML на телефон через AirDrop или кабель и открой в браузере. План доступен без сети, для таймера нужен JavaScript. В файле есть прошлые результаты, но нет паролей и чатов. Не публикуй его.</p>
     <a class="button secondary" href="{{ url_for('gym', day=day, offline=1) }}" download>Скачать для зала</a>
   </details>
-  <details class="calendar settings-panel"><summary>Отправить на часы Garmin</summary>
+  <details id="watch">
+    <summary>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="5"/><path d="m8 5 1-4h6l1 4m0 14-1 4H9l-1-4m4-10v3l2 1"/></svg>
+      Отправить на часы Garmin
+    </summary>
     <p>Создаст новую тренировку «{{ title }}» в Garmin Connect и отправит на последнее синхронизированное устройство. Временные замены не попадут на часы. Если точное число повторов не задано, заверши подход кнопкой Lap. Упражнения без кода передаются как описание.</p>
     <form method="post" data-loading="Отправка…">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ version }}">

@@ -1,52 +1,174 @@
-const player = document.querySelector('[data-player]');
-const cards = [...player.querySelectorAll('[data-exercise]')];
-const back = player.querySelector('[data-back]');
-const next = player.querySelector('[data-next]');
-const seconds = player.querySelector('[data-seconds]');
-const timer = player.querySelector('[data-timer]');
-const clock = player.querySelector('[data-time]');
-let current = 0;
-let interval;
+(() => {
+  const player = document.querySelector('[data-player]');
+  const work = player.querySelector('[data-work]');
+  const cards = work.querySelectorAll('[data-exercise]');
+  const rows = work.querySelectorAll('[data-set]');
+  const goals = work.querySelectorAll('[data-goal]');
+  const track = player.querySelector('[data-track]');
+  const jump = player.querySelector('[data-jump]');
+  const back = work.querySelector('[data-back]');
+  const next = work.querySelector('[data-next]');
+  const complete = work.querySelector('[data-complete]');
+  const seconds = work.querySelector('[data-seconds]');
+  const timer = work.querySelector('[data-timer]');
+  const rest = player.querySelector('[data-resting]');
+  const finish = player.querySelector('[data-finish]');
+  const status = player.querySelector('[data-status]');
+  let current = 0;
+  let card = cards[0];
 
-function show(index) {
-  current = index;
-  cards.forEach((card, i) => { card.hidden = i !== current; });
-  back.disabled = current === 0;
-  next.disabled = current === cards.length - 1;
-  seconds.value = cards[current].dataset.rest;
-  if (!interval) clock.textContent = seconds.value === '0' ? 'Без отдыха' : 'Отдых';
-}
-back.addEventListener('click', () => show(current - 1));
-next.addEventListener('click', () => show(current + 1));
-for (const card of cards) {
-  const input = card.querySelector('[data-alternative]');
-  const heading = card.querySelector('h2');
-  const original = heading.textContent;
-  input.addEventListener('input', () => {
-    const name = input.value.trim();
-    heading.textContent = name || original;
-    card.querySelector('[data-original]').hidden = Boolean(name);
-    card.querySelector('[data-substitute]').hidden = !name;
+  function focusStep(section) {
+    section.querySelector('h2').focus({ preventScroll: true });
+    if (player.getBoundingClientRect().top < 0) player.scrollIntoView();
+  }
+
+  function updateRest() {
+    timer.disabled = seconds.valueAsNumber === 0;
+    timer.textContent = timer.disabled ? 'Без отдыха' : 'Начать отдых';
+    if (seconds.validity.valid) card.dataset.rest = seconds.value;
+  }
+
+  function show(index) {
+    status.textContent = '';
+    finish.hidden = true;
+    work.hidden = false;
+    card.hidden = true;
+    rows[current].removeAttribute('aria-current');
+    goals[current].hidden = true;
+    current = index;
+    const row = rows[index];
+    card = row.closest('[data-exercise]');
+    card.hidden = false;
+    goals[index].hidden = false;
+    row.setAttribute('aria-current', 'step');
+    const number = Number(card.dataset.number);
+    jump.selectedIndex = number - 1;
+    player.querySelector('[data-position]').textContent = number;
+    track.querySelector('.current')?.classList.remove('current');
+    track.children[number - 1].classList.add('current');
+    card.querySelector('[data-label]').textContent = `Подход ${row.sectionRowIndex + 1} из ${card.querySelectorAll('[data-set]').length}`;
+    const upcoming = cards[number];
+    work.querySelector('[data-next-name]').textContent = upcoming ? `Далее: ${upcoming.querySelector('h2').textContent}` : '';
+    back.disabled = index === 0;
+    next.setAttribute('aria-label', index === rows.length - 1 ? 'Завершить просмотр' : 'Далее на один подход');
+    complete.textContent = row.classList.contains('done') ? 'Снять отметку' : 'Подход выполнен';
+    seconds.value = card.dataset.rest;
+    updateRest();
+  }
+
+  function endWorkout() {
+    const done = work.querySelectorAll('[data-set].done').length;
+    work.hidden = true;
+    finish.hidden = false;
+    finish.querySelector('h2').textContent = done === rows.length ? 'Тренировка завершена' : 'Конец плана';
+    finish.querySelector('[data-total]').textContent = `Отмечено подходов: ${done} из ${rows.length}`;
+    focusStep(finish);
+  }
+
+  function move(index, delay = 0) {
+    if (index === rows.length) return endWorkout();
+    show(index);
+    if (delay) startRest(delay);
+    else focusStep(card);
+  }
+
+  back.addEventListener('click', () => move(current - 1));
+  next.addEventListener('click', () => move(current + 1));
+  complete.addEventListener('click', () => {
+    const row = rows[current];
+    if (row.classList.contains('done')) {
+      row.classList.remove('done');
+      row.cells[0].removeAttribute('aria-label');
+      complete.textContent = 'Подход выполнен';
+      return;
+    }
+    if (!seconds.reportValidity()) return;
+    row.classList.add('done');
+    row.cells[0].setAttribute('aria-label', `Подход ${row.sectionRowIndex + 1} выполнен`);
+    let index = current + 1;
+    while (index < rows.length && rows[index].classList.contains('done')) index++;
+    move(index, seconds.valueAsNumber);
   });
-}
-function stopTimer(message) {
-  clearInterval(interval);
-  interval = null;
-  clock.textContent = message;
-  timer.textContent = 'Начать отдых';
-}
-timer.addEventListener('click', () => {
-  if (interval) return stopTimer('Отдых');
-  if (!seconds.reportValidity() || !seconds.valueAsNumber) return;
-  const until = Date.now() + seconds.valueAsNumber * 1000;
-  timer.textContent = 'Остановить';
-  const tick = () => {
-    const left = Math.ceil((until - Date.now()) / 1000);
-    if (left <= 0) return stopTimer('Отдых окончен');
-    clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  };
-  tick();
-  interval = setInterval(tick, 250);
-});
-show(0);
-player.querySelector('[data-gym-controls]').hidden = false;
+  finish.querySelector('[data-return]').addEventListener('click', () => {
+    const missing = Array.prototype.findIndex.call(rows, row => !row.classList.contains('done'));
+    move(missing < 0 ? current : missing);
+  });
+  jump.addEventListener('change', () => move(Array.prototype.indexOf.call(rows, cards[jump.selectedIndex].querySelector('[data-set]'))));
+
+  cards.forEach((exercise, index) => {
+    exercise.hidden = true;
+    const input = exercise.querySelector('[data-alternative]');
+    const heading = exercise.querySelector('h2');
+    const original = heading.textContent;
+    input.addEventListener('input', () => {
+      const name = input.value.trim();
+      heading.textContent = name || original;
+      jump.options[index].textContent = `${index + 1}. ${heading.textContent}`;
+      for (const part of exercise.querySelectorAll('[data-original]')) part.hidden = Boolean(name);
+      exercise.querySelector('[data-substitute]').hidden = !name;
+    });
+  });
+
+  const clock = rest.querySelector('[data-time]');
+  const arc = rest.querySelector('[data-arc]');
+  let deadline, duration, timeout;
+  const format = value => `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+
+  function stopRest() {
+    clearTimeout(timeout);
+    rest.hidden = true;
+    work.hidden = false;
+    jump.disabled = false;
+    status.textContent = 'Отдых окончен';
+    focusStep(card);
+  }
+
+  function tick() {
+    clearTimeout(timeout);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return stopRest();
+    const left = Math.ceil(remaining / 1000);
+    clock.textContent = format(left);
+    arc.setAttribute('stroke-dashoffset', 100 * (1 - left / duration));
+    timeout = setTimeout(tick, remaining - (left - 1) * 1000);
+  }
+
+  function adjust(delta) {
+    deadline += delta * 1000;
+    duration += delta;
+    rest.querySelector('[data-duration]').textContent = format(Math.max(0, duration));
+    tick();
+  }
+
+  function startRest(value) {
+    work.hidden = true;
+    rest.hidden = false;
+    jump.disabled = true;
+    status.textContent = '';
+    const label = card.querySelector('[data-label]').textContent;
+    rest.querySelector('[data-upcoming]').textContent = `${card.querySelector('h2').textContent} · ${label}`;
+    rest.querySelector('[data-preview]').textContent = card.querySelector('[data-substitute]').hidden
+      ? goals[current].querySelector('.gym-load').textContent.trim() : 'Временная замена';
+    deadline = Date.now();
+    duration = 0;
+    adjust(value);
+    focusStep(rest);
+  }
+
+  seconds.addEventListener('input', updateRest);
+  timer.addEventListener('click', () => {
+    if (seconds.reportValidity()) startRest(seconds.valueAsNumber);
+  });
+  for (const button of rest.querySelectorAll('[data-adjust]')) {
+    button.addEventListener('click', () => adjust(Number(button.dataset.adjust)));
+  }
+  rest.querySelector('[data-skip]').addEventListener('click', stopRest);
+  show(0);
+  for (const item of player.querySelectorAll('[data-js]')) item.hidden = false;
+
+  const watch = document.getElementById('watch');
+  if (watch && location.hash === '#watch') {
+    watch.open = true;
+    watch.scrollIntoView();
+  }
+})();

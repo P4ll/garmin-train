@@ -15,6 +15,8 @@ from garmin_train.i18n import tr
 from garmin_train.repositories import files
 from garmin_train.repositories.programs import load_counted_program, parse_program
 
+type _ReviewPlan = tuple[Slot, str, list[Exercise], bool]
+
 
 def _read_week(db: Connection, monday: date) -> tuple[Slot, ...]:
     start, end = week_bounds(monday)
@@ -159,19 +161,31 @@ class Calendar:
                 return None
             return schedule, _linked_activity_ids(db)
 
-    def review_plans(self, activity_id: int, day: date) -> list[tuple[Slot, str, list[Exercise], bool]]:
-        start = date.fromordinal(max(1, day.toordinal() - 7))
-        end = date.fromordinal(min(date.max.toordinal(), day.toordinal() + 7))
+    def review_plans(self, activity_id: int, day: date) -> list[_ReviewPlan]:
+        return self.review_plans_for({activity_id: day})[activity_id]
+
+    def review_plans_for(self, days: dict[int, date]) -> dict[int, list[_ReviewPlan]]:
+        plans: dict[int, list[_ReviewPlan]] = {ident: [] for ident in days}
+        if not days:
+            return plans
         with self._database() as db:
             rows = db.execute(
-                """SELECT day, program, activity_id, version, snapshot, title FROM calendar_slots
-                   WHERE activity_id = ? OR (activity_id IS NULL AND day BETWEEN ? AND ?
-                       AND NOT EXISTS (SELECT 1 FROM calendar_slots WHERE activity_id = ?))
+                """WITH requested AS (
+                       SELECT CAST(key AS INTEGER) AS id, value AS actual FROM json_each(?)
+                   )
+                   SELECT id, day, program, activity_id, version, snapshot, title
+                   FROM requested JOIN calendar_slots
+                     ON activity_id = id OR (activity_id IS NULL
+                        AND day BETWEEN date(actual, '-7 days') AND coalesce(date(actual, '+7 days'), '9999-12-31')
+                        AND NOT EXISTS (SELECT 1 FROM calendar_slots WHERE activity_id = id))
                    ORDER BY day""",
-                (activity_id, str(start), str(end), activity_id),
+                (json.dumps({ident: str(day) for ident, day in days.items()}),),
             ).fetchall()
-        plans = []
-        for planned, program, linked, version, snapshot, stored_title in rows:
+        parsed: dict[str, _ReviewPlan] = {}
+        for ident, planned, program, linked, version, snapshot, stored_title in rows:
+            if planned in parsed:
+                plans[ident].append(parsed[planned])
+                continue
             slot = Slot(date.fromisoformat(planned), program, linked, version)
             if snapshot is not None:
                 title, exercises = parse_program(tomllib.loads(snapshot), self.root)
@@ -182,7 +196,8 @@ class Calendar:
                     if linked is None:
                         continue
                     title, exercises = stored_title, []
-            plans.append((slot, title, exercises, snapshot is not None))
+            parsed[planned] = slot, title, exercises, snapshot is not None
+            plans[ident].append(parsed[planned])
         return plans
 
     def replace_week(self, start: date, end: date, rows: list[tuple[date, str, str, list[Exercise]]]) -> None:

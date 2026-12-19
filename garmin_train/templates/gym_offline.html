@@ -6,5 +6,8 @@
   <title>{{ title }} · {{ day }}</title>
   <style>{{ css|safe }}</style>
 </head>
-<body><main class="shell main-content">{% include 'gym_player.html' %}</main><script>{{ script|safe }}</script></body>
+<body class="gym-mode">
+  <main class="shell main-content">{% include 'gym_player.html' %}</main>
+  <script>{{ script|safe }}</script>
+</body>
 </html>

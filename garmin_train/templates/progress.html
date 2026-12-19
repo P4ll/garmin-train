@@ -1,5 +1,15 @@
 {% extends 'journal_layout.html' %}
 {% block title %}Прогресс по упражнениям{% endblock %}
+{% block head %}
+  {{ super() }}
+  {% if charts %}<script defer src="{{ url_for('static', filename='journal.js') }}"></script>{% endif %}
+{% endblock %}
+
+{% macro metric_value(row, metric) -%}
+  {%- if row[metric] is none %}—{% elif metric == 'reps' %}{{ row[metric] }}{% else %}{{ row[metric]|display_weight }} {{ weight_unit }}{% endif -%}
+  {%- if metric == 'volume' and row.partial and row.volume is not none %} · неполный{% endif -%}
+{%- endmacro %}
+
 {% block content %}
 <section class="journal-screen">
   <a class="back-link" href="{{ url_for('journal') }}">← К журналу</a>
@@ -9,43 +19,90 @@
       <h1>Прогресс по упражнениям</h1>
     </div>
   </header>
-  <form class="journal-filters" method="get" action="{{ url_for('progress_view') }}">
-    <label>Упражнение <input type="search" name="exercise" value="{{ filters.exercise }}" placeholder="Точное название или код Garmin" required></label>
-    {{ dates(filters) }}
-    <button class="button primary" type="submit">Показать</button>
-    {% if filters.date_from or filters.date_to %}<a class="button secondary" href="{{ url_for('progress_view', exercise=filters.exercise) }}">Сбросить даты</a>{% endif %}
-  </form>
+  <div class="progress-filters">
+    <form class="journal-filters" method="get" action="{{ url_for('progress_view') }}">
+      <label>Упражнение
+        <select name="exercise" required>
+          {% if choices and not filters.exercise %}<option value="">Выбери упражнение</option>{% endif %}
+          {% if filters.exercise and filters.exercise not in choices %}<option selected>{{ filters.exercise }}</option>{% endif %}
+          {% for code, label in choices|dictsort(by='value') %}
+            <option value="{{ code }}"{% if filters.exercise == code %} selected{% endif %}>{{ label }}</option>
+          {% else %}
+            {% if not filters.exercise %}<option value="">Нет упражнений в журнале</option>{% endif %}
+          {% endfor %}
+        </select>
+      </label>
+      {{ dates(filters) }}
+      <button class="button primary" type="submit">Показать</button>
+      {% if filters.date_from or filters.date_to %}<a class="button secondary" href="{{ url_for('progress_view', exercise=filters.exercise) }}">Сбросить даты</a>{% endif %}
+    </form>
+    <details>
+      <summary>Поиск по названию или коду Garmin</summary>
+      <form class="journal-filters" method="get" action="{{ url_for('progress_view') }}">
+        <label>Введи точное название или код Garmin <input type="search" name="exercise" value="{{ filters.exercise if filters.exercise not in choices else '' }}" required></label>
+        <input type="hidden" name="date_from" value="{{ filters.date_from }}">
+        <input type="hidden" name="date_to" value="{{ filters.date_to }}">
+        <button class="button secondary" type="submit">Найти</button>
+      </form>
+    </details>
+  </div>
   {% if error %}
     <p class="notice error" role="alert">{{ error }}</p>
   {% elif charts %}
-    <h2 class="journal-progress-name">{{ filters.exercise }}</h2>
-    <p class="journal-muted journal-metric-help">Значения за день. Объём — сумма веса × повторы по подходам, где известны оба значения. Пропуски не считаются нулями.</p>
-    <div class="journal-charts">
-      {% for chart in charts %}
-        <figure class="journal-chart">
-          <figcaption>{{ chart.label }}{% if chart.metric != 'reps' %}, {{ weight_unit }}{% endif %}</figcaption>
-          {% if chart.points %}
-            <svg viewBox="0 0 332 134" role="img" aria-labelledby="{{ chart.metric }}-title" aria-describedby="{{ chart.metric }}-desc">
-              <title id="{{ chart.metric }}-title">{{ chart.label }}{% if chart.metric != 'reps' %}, {{ weight_unit }}{% endif %}</title>
-              <desc id="{{ chart.metric }}-desc">С {{ chart.first.strftime('%d.%m.%Y') }} по {{ chart.last.strftime('%d.%m.%Y') }}. Точные значения приведены ниже в истории.</desc>
-              <path class="journal-chart-axis" d="M52 16V108H312 M52 16H312"/>
-              <text x="46" y="20" text-anchor="end">{{ chart.top if chart.metric == 'reps' else chart.top|display_weight }}</text>
-              <text x="46" y="112" text-anchor="end">0</text>
-              {% if chart.last == chart.first %}
-                <text x="182" y="127" text-anchor="middle">{{ chart.first.strftime('%d.%m.%y') }}</text>
-              {% else %}
-                <text x="52" y="127">{{ chart.first.strftime('%d.%m.%y') }}</text>
-                <text x="312" y="127" text-anchor="end">{{ chart.last.strftime('%d.%m.%y') }}</text>
-              {% endif %}
-              <path class="journal-chart-series" d="{{ chart.path }}"/>
-              {% for x, y in chart.points %}<circle cx="{{ x }}" cy="{{ y }}" r="3"/>{% endfor %}
-            </svg>
-          {% else %}
-            <p class="journal-muted">Нет измерений за этот период.</p>
-          {% endif %}
-        </figure>
-      {% endfor %}
-    </div>
+    <section class="progress-panel" aria-labelledby="exercise-name">
+      <h2 id="exercise-name">{{ choices.get(filters.exercise, filters.exercise) }}</h2>
+      <div class="journal-charts" role="group" aria-label="Показатель за день">
+        {% for chart in charts %}
+          {% set metric = chart.metric %}
+          <input class="journal-switch" type="radio" name="metric" value="{{ metric }}" id="metric-{{ metric }}"{% if metric == selected %} checked{% endif %}>
+          <label for="metric-{{ metric }}">{{ {'weight': 'Вес', 'reps': 'Повторы', 'volume': 'Объём'}[metric] }}</label>
+          <figure class="journal-chart">
+            <figcaption>{{ chart.label }}</figcaption>
+            {% if chart.points %}
+              {% set last_x, _, latest = chart.points[-1] %}
+              <div class="chart-reader">
+                <output aria-live="polite" aria-atomic="true">
+                  <strong>{{ metric_value(latest, metric) }}</strong>
+                  {{ day_tag(latest.day) }}
+                </output>
+                {% if chart.points|length > 1 %}
+                  <div class="chart-controls" hidden>
+                    <button type="button" class="button secondary" aria-label="Предыдущее измерение">←</button>
+                    <button type="button" class="button secondary" aria-label="Следующее измерение" aria-disabled="true">→</button>
+                  </div>
+                {% endif %}
+              </div>
+              <div class="chart-frame">
+                <div class="chart-axis" aria-hidden="true">
+                  <span>{{ chart.top if metric == 'reps' else chart.top|display_weight }}</span>
+                  <span>{{ chart.bottom if metric == 'reps' else chart.bottom|display_weight }}</span>
+                </div>
+                <div class="chart-plot">
+                  {% set single = chart.first == chart.last %}
+                  <svg viewBox="{{ '400 0 200 200' if single else '0 0 1000 200' }}" preserveAspectRatio="{{ 'xMidYMid meet' if single else 'none' }}" role="img" aria-labelledby="{{ metric }}-title" aria-describedby="{{ metric }}-desc">
+                    <title id="{{ metric }}-title">{{ chart.label }}{% if metric != 'reps' %}, {{ weight_unit }}{% endif %}</title>
+                    <desc id="{{ metric }}-desc">С {{ chart.first.strftime('%d.%m.%Y') }} по {{ chart.last.strftime('%d.%m.%Y') }}. Точные значения приведены ниже в истории.</desc>
+                    <line x1="{{ last_x }}" x2="{{ last_x }}" y1="0" y2="200"/>
+                    <path class="journal-chart-series" d="{{ chart.path }}"/>
+                    {% for x, y, row in chart.points %}
+                      {% set value = metric_value(row, metric) %}
+                      <circle cx="{{ x }}" cy="{{ y }}" r="0.1" data-day="{{ row.day }}" data-value="{{ value }}"{% if loop.last %} class="is-current"{% endif %}><title>{{ row.day.strftime('%d.%m.%Y') }} · {{ value }}</title></circle>
+                    {% endfor %}
+                    {% if single %}<text x="500" y="224" text-anchor="middle">{{ chart.first.strftime('%d.%m.%y') }}</text>{% endif %}
+                  </svg>
+                  {% if not single %}
+                    <div class="chart-dates" aria-hidden="true"><span>{{ chart.first.strftime('%d.%m.%y') }}</span><span>{{ chart.last.strftime('%d.%m.%y') }}</span></div>
+                  {% endif %}
+                </div>
+              </div>
+            {% else %}
+              <p class="journal-muted">Нет измерений за этот период.</p>
+            {% endif %}
+          </figure>
+        {% endfor %}
+      </div>
+      <p class="journal-muted">Объём — сумма веса × повторы по подходам, где известны оба значения. Пропуски не считаются нулями.</p>
+    </section>
     <h2>История по дням</h2>
     <ul class="journal-list journal-history">
       {% for row in history %}
@@ -60,13 +117,7 @@
           </div>
           <dl class="journal-metrics">
             {% for metric, label in metrics %}
-              <div>
-                <dt>{{ label }}</dt>
-                <dd>
-                  {% if row[metric] is none %}—{% elif metric == 'reps' %}{{ row[metric] }}{% else %}{{ row[metric]|display_weight }} {{ weight_unit }}{% endif %}
-                  {% if metric == 'volume' and row.partial and row.volume is not none %}<small>неполный</small>{% endif %}
-                </dd>
-              </div>
+              <div><dt>{{ label }}</dt><dd>{{ metric_value(row, metric) }}</dd></div>
             {% endfor %}
           </dl>
         </li>
@@ -74,8 +125,10 @@
     </ul>
   {% elif filters.exercise %}
     <p class="notice">В локальном журнале нет записей об этом упражнении за выбранный период.</p>
+  {% elif choices %}
+    <p class="notice">Выбери упражнение из истории или укажи код Garmin, чтобы различить варианты.</p>
   {% else %}
-    <p class="notice">Введи точное название упражнения или выбери его на странице тренировки в журнале.</p>
+    <p class="notice">Здесь появятся упражнения из твоих тренировок. Пока в журнале нет упражнений с названием.</p>
   {% endif %}
 </section>
 {% endblock %}
