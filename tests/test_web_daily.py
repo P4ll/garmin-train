@@ -64,7 +64,7 @@ def test_backup_download_restores_journal_without_garmin_token(client, tmp_path)
         assert b"private-garmin-token" not in response.data
         database.write_bytes(response.data)
     with closing(sqlite3.connect(database)) as db:
-        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("pragma integrity_check").fetchone() == ("ok",)
     assert files.read_workout(restored, 71) == workout
 
 

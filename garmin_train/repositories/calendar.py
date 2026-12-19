@@ -23,7 +23,7 @@ def _read_week(db: Connection, monday: date) -> tuple[Slot, ...]:
     return tuple(
         Slot(date.fromisoformat(day), program, activity_id, version)
         for day, program, activity_id, version in db.execute(
-            "SELECT day, program, activity_id, version FROM calendar_slots WHERE day BETWEEN ? AND ? ORDER BY day",
+            "select day, program, activity_id, version from calendar_slots where day between ? and ? order by day",
             (start.isoformat(), end.isoformat()),
         )
     )
@@ -31,7 +31,7 @@ def _read_week(db: Connection, monday: date) -> tuple[Slot, ...]:
 
 def _linked_activity_ids(db: Connection) -> set[int]:
     return {
-        row[0] for row in db.execute("SELECT activity_id FROM calendar_slots WHERE activity_id IS NOT NULL")
+        row[0] for row in db.execute("select activity_id from calendar_slots where activity_id is not null")
     }
 
 
@@ -80,23 +80,23 @@ class Calendar:
     def _database(self) -> Iterator[Connection]:
         with files.training_database(self.root) as db:
             db.execute("""
-                CREATE TABLE IF NOT EXISTS calendar_slots (
-                    day TEXT PRIMARY KEY NOT NULL,
-                    program TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    activity_id INTEGER UNIQUE,
-                    activity_day TEXT,
-                    version TEXT NOT NULL,
-                    snapshot TEXT
+                create table if not exists calendar_slots (
+                    day text primary key not null,
+                    program text not null,
+                    title text not null,
+                    activity_id integer unique,
+                    activity_day text,
+                    version text not null,
+                    snapshot text
                 )
             """)
-            columns = {row[1] for row in db.execute("PRAGMA table_info(calendar_slots)")}
+            columns = {row[1] for row in db.execute("pragma table_info(calendar_slots)")}
             if "snapshot" not in columns:
-                db.execute("ALTER TABLE calendar_slots ADD COLUMN snapshot TEXT")
+                db.execute("alter table calendar_slots add column snapshot text")
             if "version" not in columns:
-                db.execute("ALTER TABLE calendar_slots ADD COLUMN version TEXT NOT NULL DEFAULT ''")
-                db.execute("UPDATE calendar_slots SET version = lower(hex(randomblob(16)))")
-            db.execute("CREATE TABLE IF NOT EXISTS calendar_weeks (monday TEXT PRIMARY KEY NOT NULL)")
+                db.execute("alter table calendar_slots add column version text not null default ''")
+                db.execute("update calendar_slots set version = lower(hex(randomblob(16)))")
+            db.execute("create table if not exists calendar_weeks (monday text primary key not null)")
             yield db
 
     def week(self, monday: date) -> tuple[Slot, ...]:
@@ -109,7 +109,7 @@ class Calendar:
             if slots:
                 return True, slots
             row = db.execute(
-                "SELECT 1 FROM calendar_weeks WHERE monday = ?", (monday.isoformat(),)
+                "select 1 from calendar_weeks where monday = ?", (monday.isoformat(),)
             ).fetchone()
             return row is not None, slots
 
@@ -119,7 +119,7 @@ class Calendar:
                 date.fromisoformat(day): (title, bool(completed))
                 for day, title, completed in db.execute(
                     """
-                SELECT day, title, activity_id IS NOT NULL FROM calendar_slots WHERE day BETWEEN ? AND ?
+                select day, title, activity_id is not null from calendar_slots where day between ? and ?
             """,
                     (start.isoformat(), end.isoformat()),
                 )
@@ -129,7 +129,7 @@ class Calendar:
         with self._database() as db:
             row = db.execute(
                 """
-                SELECT day, program FROM calendar_slots WHERE day >= ? AND activity_id IS NULL ORDER BY day LIMIT 1
+                select day, program from calendar_slots where day >= ? and activity_id is null order by day limit 1
             """,
                 (today.isoformat(),),
             ).fetchone()
@@ -139,7 +139,7 @@ class Calendar:
         with self._database() as db:
             return dict(
                 db.execute(
-                    "SELECT program, max(activity_day) FROM calendar_slots WHERE activity_day < ? GROUP BY program",
+                    "select program, max(activity_day) from calendar_slots where activity_day < ? group by program",
                     (start.isoformat(),),
                 )
             )
@@ -151,7 +151,7 @@ class Calendar:
     def completion_data(self, start: date, end: date) -> tuple[list[tuple[str, str, str, int | None]], set[int]] | None:
         with self._database() as db:
             schedule: list[tuple[str, str, str, int | None]] = db.execute(
-                "SELECT day, program, title, activity_id FROM calendar_slots WHERE day BETWEEN ? AND ?",
+                "select day, program, title, activity_id from calendar_slots where day between ? and ?",
                 (start.isoformat(), end.isoformat()),
             ).fetchall()
             if not any(activity_id is None for _, _, _, activity_id in schedule):
@@ -167,15 +167,15 @@ class Calendar:
             return plans
         with self._database() as db:
             rows = db.execute(
-                """WITH requested AS (
-                       SELECT CAST(key AS INTEGER) AS id, value AS actual FROM json_each(?)
+                """with requested as (
+                       select cast(key as integer) as id, value as actual from json_each(?)
                    )
-                   SELECT id, day, program, activity_id, version, snapshot, title
-                   FROM requested JOIN calendar_slots
-                     ON activity_id = id OR (activity_id IS NULL
-                        AND day BETWEEN date(actual, '-7 days') AND coalesce(date(actual, '+7 days'), '9999-12-31')
-                        AND NOT EXISTS (SELECT 1 FROM calendar_slots WHERE activity_id = id))
-                   ORDER BY day""",
+                   select id, day, program, activity_id, version, snapshot, title
+                   from requested join calendar_slots
+                     on activity_id = id or (activity_id is null
+                        and day between date(actual, '-7 days') and coalesce(date(actual, '+7 days'), '9999-12-31')
+                        and not exists (select 1 from calendar_slots where activity_id = id))
+                   order by day""",
                 (json.dumps({ident: str(day) for ident, day in days.items()}),),
             ).fetchall()
         parsed: dict[str, _ReviewPlan] = {}
@@ -200,39 +200,39 @@ class Calendar:
     def replace_week(self, start: date, end: date, rows: list[tuple[date, str, str, list[Exercise]]]) -> None:
         with self._database() as db:
             db.execute(
-                "DELETE FROM calendar_slots WHERE day BETWEEN ? AND ? AND activity_id IS NULL",
+                "delete from calendar_slots where day between ? and ? and activity_id is null",
                 (start.isoformat(), end.isoformat()),
             )
             for day, reference, title, exercises in rows:
                 inserted = db.execute(
-                    """INSERT INTO calendar_slots (day, program, title, version, snapshot)
-                       VALUES (?, ?, ?, lower(hex(randomblob(16))), ?) ON CONFLICT(day) DO NOTHING""",
+                    """insert into calendar_slots (day, program, title, version, snapshot)
+                       values (?, ?, ?, lower(hex(randomblob(16))), ?) on conflict(day) do nothing""",
                     (day.isoformat(), reference, title, format_toml(title, exercises)),
                 ).rowcount
                 if inserted:
                     continue
                 existing = db.execute(
-                    "SELECT program FROM calendar_slots WHERE day = ?", (day.isoformat(),)
+                    "select program from calendar_slots where day = ?", (day.isoformat(),)
                 ).fetchone()
                 assert existing is not None  # The insert conflicted with this day in the same transaction.
                 if existing[0] != reference:
                     raise ValueError(tr("Cannot change a completed workout on {day}.", day=day))
-            db.execute("INSERT OR IGNORE INTO calendar_weeks (monday) VALUES (?)", (start.isoformat(),))
+            db.execute("insert or ignore into calendar_weeks (monday) values (?)", (start.isoformat(),))
 
     def link(self, day: date, activity_id: int, activity_day: date) -> None:
         with self._database() as db:
             updated = db.execute(
                 """
-                UPDATE calendar_slots SET activity_id = ?, activity_day = ?, version = lower(hex(randomblob(16)))
-                WHERE day = ? AND activity_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM calendar_slots WHERE activity_id = ?)
+                update calendar_slots set activity_id = ?, activity_day = ?, version = lower(hex(randomblob(16)))
+                where day = ? and activity_id is null
+                and not exists (select 1 from calendar_slots where activity_id = ?)
             """,
                 (activity_id, activity_day.isoformat(), day.isoformat(), activity_id),
             ).rowcount
             if updated:
                 return
             slot = db.execute(
-                "SELECT activity_id FROM calendar_slots WHERE day = ?", (day.isoformat(),)
+                "select activity_id from calendar_slots where day = ?", (day.isoformat(),)
             ).fetchone()
             if slot is None:
                 raise ValueError(tr("No confirmed workout is scheduled on {day}.", day=day))
@@ -245,31 +245,31 @@ class Calendar:
     def move(self, source: date, target: date, version: str) -> None:
         with self._database() as db:
             current = db.execute(
-                "SELECT version, activity_id FROM calendar_slots WHERE day = ?",
+                "select version, activity_id from calendar_slots where day = ?",
                 (source.isoformat(),),
             ).fetchone()
             if current != (version, None):
                 raise CalendarConflict(
                     "План уже изменился или тренировка подтверждена. Обнови неделю и повтори."
                 )
-            if db.execute("SELECT 1 FROM calendar_slots WHERE day = ?", (target.isoformat(),)).fetchone():
+            if db.execute("select 1 from calendar_slots where day = ?", (target.isoformat(),)).fetchone():
                 raise CalendarConflict("На эту дату уже запланирована тренировка. Выбери другой день.")
             db.execute(
-                "UPDATE calendar_slots SET day = ?, version = lower(hex(randomblob(16))) WHERE day = ?",
+                "update calendar_slots set day = ?, version = lower(hex(randomblob(16))) where day = ?",
                 (target.isoformat(), source.isoformat()),
             )
             # Keep the schedule confirmed if its last slot moved to another week.
             db.execute(
-                "INSERT OR IGNORE INTO calendar_weeks (monday) VALUES (?)", (week_start(source).isoformat(),)
+                "insert or ignore into calendar_weeks (monday) values (?)", (week_start(source).isoformat(),)
             )
 
     def unlink(self, day: date, activity_id: int, version: str) -> None:
         with self._database() as db:
             if not db.execute(
                 """
-                UPDATE calendar_slots
-                SET activity_id = NULL, activity_day = NULL, version = lower(hex(randomblob(16)))
-                WHERE day = ? AND activity_id = ? AND version = ?
+                update calendar_slots
+                set activity_id = null, activity_day = null, version = lower(hex(randomblob(16)))
+                where day = ? and activity_id = ? and version = ?
             """,
                 (day.isoformat(), activity_id, version),
             ).rowcount:

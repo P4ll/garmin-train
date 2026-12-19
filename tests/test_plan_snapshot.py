@@ -102,12 +102,12 @@ def test_legacy_review_uses_live_template_when_available(tmp_path: Path) -> None
     template.write_text("# Current title\nWarmup: 3\n", encoding="utf-8")
     reference = str(template)
     with files.training_database(tmp_path) as db:
-        db.execute("""CREATE TABLE calendar_slots (
-            day TEXT PRIMARY KEY NOT NULL, program TEXT NOT NULL, title TEXT NOT NULL,
-            activity_id INTEGER UNIQUE, activity_day TEXT, version TEXT NOT NULL
+        db.execute("""create table calendar_slots (
+            day text primary key not null, program text not null, title text not null,
+            activity_id integer unique, activity_day text, version text not null
         )""")
         db.execute(
-            "INSERT INTO calendar_slots VALUES (?, ?, ?, ?, ?, ?)",
+            "insert into calendar_slots values (?, ?, ?, ?, ?, ?)",
             (MONDAY.isoformat(), reference, "Confirmed title", 71, MONDAY.isoformat(), "legacy-version"),
         )
     calendar = Calendar(tmp_path)

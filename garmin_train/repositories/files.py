@@ -149,10 +149,10 @@ def training_database(root: Path) -> Iterator[sqlite3.Connection]:
     if os.name != "nt" and stat.S_IMODE(mode) != 0o600:
         path.chmod(0o600, follow_symlinks=False)
     with closing(sqlite3.connect(path, timeout=30)) as db:
-        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("pragma foreign_keys = on")
         with db:
             # Serialize migration and read-modify-write transactions before taking a snapshot.
-            db.execute("BEGIN IMMEDIATE")
+            db.execute("begin immediate")
             _migrate_workouts(db, root)
             yield db
 
@@ -169,20 +169,20 @@ def database_backup(root: Path) -> Iterator[Path]:
 
 
 def _migrate_workouts(db: sqlite3.Connection, root: Path) -> None:
-    db.execute("CREATE TABLE IF NOT EXISTS storage_migrations (name TEXT PRIMARY KEY)")
+    db.execute("create table if not exists storage_migrations (name text primary key)")
     migration = "workout-json-v1"
-    if db.execute("SELECT 1 FROM storage_migrations WHERE name = ?", (migration,)).fetchone():
+    if db.execute("select 1 from storage_migrations where name = ?", (migration,)).fetchone():
         return
-    db.execute("""CREATE TABLE workouts (
-        activity_id INTEGER PRIMARY KEY,
-        date TEXT NOT NULL,
-        details TEXT NOT NULL
+    db.execute("""create table workouts (
+        activity_id integer primary key,
+        date text not null,
+        details text not null
     )""")
-    db.execute("""CREATE TABLE workout_sets (
-        activity_id INTEGER NOT NULL REFERENCES workouts(activity_id) ON DELETE CASCADE,
-        position INTEGER NOT NULL,
-        payload TEXT NOT NULL,
-        PRIMARY KEY (activity_id, position)
+    db.execute("""create table workout_sets (
+        activity_id integer not null references workouts(activity_id) on delete cascade,
+        position integer not null,
+        payload text not null,
+        primary key (activity_id, position)
     )""")
     for path in sorted((root / "workouts").glob("*.json")):
         log = read_json(path)
@@ -190,7 +190,7 @@ def _migrate_workouts(db: sqlite3.Connection, root: Path) -> None:
         if type(activity_id) is not int or str(activity_id) != path.stem:
             raise ValueError(tr("Invalid activity ID in workout journal: {name}", name=path.name))
         _write_workout(db, activity_id, cast(WorkoutLog, log))
-    db.execute("INSERT INTO storage_migrations (name) VALUES (?)", (migration,))
+    db.execute("insert into storage_migrations (name) values (?)", (migration,))
 
 
 def _write_workout(db: sqlite3.Connection, activity_id: int, log: WorkoutLog) -> None:
@@ -199,22 +199,22 @@ def _write_workout(db: sqlite3.Connection, activity_id: int, log: WorkoutLog) ->
             or not isinstance(date, str) or not isinstance(sets, list)):
         raise ValueError(tr("Invalid workout log"))
     details = {key: value for key, value in log.items() if key not in ("activity_id", "date", "sets")}
-    db.execute("""INSERT INTO workouts (activity_id, date, details) VALUES (?, ?, ?)
-        ON CONFLICT (activity_id) DO UPDATE SET date = excluded.date, details = excluded.details""",
+    db.execute("""insert into workouts (activity_id, date, details) values (?, ?, ?)
+        on conflict (activity_id) do update set date = excluded.date, details = excluded.details""",
                (activity_id, date, json.dumps(details, allow_nan=False)))
-    db.execute("DELETE FROM workout_sets WHERE activity_id = ?", (activity_id,))
-    db.executemany("INSERT INTO workout_sets (activity_id, position, payload) VALUES (?, ?, ?)",
+    db.execute("delete from workout_sets where activity_id = ?", (activity_id,))
+    db.executemany("insert into workout_sets (activity_id, position, payload) values (?, ?, ?)",
                    ((activity_id, position, json.dumps(row, allow_nan=False)) for position, row in enumerate(sets)))
 
 
 def _read_workouts(db: sqlite3.Connection, activity_id: int | None = None) -> dict[int, WorkoutLog]:
-    where, params = ("", ()) if activity_id is None else (" WHERE activity_id = ?", (activity_id,))
+    where, params = ("", ()) if activity_id is None else (" where activity_id = ?", (activity_id,))
     logs: dict[int, WorkoutLog] = {
         ident: cast(WorkoutLog, {"activity_id": ident, "date": day, "sets": []} | json.loads(details))
-        for ident, day, details in db.execute("SELECT activity_id, date, details FROM workouts" + where, params)
+        for ident, day, details in db.execute("select activity_id, date, details from workouts" + where, params)
     }
     for ident, payload in db.execute(
-        "SELECT activity_id, payload FROM workout_sets" + where + " ORDER BY activity_id, position", params,
+        "select activity_id, payload from workout_sets" + where + " order by activity_id, position", params,
     ):
         logs[ident]["sets"].append(cast(WorkoutSet, json.loads(payload)))
     return logs
@@ -235,7 +235,7 @@ def backup_workout(
 def save_workout(root: Path, activity_id: int, log: WorkoutLog | None) -> None:
     with training_database(root) as db:
         if log is None:
-            db.execute("DELETE FROM workouts WHERE activity_id = ?", (activity_id,))
+            db.execute("delete from workouts where activity_id = ?", (activity_id,))
         else:
             _write_workout(db, activity_id, log)
 
@@ -249,7 +249,7 @@ def workout_logs(root: Path) -> Iterator[WorkoutLog]:
 def workout_summaries(root: Path, start: date, end: date) -> list[tuple[int, str, str]]:
     with training_database(root) as db:
         rows = db.execute(
-            "SELECT activity_id, date, details FROM workouts WHERE date BETWEEN ? AND ? ORDER BY date, activity_id",
+            "select activity_id, date, details from workouts where date between ? and ? order by date, activity_id",
             (start.isoformat(), end.isoformat()),
         )
         return [(ident, day, cast(str, json.loads(details)["program"])) for ident, day, details in rows]
@@ -266,18 +266,18 @@ def journal_workouts(
                 return str(text or "").casefold().replace("ё", "е")
 
             db.create_function("journal_fold", 1, fold, deterministic=True)
-            clause = """AND (instr(journal_fold(json_extract(details, '$.program')), ?) OR EXISTS (
-                SELECT 1 FROM workout_sets
-                WHERE activity_id = workouts.activity_id AND instr(journal_fold(json_extract(payload, '$[1]')), ?)
+            clause = """and (instr(journal_fold(json_extract(details, '$.program')), ?) or exists (
+                select 1 from workout_sets
+                where activity_id = workouts.activity_id and instr(journal_fold(json_extract(payload, '$[1]')), ?)
             ))"""
             query = fold(search)
             params.extend((query, query))
         rows = db.execute(
-            f"""SELECT page.activity_id, page.date, page.details, sets.payload
-                FROM (SELECT activity_id, date, details FROM workouts WHERE date BETWEEN ? AND ? {clause}
-                      ORDER BY date DESC, activity_id DESC LIMIT ? OFFSET ?) AS page
-                LEFT JOIN workout_sets AS sets ON sets.activity_id = page.activity_id
-                ORDER BY page.date DESC, page.activity_id DESC, sets.position""",
+            f"""select page.activity_id, page.date, page.details, sets.payload
+                from (select activity_id, date, details from workouts where date between ? and ? {clause}
+                      order by date desc, activity_id desc limit ? offset ?) as page
+                left join workout_sets as sets on sets.activity_id = page.activity_id
+                order by page.date desc, page.activity_id desc, sets.position""",
             (*params, limit, offset),
         )
         logs: dict[int, WorkoutLog] = {}

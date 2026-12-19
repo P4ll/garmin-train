@@ -13,11 +13,11 @@ from garmin_train.repositories.files import training_database
 @contextmanager
 def _database(root: Path) -> Iterator[Connection]:
     with training_database(root) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS coach_plans (
-            program TEXT PRIMARY KEY NOT NULL,
-            goals TEXT NOT NULL,
-            cycle_start TEXT,
-            deload_week TEXT
+        db.execute("""create table if not exists coach_plans (
+            program text primary key not null,
+            goals text not null,
+            cycle_start text,
+            deload_week text
         )""")
         yield db
 
@@ -25,7 +25,7 @@ def _database(root: Path) -> Iterator[Connection]:
 def load_plan(root: Path, program: str) -> CoachPlan:
     with _database(root) as db:
         row = db.execute(
-            "SELECT goals, cycle_start, deload_week FROM coach_plans WHERE program = ?", (program,)
+            "select goals, cycle_start, deload_week from coach_plans where program = ?", (program,)
         ).fetchone()
     if row is None:
         return CoachPlan()
@@ -40,8 +40,8 @@ def load_plan(root: Path, program: str) -> CoachPlan:
 def save_plan(root: Path, program: str, settings: CoachPlan) -> None:
     with _database(root) as db:
         db.execute(
-            """INSERT INTO coach_plans (program, goals, cycle_start, deload_week) VALUES (?, ?, ?, ?)
-               ON CONFLICT(program) DO UPDATE SET goals=excluded.goals, cycle_start=excluded.cycle_start,
+            """insert into coach_plans (program, goals, cycle_start, deload_week) values (?, ?, ?, ?)
+               on conflict(program) do update set goals=excluded.goals, cycle_start=excluded.cycle_start,
                deload_week=excluded.deload_week""",
             (program, json.dumps(settings.goals, ensure_ascii=False, allow_nan=False),
              week_start(settings.cycle_start).isoformat() if settings.cycle_start else None,

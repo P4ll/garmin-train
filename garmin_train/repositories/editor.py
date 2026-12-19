@@ -9,12 +9,12 @@ from garmin_train.repositories.files import training_database
 
 def save_corrections(root: Path, pairs: Iterable[tuple[str, str]]) -> None:
     with training_database(root) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS editor_corrections (
-            source TEXT NOT NULL,
-            target TEXT NOT NULL,
-            PRIMARY KEY (source, target)
+        db.execute("""create table if not exists editor_corrections (
+            source text not null,
+            target text not null,
+            primary key (source, target)
         )""")
-        db.executemany("INSERT OR IGNORE INTO editor_corrections (source, target) VALUES (?, ?)", pairs)
+        db.executemany("insert or ignore into editor_corrections (source, target) values (?, ?)", pairs)
 
 
 def editor_history(
@@ -22,16 +22,16 @@ def editor_history(
 ) -> tuple[WorkoutLog | None, dict[str, str]]:
     with training_database(root) as db:
         previous = db.execute(
-            """SELECT activity_id, date, details FROM workouts
-               WHERE (date, activity_id) < (?, ?)
-               ORDER BY (json_extract(details, '$.program') = ?) DESC, date DESC, activity_id DESC LIMIT 1""",
+            """select activity_id, date, details from workouts
+               where (date, activity_id) < (?, ?)
+               order by (json_extract(details, '$.program') = ?) desc, date desc, activity_id desc limit 1""",
             (prior["date"], prior["activity_id"], title),
         ).fetchone()
         log = None
         if previous:
             ident, day, details = previous
             sets = db.execute(
-                "SELECT payload FROM workout_sets WHERE activity_id = ? ORDER BY position", (ident,)
+                "select payload from workout_sets where activity_id = ? order by position", (ident,)
             )
             log = cast(
                 WorkoutLog,
@@ -41,10 +41,10 @@ def editor_history(
         remembered = {}
         if (
             suggestions
-            and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'editor_corrections'").fetchone()
+            and db.execute("select 1 from sqlite_master where name = 'editor_corrections'").fetchone()
         ):
             remembered = dict(
-                db.execute("""SELECT source, min(target) FROM editor_corrections
-                                           GROUP BY source HAVING count(*) = 1""")
+                db.execute("""select source, min(target) from editor_corrections
+                                           group by source having count(*) = 1""")
             )
     return log, remembered

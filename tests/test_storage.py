@@ -41,7 +41,7 @@ def test_migration_preserves_optional_fields_order_and_source_without_resurrecti
     assert not list(files.workout_logs(tmp_path))
     assert source.read_bytes() == source_bytes
     with files.training_database(tmp_path) as db:
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert not db.execute("pragma foreign_key_check").fetchall()
 
 
 def test_failed_migration_rolls_back_and_can_retry(tmp_path):
@@ -114,17 +114,17 @@ def test_failed_replacement_keeps_the_previous_workout(tmp_path):
 
 def test_database_context_commits_rolls_back_enforces_foreign_keys_and_closes(tmp_path):
     with files.training_database(tmp_path) as db:
-        db.execute("CREATE TABLE calendar (activity_id INTEGER REFERENCES workouts(activity_id))")
+        db.execute("create table calendar (activity_id integer references workouts(activity_id))")
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
-        db.execute("SELECT 1")
+        db.execute("select 1")
 
     with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), files.training_database(tmp_path) as db:
-        db.execute("CREATE TABLE rolled_back (id INTEGER)")
-        db.execute("INSERT INTO calendar VALUES (42)")
+        db.execute("create table rolled_back (id integer)")
+        db.execute("insert into calendar values (42)")
 
     with files.training_database(tmp_path) as db:
-        assert db.execute("SELECT * FROM calendar").fetchall() == []
-        assert db.execute("SELECT name FROM sqlite_master WHERE name = 'rolled_back'").fetchone() is None
+        assert db.execute("select * from calendar").fetchall() == []
+        assert db.execute("select name from sqlite_master where name = 'rolled_back'").fetchone() is None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")

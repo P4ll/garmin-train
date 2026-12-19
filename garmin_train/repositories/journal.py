@@ -63,11 +63,11 @@ def _effort_version(number: int, key: str, rir: float | None) -> str:
 @contextmanager
 def _effort_database(root: Path) -> Iterator[Connection]:
     with files.training_database(root) as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS set_effort (
-            activity_id INTEGER NOT NULL REFERENCES workouts(activity_id) ON DELETE CASCADE,
-            set_key TEXT NOT NULL,
-            rir REAL NOT NULL CHECK (rir IN (0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4)),
-            PRIMARY KEY (activity_id, set_key)
+        db.execute("""create table if not exists set_effort (
+            activity_id integer not null references workouts(activity_id) on delete cascade,
+            set_key text not null,
+            rir real not null check (rir in (0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4)),
+            primary key (activity_id, set_key)
         )""")
         yield db
 
@@ -91,7 +91,7 @@ class Journal:
         patch = {"program": name, "program_from_garmin": True if from_garmin else None, "revision": None}
         with files.training_database(self.root) as db:
             db.execute(
-                "UPDATE workouts SET details = json_patch(details, ?) WHERE activity_id = ?",
+                "update workouts set details = json_patch(details, ?) where activity_id = ?",
                 (json.dumps(patch), activity_id),
             )
 
@@ -153,7 +153,7 @@ class Journal:
         stored: dict[int, dict[str, float]] = {}
         with _effort_database(self.root) as db:
             for activity_id, key, rir in db.execute(
-                "SELECT activity_id, set_key, rir FROM set_effort WHERE activity_id IN (SELECT value FROM json_each(?))",
+                "select activity_id, set_key, rir from set_effort where activity_id in (select value from json_each(?))",
                 (json.dumps(list(ids)),),
             ):
                 stored.setdefault(activity_id, {})[key] = rir
@@ -182,15 +182,15 @@ class Journal:
             if key is None:
                 return False
             current = db.execute(
-                "SELECT rir FROM set_effort WHERE activity_id = ? AND set_key = ?", (activity_id, key)
+                "select rir from set_effort where activity_id = ? and set_key = ?", (activity_id, key)
             ).fetchone()
             if version != _effort_version(number, key, current[0] if current else None):
                 return False
             if rir is None:
-                db.execute("DELETE FROM set_effort WHERE activity_id = ? AND set_key = ?", (activity_id, key))
+                db.execute("delete from set_effort where activity_id = ? and set_key = ?", (activity_id, key))
             else:
-                db.execute("""INSERT INTO set_effort (activity_id, set_key, rir) VALUES (?, ?, ?)
-                    ON CONFLICT (activity_id, set_key) DO UPDATE SET rir = excluded.rir""", (activity_id, key, rir))
+                db.execute("""insert into set_effort (activity_id, set_key, rir) values (?, ?, ?)
+                    on conflict (activity_id, set_key) do update set rir = excluded.rir""", (activity_id, key, rir))
         return True
 
     def page(

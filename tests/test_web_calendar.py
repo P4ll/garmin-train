@@ -213,11 +213,11 @@ def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path
 def test_existing_schedule_can_move_without_reloading_program_files(client, tmp_path, calendar):
     day = week_start(date.today()) + timedelta(days=7)
     with files.training_database(tmp_path) as db:
-        db.execute("""CREATE TABLE calendar_slots (
-            day TEXT PRIMARY KEY NOT NULL, program TEXT NOT NULL, title TEXT NOT NULL,
-            activity_id INTEGER UNIQUE, activity_day TEXT
+        db.execute("""create table calendar_slots (
+            day text primary key not null, program text not null, title text not null,
+            activity_id integer unique, activity_day text
         )""")
-        db.execute("INSERT INTO calendar_slots (day, program, title) VALUES (?, ?, ?)",
+        db.execute("insert into calendar_slots (day, program, title) values (?, ?, ?)",
                    (str(day), "retired-program", "Старая программа"))
     action = _action(client, "/week/move", day)
     target = day + timedelta(days=7)
