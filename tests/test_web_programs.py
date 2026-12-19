@@ -33,7 +33,7 @@ def _save(client, page, rows, *, name="Жим и тяга", target="/programs/ne
 
 def _builder(page):
     form = re.search(r"<form\b[^>]*\bdata-program-builder\b[^>]*>(.*?)</form>", page.text, re.DOTALL)
-    assert form, f"Missing program form on {page.request.path}"
+    assert form, f"Missing program form on {page.url.path}"
     return form[1]
 
 
@@ -50,7 +50,7 @@ def test_create_and_edit_private_program_preserves_order_and_planned_values(clie
         _row("Моя разминка", code="-", pairs=(("0", ""),)),
     ]
     saved = _save(client, page, rows)
-    assert saved.status_code == 303 and saved.location == "/programs"
+    assert saved.status_code == 303 and saved.headers["location"] == "/programs"
     (filename, path), = user_programs(tmp_path).items()
     assert path == tmp_path.resolve() / "programs" / filename and path.is_absolute()
     if os.name != "nt":
@@ -88,12 +88,12 @@ def saved_program(client, tmp_path):
 
 def test_library_previews_personal_exercises_and_schedules_by_filename(client, tmp_path, calendar):
     saved = _save(client, client.get("/programs/new"), [_row("Жим <узкий>", pairs=(("8", "40"), ("6", "42")))])
-    library = client.get(saved.location)
+    library = client.get(saved.headers["location"])
     assert "Жим &lt;узкий&gt;" in library.text
     filename = field(library, "program")
     day = date.today() + timedelta(days=7)
 
-    preview = client.get("/calendar", query_string={"week": day, "program": filename})
+    preview = client.get("/calendar", params={"week": day, "program": filename})
 
     assert preview.status_code == 200
     assert re.search(r"<h2\b[^>]*>\s*Жим и тяга\s*</h2>", preview.text)

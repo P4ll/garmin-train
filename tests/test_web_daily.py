@@ -6,11 +6,14 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from garminconnect import GarminConnectAuthenticationError
 from web_helpers import field, submit
 
 from garmin_train.actions import plan
+from garmin_train.bootstrap import build_workspace
 from garmin_train.domain.plan import week_start
+from garmin_train.handlers.web.dependencies import get_workspace
 from garmin_train.repository import files
 from garmin_train.repository.constants.garmin import TOKEN_FILE
 from garmin_train.repository.garmin import GarminRepository
@@ -59,10 +62,10 @@ def test_backup_download_restores_journal_without_garmin_token(client, tmp_path)
     restored = tmp_path / "restored"
     restored.mkdir()
     database = restored / "training.sqlite3"
-    with submit(client, "/settings/backup") as response:
-        assert "attachment;" in response.headers["Content-Disposition"]
-        assert b"private-garmin-token" not in response.data
-        database.write_bytes(response.data)
+    response = submit(client, "/settings/backup")
+    assert "attachment;" in response.headers["Content-Disposition"]
+    assert b"private-garmin-token" not in response.content
+    database.write_bytes(response.content)
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("pragma integrity_check").fetchone() == ("ok",)
     assert files.read_workout(restored, 71) == workout
@@ -78,6 +81,19 @@ def test_display_settings_apply_to_other_pages(client, tmp_path):
     assert 'data-theme="dark"' in home
     assert "881,85 фунт." in home
     assert "400 кг" not in home
+
+
+def test_workspace_override_isolates_settings_and_journal(client, tmp_path):
+    other = build_workspace(tmp_path / "other")
+    other.journal.save(71, {"date": "2026-12-01", "activity_id": 71, "program": "Спина", "sets": []})
+    client.app.dependency_overrides[get_workspace] = lambda: other
+
+    assert 'data-theme="dark"' in submit(client, "/settings", theme="dark").text
+    assert client.get("/workouts/71").status_code == 200
+
+    del client.app.dependency_overrides[get_workspace]
+    assert 'data-theme="auto"' in client.get("/").text
+    assert client.get("/workouts/71").status_code == 404
 
 
 def test_unknown_program_path_cannot_replace_saved_schedule(client, calendar):
@@ -126,7 +142,7 @@ def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tm
     garmin.set_activity_name.side_effect = rename
     response = client.post(url, data=data, follow_redirects=True)
     garmin.set_activity_name.assert_called_once_with("71", "Ноги")
-    assert response.status_code == 200 and response.request.path == "/workouts/71"
+    assert response.status_code == 200 and response.url.path == "/workouts/71"
     assert re.search(r"<h1\b[^>]*>\s*Ноги\s*</h1>", response.text)
     assert files.read_workout(tmp_path, 71)["program"] == "Ноги"
     assert client.post(url, data=data).status_code == 409
@@ -155,7 +171,9 @@ def test_automatic_import_requests_two_weeks_and_throttles_repeated_visits(clien
     token.touch()
     garmin.search_activities.return_value = []
 
-    assert submit(client, "/sync", auto="1").json == {"refresh": True}
+    csrf = field(client.get("/"), "csrf")
+    response = client.post("/sync", files={"csrf": (None, csrf), "auto": (None, "1")})
+    assert response.json() == {"refresh": True}
     assert f"{start:%d.%m.%Y} — {today:%d.%m.%Y}" in client.get("/").text
     assert submit(client, "/sync", auto="1").status_code == 204
     garmin.search_activities.assert_called_once()
@@ -210,7 +228,7 @@ def test_mfa_challenge_is_single_use_and_bound_to_one_browser(client, tmp_path, 
     assert "Код подтверждения" in page.text
     assert "private" not in page.text
 
-    other = client.application.test_client()
+    other = TestClient(client.app, base_url=client.base_url)
     assert submit(other, "/settings/garmin", code="1234").status_code == 400
     login_api.resume_login.assert_not_called()
     assert not token.exists()

@@ -92,4 +92,4 @@ uv run app.py export 2026-11-01 2026-11-30 strength.csv
 
 Если обновляетесь с версии, которая хранила журнал в `programs/workouts/`, скопируйте эти файлы в `creds/workouts/` до открытия базы. Не перезаписывайте существующие файлы.
 
-Для разработки: `make test` запускает pytest, `make lint` — Ruff и проверку типов приложения через mypy.
+Для разработки: `make test` запускает pytest, `make lint` — Ruff, mypy и Import Linter. Правила импортов — в [linters/](linters/).

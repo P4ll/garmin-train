@@ -5,13 +5,19 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import cast
 
-from flask import abort, flash, redirect, render_template, request, url_for
-from flask.typing import ResponseReturnValue
+from fastapi import HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 
 from garmin_train.actions.programs import DraftRow, draft, journal_draft, summaries
 from garmin_train.actions.workspace import Workspace
-from garmin_train.handlers.web.common import require_activity
+from garmin_train.handlers.web.common import (
+    flash,
+    render,
+    require_activity,
+    url_for,
+)
 from garmin_train.handlers.web.constants.programs import MAX_EXERCISES, MAX_SETS
+from garmin_train.handlers.web.dependencies import Fields, WorkspaceDep
 from garmin_train.i18n import tr
 
 
@@ -69,6 +75,7 @@ def _entry(row: DraftRow, number: int) -> dict[str, object]:
 
 
 def _builder(
+    request: Request,
     name: str = "",
     rows: Sequence[DraftRow] = (),
     *,
@@ -77,11 +84,11 @@ def _builder(
     error: str | None = None,
     source: str | None = None,
     status: int = 200,
-) -> tuple[str, int]:
+) -> Response:
     if len(rows) > MAX_EXERCISES or any(len(row["sets"]) > MAX_SETS for row in rows):
         raise ValueError("В конструкторе доступно до 100 упражнений и до 100 подходов на упражнение.")
-    return render_template(
-        "program_builder.html",
+    return render(
+        request, "program_builder.html", status,
         name=name,
         rows=rows,
         filename=filename,
@@ -91,75 +98,74 @@ def _builder(
         status=status,
         max_sets=MAX_SETS,
         max_exercises=MAX_EXERCISES,
-    ), status
+    )
 
 
-class ProgramViews:
-    def __init__(self, workspace: Workspace) -> None:
-        self.workspace = workspace
-        self.library = workspace.library
+def programs_list(request: Request, workspace: WorkspaceDep) -> Response:
+    return render(
+        request, "programs.html",
+        today=date.today(),
+        user=summaries(workspace, workspace.library.personal()),
+        builtins=summaries(workspace, workspace.library.builtins()),
+    )
 
-    def programs_list(self) -> str:
-        return render_template(
-            "programs.html",
-            today=date.today(),
-            user=summaries(self.workspace, self.library.personal()),
-            builtins=summaries(self.workspace, self.library.builtins()),
+
+def program_new(request: Request, form: Fields, workspace: WorkspaceDep) -> Response:
+    if request.method == "POST":
+        return _save(request, form, workspace)
+    if (activity_id := request.query_params.get("activity_id")) is not None:
+        if not re.fullmatch(r"[0-9]{1,19}", activity_id):
+            raise HTTPException(404)
+        ident = int(activity_id)
+        require_activity(ident)
+        if (source := journal_draft(workspace, ident)) is None:
+            raise HTTPException(404)
+        name, rows = source
+        return _builder(request, name, rows, source="Из локальной записи журнала")
+    return _builder(request)
+
+
+def program_edit(request: Request, form: Fields, workspace: WorkspaceDep, filename: str) -> Response:
+    if (path := workspace.library.personal().get(filename)) is None:
+        raise HTTPException(404)
+    if request.method == "POST":
+        return _save(request, form, workspace, filename)
+    name, exercises, version = workspace.library.versioned(path)
+    return _builder(request, name, draft(exercises), filename=filename, version=version)
+
+
+def program_duplicate(request: Request, workspace: WorkspaceDep, filename: str) -> Response:
+    templates = workspace.library.templates()
+    if (path := templates.get(filename)) is None:
+        raise HTTPException(404)
+    name, exercises = workspace.library.load(str(path))
+    return _builder(request, f"{name} — копия", draft(exercises), source=f"Копия программы «{name}»")
+
+
+def _save(request: Request, form: Fields, workspace: Workspace, filename: str | None = None) -> Response:
+    name, version = form.get("name", ""), form.get("version", "")
+    rows: Sequence[DraftRow] = ()
+    try:
+        rows = _read_draft(form.get("exercises", ""))
+        if not _text(name, 160) or not name.strip() or len(name.splitlines()) != 1:
+            raise ValueError("Укажи название программы (до 160 символов, одной строкой).")
+        name, exercises = workspace.library.parse(
+            {"name": name, "exercises": [_entry(row, index) for index, row in enumerate(rows, 1)]}
         )
-
-    def program_new(self) -> ResponseReturnValue:
-        if request.method == "POST":
-            return self._save()
-        if (activity_id := request.args.get("activity_id")) is not None:
-            if not re.fullmatch(r"[0-9]{1,19}", activity_id):
-                abort(404)
-            ident = int(activity_id)
-            require_activity(ident)
-            if (source := journal_draft(self.workspace, ident)) is None:
-                abort(404)
-            name, rows = source
-            return _builder(name, rows, source="Из локальной записи журнала")
-        return _builder()
-
-    def program_edit(self, filename: str) -> ResponseReturnValue:
-        if (path := self.library.personal().get(filename)) is None:
-            abort(404)
-        if request.method == "POST":
-            return self._save(filename)
-        name, exercises, version = self.library.versioned(path)
-        return _builder(name, draft(exercises), filename=filename, version=version)
-
-    def program_duplicate(self, filename: str) -> tuple[str, int]:
-        templates = self.library.templates()
-        if (path := templates.get(filename)) is None:
-            abort(404)
-        name, exercises = self.library.load(str(path))
-        return _builder(f"{name} — копия", draft(exercises), source=f"Копия программы «{name}»")
-
-    def _save(self, filename: str | None = None) -> ResponseReturnValue:
-        name, version = request.form.get("name", ""), request.form.get("version", "")
-        rows: Sequence[DraftRow] = ()
-        try:
-            rows = _read_draft(request.form.get("exercises", ""))
-            if not _text(name, 160) or not name.strip() or len(name.splitlines()) != 1:
-                raise ValueError("Укажи название программы (до 160 символов, одной строкой).")
-            name, exercises = self.library.parse(
-                {"name": name, "exercises": [_entry(row, index) for index, row in enumerate(rows, 1)]}
-            )
-        except ValueError as error:
-            return _builder(name, rows, filename=filename, version=version, error=str(error), status=400)
-        try:
-            saved = self.library.save(filename, version, name, exercises)
-        except FileExistsError:
-            return _builder(name, rows, error="Имя файла уже занято. Повтори сохранение.", status=409)
-        if saved is None:
-            return _builder(
-                name,
-                rows,
-                filename=filename,
-                version=version,
-                error="Программа изменилась после открытия. Открой актуальную версию в новой вкладке.",
-                status=409,
-            )
-        flash("Программа сохранена. Её можно выбрать в календаре.", "success")
-        return redirect(url_for("programs_list"), 303)
+    except ValueError as error:
+        return _builder(request, name, rows, filename=filename, version=version, error=str(error), status=400)
+    try:
+        saved = workspace.library.save(filename, version, name, exercises)
+    except FileExistsError:
+        return _builder(request, name, rows, error="Имя файла уже занято. Повтори сохранение.", status=409)
+    if saved is None:
+        return _builder(
+            request, name,
+            rows,
+            filename=filename,
+            version=version,
+            error="Программа изменилась после открытия. Открой актуальную версию в новой вкладке.",
+            status=409,
+        )
+    flash(request, "Программа сохранена. Её можно выбрать в календаре.", "success")
+    return RedirectResponse(url_for(request, "programs_list"), 303)

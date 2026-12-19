@@ -6,7 +6,7 @@ run:
 lint:
 	uv run --locked ruff check .
 	uv run --locked mypy
-	uv run --locked python check_layers.py
+	uv run --locked lint-imports --no-logo --no-cache linters/importlinter.toml
 
 test:
 	uv run --locked pytest

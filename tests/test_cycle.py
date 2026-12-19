@@ -65,7 +65,7 @@ def coach_form(client, calendar, tmp_path, no_garmin):
     program = tmp_path / "upper.txt"
     program.write_text("# Верх\nЖим — 2 подхода\nРазминка — 1 подход\nТяга — 3 подхода\n", encoding="utf-8")
     save_week(calendar, week_start(day), {day: str(program)})
-    page = client.get("/calendar", query_string={"week": day, "day": day})
+    page = client.get("/calendar", params={"week": day, "day": day})
     assert page.status_code == 200
     assert 'action="/coach/plan"' in page.text
     return {"csrf": field(page, "csrf"), "day": day.isoformat(), "program": str(program)}
@@ -78,12 +78,12 @@ def test_calendar_persists_goals_and_dates_then_can_clear_them(client, tmp_path,
         "kg-3": "60", "reps-3": "12",
     })
     assert redirect.status_code == 303
-    assert redirect.location.startswith("/calendar?")
+    assert redirect.headers["location"].startswith("/calendar?")
     assert load_plan(tmp_path, coach_form["program"]) == CoachPlan(
         {"Жим": (82.5, 8), "Тяга": (60, 12)}, date(2025, 12, 29), date(2026, 1, 5)
     )
 
-    reloaded = make_client(tmp_path).get(redirect.location)
+    reloaded = make_client(tmp_path).get(redirect.headers["location"])
     assert reloaded.status_code == 200
     assert field(reloaded, "cycle_start") == "2025-12-29"
     assert field(reloaded, "deload_week") == "2026-01-05"

@@ -3,8 +3,8 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Literal, NotRequired, TypedDict, cast
 
-from flask import abort, redirect, render_template, request, url_for
-from flask.typing import ResponseReturnValue
+from fastapi import HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 
 from garmin_train.actions.history import (
     HistoryRow,
@@ -14,9 +14,9 @@ from garmin_train.actions.history import (
     workout_summaries,
 )
 from garmin_train.actions.review import review_workout
-from garmin_train.actions.workspace import Workspace
-from garmin_train.handlers.web.common import require_activity
+from garmin_train.handlers.web.common import render, require_activity, url_for
 from garmin_train.handlers.web.constants.journal import METRICS, PAGE_SIZE
+from garmin_train.handlers.web.dependencies import CalendarDep, Fields, JournalDep
 
 type _Metric = Literal["weight", "reps", "volume"]
 
@@ -52,9 +52,9 @@ def _dates(date_from: str, date_to: str) -> tuple[date, date]:
     return start, end
 
 
-def _page() -> int:
+def _page(request: Request) -> int:
     try:
-        page = int(request.args.get("page", 1))
+        page = int(request.query_params.get("page", 1))
         if 1 <= page <= (2**63 - 1) // PAGE_SIZE + 1:
             return page
     except ValueError:
@@ -95,81 +95,86 @@ def _chart(history: list[HistoryRow], metric: _Metric, label: str) -> _Chart:
     }
 
 
-class JournalViews:
-    def __init__(self, workspace: Workspace) -> None:
-        self.calendar = workspace.calendar
-        self.journal_store = workspace.journal
+def journal(request: Request, store: JournalDep, calendar: CalendarDep) -> Response:
+    filters = {key: request.query_params.get(key, "").strip() for key in ("q", "date_from", "date_to")}
+    try:
+        start, end = _dates(filters["date_from"], filters["date_to"])
+        page = _page(request)
+    except ValueError as error:
+        return render(request, "journal.html", 400, filters=filters, error=str(error))
+    logs, has_more = store.page(
+        start, end, search=filters["q"], limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE
+    )
+    summaries = workout_summaries(logs, calendar, store)
+    catalog = store.catalog()
+    entries = [
+        (log, recent_exercise_names(log, catalog, limit=3), summaries[log["activity_id"]]) for log in logs
+    ]
+    return render(request, "journal.html", filters=filters, entries=entries, page=page, has_more=has_more)
 
-    def journal(self) -> str | tuple[str, int]:
-        filters = {key: request.args.get(key, "").strip() for key in ("q", "date_from", "date_to")}
-        try:
-            start, end = _dates(filters["date_from"], filters["date_to"])
-            page = _page()
-        except ValueError as error:
-            return render_template("journal.html", filters=filters, error=str(error)), 400
-        logs, has_more = self.journal_store.page(
-            start, end, search=filters["q"], limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE
+
+def workout_detail(request: Request, store: JournalDep, calendar: CalendarDep, activity_id: int) -> Response:
+    require_activity(activity_id)
+    if (log := store.read(activity_id)) is None:
+        raise HTTPException(404)
+    groups = [(name, list(sets)) for name, sets in groupby(log["sets"], itemgetter(1))]
+    review = None
+    efforts = {}
+    if groups:
+        day = date.fromisoformat(log["date"])
+        plans = calendar.review_plans(activity_id, day)
+        history = calendar.workouts(date.min, day)
+        efforts = store.efforts(history)
+        review = review_workout(log, history, plans, store, efforts)
+    return render(
+        request, "workout_detail.html", log=log, groups=groups, review=review, efforts=efforts,
+        effort_versions=store.effort_versions(log, efforts), effort_values=_EFFORT_VALUES,
+    )
+
+
+def save_workout_effort(
+    request: Request,
+    form: Fields,
+    store: JournalDep,
+    activity_id: int,
+    number: int,
+) -> Response:
+    require_activity(activity_id)
+    back_url = url_for(request, "workout_detail", activity_id=activity_id, _anchor="workout-effort")
+    score = form.get("effort")
+    if score is None or (score and score not in _EFFORT_RIR):
+        return render(
+            request, "error.html", 400, message="Выбери оценку из списка или «Без оценки».", back_url=back_url,
         )
-        summaries = workout_summaries(logs, self.calendar, self.journal_store)
-        catalog = self.journal_store.catalog()
-        entries = [
-            (log, recent_exercise_names(log, catalog, limit=3), summaries[log["activity_id"]]) for log in logs
-        ]
-        return render_template("journal.html", filters=filters, entries=entries, page=page, has_more=has_more)
-
-    def workout_detail(self, activity_id: int) -> str:
-        require_activity(activity_id)
-        if (log := self.journal_store.read(activity_id)) is None:
-            abort(404)
-        groups = [(name, list(sets)) for name, sets in groupby(log["sets"], itemgetter(1))]
-        review = None
-        efforts = {}
-        if groups:
-            day = date.fromisoformat(log["date"])
-            plans = self.calendar.review_plans(activity_id, day)
-            history = self.calendar.workouts(date.min, day)
-            efforts = self.journal_store.efforts(history)
-            review = review_workout(log, history, plans, self.journal_store, efforts)
-        return render_template(
-            "workout_detail.html", log=log, groups=groups, review=review, efforts=efforts,
-            effort_versions=self.journal_store.effort_versions(log, efforts), effort_values=_EFFORT_VALUES,
+    if not store.save_effort(
+        activity_id, number, form.get("set_version", ""), _EFFORT_RIR.get(score),
+    ):
+        return render(
+            request, "error.html", 409,
+            message="Подход или его оценка изменились. Открой тренировку заново.", back_url=back_url,
         )
+    return RedirectResponse(url_for(request, "workout_detail", activity_id=activity_id, _anchor=f"effort-set-{number}"), 303)
 
-    def save_workout_effort(self, activity_id: int, number: int) -> ResponseReturnValue:
-        require_activity(activity_id)
-        back_url = url_for("workout_detail", activity_id=activity_id, _anchor="workout-effort")
-        score = request.form.get("effort")
-        if score is None or (score and score not in _EFFORT_RIR):
-            return render_template(
-                "error.html", message="Выбери оценку из списка или «Без оценки».", back_url=back_url,
-            ), 400
-        if not self.journal_store.save_effort(
-            activity_id, number, request.form.get("set_version", ""), _EFFORT_RIR.get(score),
-        ):
-            return render_template(
-                "error.html", message="Подход или его оценка изменились. Открой тренировку заново.", back_url=back_url,
-            ), 409
-        return redirect(url_for("workout_detail", activity_id=activity_id, _anchor=f"effort-set-{number}"), 303)
 
-    def progress_view(self) -> str | tuple[str, int]:
-        filters = {key: request.args.get(key, "").strip() for key in ("exercise", "date_from", "date_to")}
-        workouts = self.calendar.workouts(date.min, date.max)
-        choices = exercise_choices(workouts, self.journal_store.catalog())
-        automatic = not filters["exercise"]
-        try:
-            start, end = _dates(filters["date_from"], filters["date_to"])
-            if automatic and choices:
-                filters["exercise"] = next(iter(choices))
-            history = exercise_history(workouts, self.journal_store, filters["exercise"], start, end) if filters["exercise"] else []
-        except ValueError as error:
-            if automatic and filters["exercise"]:
-                # A non-unique recent name isn't a bad user query.
-                filters["exercise"] = ""
-                return render_template("progress.html", filters=filters, choices=choices)
-            return render_template("progress.html", filters=filters, choices=choices, error=str(error)), 400
-        charts = [_chart(history, cast(_Metric, metric), label) for metric, label in METRICS] if history else []
-        selected = next((chart["metric"] for chart in charts if chart["points"]), "weight")
-        return render_template(
-            "progress.html", filters=filters, choices=choices, history=reversed(history), charts=charts,
-            metrics=METRICS, selected=selected,
-        )
+def progress_view(request: Request, store: JournalDep, calendar: CalendarDep) -> Response:
+    filters = {key: request.query_params.get(key, "").strip() for key in ("exercise", "date_from", "date_to")}
+    workouts = calendar.workouts(date.min, date.max)
+    choices = exercise_choices(workouts, store.catalog())
+    automatic = not filters["exercise"]
+    try:
+        start, end = _dates(filters["date_from"], filters["date_to"])
+        if automatic and choices:
+            filters["exercise"] = next(iter(choices))
+        history = exercise_history(workouts, store, filters["exercise"], start, end) if filters["exercise"] else []
+    except ValueError as error:
+        if automatic and filters["exercise"]:
+            # A non-unique recent name isn't a bad user query.
+            filters["exercise"] = ""
+            return render(request, "progress.html", filters=filters, choices=choices)
+        return render(request, "progress.html", 400, filters=filters, choices=choices, error=str(error))
+    charts = [_chart(history, cast(_Metric, metric), label) for metric, label in METRICS] if history else []
+    selected = next((chart["metric"] for chart in charts if chart["points"]), "weight")
+    return render(
+        request, "progress.html", filters=filters, choices=choices, history=reversed(history), charts=charts,
+        metrics=METRICS, selected=selected,
+    )

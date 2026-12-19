@@ -26,7 +26,7 @@
   <div class="journal-actions">
     {% if effort_versions %}<a class="button primary" href="#workout-effort">Оценить подходы</a>{% endif %}
     <a class="button secondary" href="{{ url_for('edit_activity', activity_id=log.activity_id) }}">Править в Garmin</a>
-    <a class="button secondary" href="{{ request.script_root }}/programs/new?activity_id={{ log.activity_id }}">Создать программу</a>
+    <a class="button secondary" href="{{ url_for('program_new') }}?activity_id={{ log.activity_id }}">Создать программу</a>
   </div>
   {% if review %}
     {% include 'workout_review.html' %}

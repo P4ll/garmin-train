@@ -17,7 +17,7 @@ def _record(root, day, activity, title):
 
 
 def _action(client, route, day):
-    page = client.get("/", query_string={"week": day, "day": day})
+    page = client.get("/", params={"week": day, "day": day})
     assert page.status_code == 200
     form = re.search(rf'<form\b(?=[^>]*method="post")[^>]*action="{route}"[^>]*>(.*?)</form>', page.text, re.DOTALL)
     assert form is not None, f"Missing POST form for {route}"
@@ -28,7 +28,7 @@ def test_calendar_confirms_proposed_days_without_opening_editor(client, calendar
     monday = week_start(date.today()) + timedelta(days=7)
     calendar.save_schedule(["mon", "fri"], ["back", "legs"])
     proposal = (Slot(monday, "back"), Slot(monday + timedelta(days=4), "legs"))
-    page = client.get("/calendar", query_string={"week": monday})
+    page = client.get("/calendar", params={"week": monday})
     values = {str(slot.day): field(page, str(slot.day)) for slot in proposal}
 
     saved = client.post("/week", data={"csrf": field(page, "csrf"), "week": field(page, "week"), **values})
@@ -42,7 +42,7 @@ def test_library_previews_replacement_without_losing_other_days(client, calendar
     friday = monday + timedelta(days=4)
     plan.save_week(calendar, monday, {monday: "back", friday: "legs"})
 
-    preview = client.get("/calendar", query_string={"week": friday, "program": "shulders.txt"})
+    preview = client.get("/calendar", params={"week": friday, "program": "shulders.txt"})
 
     assert preview.status_code == 200
     assert "Вместо «Ноги»" in preview.text
@@ -62,10 +62,10 @@ def test_library_requires_known_filename_and_day_without_recording(client, calen
     today = date.today()
     outside = tmp_path / "other.txt"
     outside.write_text("# Сторонняя программа\nТяга — 3 подхода\n", encoding="utf-8")
-    assert client.get("/calendar", query_string={"week": today, "program": str(outside)}).status_code == 400
+    assert client.get("/calendar", params={"week": today, "program": str(outside)}).status_code == 400
 
     _record(tmp_path, today, 21, "Утренняя тренировка")
-    assert client.get("/calendar", query_string={"week": today, "program": "back.txt"}).status_code == 400
+    assert client.get("/calendar", params={"week": today, "program": "back.txt"}).status_code == 400
     assert calendar.week(week_start(today)) == ()
 
 
@@ -104,7 +104,7 @@ def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client,
 
 @pytest.mark.parametrize("month", ["", "2024-2", "2024-13", "2024-02-29", "1999-12", "9999-01"])
 def test_month_rejects_invalid_navigation(client, month):
-    assert client.get("/month", query_string={"month": month}).status_code == 400
+    assert client.get("/month", params={"month": month}).status_code == 400
 
 
 def test_month_wraps_year_and_disables_out_of_range_navigation(client):
@@ -130,12 +130,12 @@ def test_move_across_weeks_does_not_restore_source_proposal(client, calendar):
     moved = client.post("/week/move", data={**action, "target": target}, follow_redirects=True)
 
     assert moved.history[0].status_code == 303
-    assert moved.request.args.get("day") == str(target)
+    assert moved.url.params.get("day") == str(target)
     assert "Тренировка перенесена" in moved.text
     assert f'href="/gym?day={target}"' in moved.text
     assert calendar.week(source) == ()
     assert calendar.week(week_start(target)) == (Slot(target, "back"), Slot(target + timedelta(days=1), "legs"))
-    old_week = client.get("/", query_string={"week": source})
+    old_week = client.get("/", params={"week": source})
     assert "Нет запланированных занятий" in old_week.text
     assert "Предложение на неделю" not in old_week.text
     assert 'action="/week/move"' not in old_week.text

@@ -1,50 +1,46 @@
 from datetime import date
-from threading import Lock
 
-from flask import abort, redirect, render_template, request, session, url_for
-from flask.typing import ResponseReturnValue
+from fastapi import HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 
 from garmin_train.actions.chat import ask_coach
-from garmin_train.actions.workspace import Workspace
+from garmin_train.handlers.web.common import render, url_for
 from garmin_train.handlers.web.constants.chat import (
     CHAT_HISTORY_LIMIT,
     CHAT_MESSAGE_LIMIT,
 )
+from garmin_train.handlers.web.dependencies import Fields, StateDep, WorkspaceDep
 
 
-class ChatViews:
-    def __init__(self, workspace: Workspace) -> None:
-        self.workspace = workspace
-        self.chat_lock = Lock()
+def chat_history(request: Request, workspace: WorkspaceDep) -> Response:
+    return render(request, "chat_history.html", chats=workspace.assistant.conversations())
 
-    def chat_history(self) -> str:
-        return render_template("chat_history.html", chats=self.workspace.assistant.conversations())
 
-    def coach_chat(self) -> ResponseReturnValue:
-        if request.method == "POST" and request.form.get("action") == "clear":
-            session.pop("chat", None)
-            return redirect(url_for("coach_chat"), 303)
-        key = request.form.get("chat", request.args.get("chat", session.get("chat", "")))
-        chat_messages = self.workspace.assistant.messages(key) if key else []
-        if key and not chat_messages:
-            abort(404)
-        draft = request.form.get("message", "").strip()
+def coach_chat(request: Request, form: Fields, workspace: WorkspaceDep, state: StateDep) -> Response:
+    if form.get("action") == "clear":
+        request.session.pop("chat", None)
+        return RedirectResponse(url_for(request, "coach_chat"), 303)
+    key = form.get("chat", request.query_params.get("chat", request.session.get("chat", "")))
+    chat_messages = workspace.assistant.messages(key) if key else []
+    if key and not chat_messages:
+        raise HTTPException(404)
+    draft = form.get("message", "").strip()
 
-        context = {
-            "messages": chat_messages, "limit": CHAT_MESSAGE_LIMIT, "chat": key, "draft": draft[:CHAT_MESSAGE_LIMIT],
-        }
+    context = {
+        "messages": chat_messages, "limit": CHAT_MESSAGE_LIMIT, "chat": key, "draft": draft[:CHAT_MESSAGE_LIMIT],
+    }
 
-        if request.method == "GET":
-            return render_template("coach_chat.html", **context, error=None)
-        if not 0 < len(draft) <= CHAT_MESSAGE_LIMIT:
-            return render_template("coach_chat.html", **context, error=f"Введи вопрос до {CHAT_MESSAGE_LIMIT} символов."), 400
-        if not self.chat_lock.acquire(blocking=False):
-            return render_template("coach_chat.html", **context, error="Тренер ещё отвечает в другой вкладке. Повтори после ответа."), 409
-        try:
-            key = ask_coach(self.workspace, key, chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], draft, date.today())
-        except ValueError as exc:
-            return render_template("coach_chat.html", **context, error=str(exc)), 502
-        finally:
-            self.chat_lock.release()
-        session["chat"] = key
-        return redirect(url_for("coach_chat", chat=key, _anchor="chat-latest"), 303)
+    if request.method == "GET":
+        return render(request, "coach_chat.html", **context, error=None)
+    if not 0 < len(draft) <= CHAT_MESSAGE_LIMIT:
+        return render(request, "coach_chat.html", 400, **context, error=f"Введи вопрос до {CHAT_MESSAGE_LIMIT} символов.")
+    if not state.chat_lock.acquire(blocking=False):
+        return render(request, "coach_chat.html", 409, **context, error="Тренер ещё отвечает в другой вкладке. Повтори после ответа.")
+    try:
+        key = ask_coach(workspace, key, chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], draft, date.today())
+    except ValueError as exc:
+        return render(request, "coach_chat.html", 502, **context, error=str(exc))
+    finally:
+        state.chat_lock.release()
+    request.session["chat"] = key
+    return RedirectResponse(url_for(request, "coach_chat", chat=key, _anchor="chat-latest"), 303)

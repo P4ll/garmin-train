@@ -1,0 +1,69 @@
+root_package = "garmin_train"
+include_external_packages = true
+
+[[contracts]]
+name = "All application layers follow the dependency direction"
+type = "layers"
+containers = ["garmin_train"]
+layers = ["api | bootstrap", "handlers", "actions | repository", "domain", "i18n"]
+exhaustive = true
+
+[[contracts]]
+name = "The API and bootstrap are entry points"
+type = "forbidden"
+source_modules = ["garmin_train"]
+forbidden_modules = ["garmin_train.api", "garmin_train.bootstrap"]
+allow_indirect_imports = true
+
+[[contracts]]
+name = "Only the API calls handlers"
+type = "protected"
+protected_modules = ["garmin_train.handlers"]
+allowed_importers = ["garmin_train.api"]
+
+[[contracts]]
+name = "Only bootstrap wires repositories"
+type = "protected"
+protected_modules = ["garmin_train.repository"]
+allowed_importers = ["garmin_train.bootstrap"]
+
+[[contracts]]
+name = "Only handlers call actions; API and bootstrap can use the workspace"
+type = "forbidden"
+source_modules = ["garmin_train"]
+forbidden_modules = ["garmin_train.actions"]
+allow_indirect_imports = true
+allowed_imports = [
+    "garmin_train.handlers -> garmin_train.actions",
+    "garmin_train.handlers -> garmin_train.actions.**",
+    "garmin_train.handlers.** -> garmin_train.actions",
+    "garmin_train.handlers.** -> garmin_train.actions.**",
+    "garmin_train.api -> garmin_train.actions.workspace",
+    "garmin_train.api.** -> garmin_train.actions.workspace",
+    "garmin_train.bootstrap -> garmin_train.actions.workspace",
+]
+
+[[contracts]]
+name = "Only actions and repositories use the domain directly"
+type = "protected"
+protected_modules = ["garmin_train.domain"]
+allowed_importers = ["garmin_train.actions", "garmin_train.repository"]
+
+[[contracts]]
+name = "Import application modules explicitly, not the package root"
+type = "protected"
+protected_modules = ["garmin_train"]
+allowed_importers = ["garmin_train"]
+as_packages = false
+
+[[contracts]]
+name = "CLI and web frameworks stay in the interface layers"
+type = "protected"
+protected_modules = ["click", "fastapi", "jinja2", "starlette", "uvicorn"]
+allowed_importers = ["garmin_train.api", "garmin_train.handlers"]
+
+[[contracts]]
+name = "Only repositories access SQLite, Garmin and HTTP clients"
+type = "protected"
+protected_modules = ["sqlite3", "garminconnect", "requests"]
+allowed_importers = ["garmin_train.repository"]

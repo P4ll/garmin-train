@@ -1,0 +1,20 @@
+[lint]
+extend-select = ["I", "TID251", "TID252"]
+# Invalid input data is reported as ValueError by the CLI.
+ignore = ["TRY004"]
+
+[lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+# Import Linter only accepts packages, not standalone app.py.
+[lint.per-file-ignores]
+"!app.py" = ["TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"garmin_train.actions".msg = "Use the API or bootstrap."
+"garmin_train.domain".msg = "Use the API or bootstrap."
+"garmin_train.handlers".msg = "Use the API."
+"garmin_train.repository".msg = "Use bootstrap."
+"garminconnect".msg = "Use a repository."
+"requests".msg = "Use a repository."
+"sqlite3".msg = "Use a repository."

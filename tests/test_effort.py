@@ -13,10 +13,10 @@ pytestmark = pytest.mark.usefixtures("no_garmin")
 
 def _form(page, number=1, *, selected=None):
     assert page.status_code == 200
-    url = f"{page.request.path}/effort/{number}"
+    url = f"{page.url.path}/effort/{number}"
     match = re.search(rf'<form\b[^>]*action="{url}"[^>]*>.*?</form>', page.text, re.DOTALL)
-    assert match, f"Missing effort form for set {number} on {page.request.path}"
-    form = SimpleNamespace(text=match[0], request=page.request, status_code=page.status_code)
+    assert match, f"Missing effort form for set {number} on {page.url.path}"
+    form = SimpleNamespace(text=match[0], url=page.url, status_code=page.status_code)
     if selected is not None:
         assert f'value="{selected}" selected' in form.text
     return url, {name: field(form, name) for name in ("csrf", "set_version")}

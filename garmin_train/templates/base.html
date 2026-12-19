@@ -15,8 +15,8 @@
     <a class="wordmark" href="{{ url_for('home') }}">
       <span>{{ icon('programs', 26) }}</span>garmin-train
     </a>
-    {% set path = request.path %}
-    {% set calendar_page = path in ('/calendar', '/month') or path == '/' and ('day' in request.args or 'week' in request.args) %}
+    {% set path = request.url.path %}
+    {% set calendar_page = path in ('/calendar', '/month') or path == '/' and ('day' in request.query_params or 'week' in request.query_params) %}
     {% macro link(url, key, title, active) %}
       <a class="topbar-link" href="{{ url }}"{% if active %} aria-current="page"{% endif %}>{{ icon(key) }}{{ title }}</a>
     {% endmacro %}
@@ -35,11 +35,9 @@
   </header>
   {% endblock %}
   <main class="shell main-content">
-    {% with messages = get_flashed_messages(with_categories=true) %}
-      {% for category, message in messages %}
-        <p class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
-      {% endfor %}
-    {% endwith %}
+    {% for category, message in notices %}
+      <p class="notice {{ category }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+    {% endfor %}
     {% block content %}{% endblock %}
   </main>
 </body>

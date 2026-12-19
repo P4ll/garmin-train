@@ -21,7 +21,7 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, cal
     monday = week_start(date.today()) + timedelta(days=7)
     tuesday = monday + timedelta(days=1)
     thursday = monday + timedelta(days=3)
-    preview = client.get("/", query_string={"week": monday})
+    preview = client.get("/", params={"week": monday})
     assert "Предложение на неделю" in preview.text
     assert "Спина" in preview.text
 
@@ -30,7 +30,7 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, cal
     assert saved.status_code == 200
     assert "Расписание сохранено." in saved.text
     assert calendar.week(monday) == (Slot(tuesday, "back"), Slot(thursday, "chest-arm"))
-    selected = client.get("/", query_string={"week": monday, "day": thursday})
+    selected = client.get("/", params={"week": monday, "day": thursday})
     assert re.search(r"<h2\b[^>]*>\s*Грудь и руки\s*</h2>", selected.text)
     assert f'href="/gym?day={thursday}"' in selected.text
     assert "Жим лёжа" in selected.text
@@ -44,7 +44,7 @@ def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp
     if confirmed:
         plan.save_week(calendar, monday, {friday: "chest-arm"})
 
-    page = client.get("/", query_string={"week": friday})
+    page = client.get("/", params={"week": friday})
 
     assert page.status_code == 200
     text = _week_text(page)
@@ -62,7 +62,7 @@ def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(clie
     title = "Тяги <после работы>"
     files.save_workout(tmp_path, 421337, {"date": str(thursday), "activity_id": 421337, "program": title,
                                          "sets": [[1, "T-bar row", 10, 40, None]]})
-    page = client.get("/", query_string={"week": monday})
+    page = client.get("/", params={"week": monday})
     option = r'<option\b[^>]*\bvalue="421337"'
     assert re.search(option, page.text)
     assert f"{thursday:%d.%m} · Тяги &lt;после работы&gt;" in _week_text(page)
@@ -119,11 +119,17 @@ def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, ca
 
 def test_browser_rejects_other_hosts_and_unverified_form_posts(client, calendar):
     monday = week_start(date.today())
-    assert client.get("/", base_url="http://untrusted.test").status_code == 400
+    assert client.get("http://untrusted.test/").status_code == 400
     response = client.post("/week", data={"week": monday, str(monday): "back"})
     assert response.status_code == 403
     assert calendar.week(monday) == ()
     assert "frame-ancestors 'none'" in client.get("/").headers["Content-Security-Policy"]
+
+
+def test_oversized_form_cannot_change_preferences(client):
+    response = submit(client, "/settings", theme="dark", padding="x" * 65536)
+    assert response.status_code == 413
+    assert 'data-theme="auto"' in client.get("/").text
 
 
 @pytest.mark.parametrize(("query", "expected"), [
@@ -135,7 +141,7 @@ def test_browser_rejects_other_hosts_and_unverified_form_posts(client, calendar)
     (" /_ ", {}),
 ])
 def test_editor_search_ranks_names_and_garmin_codes(client, query, expected):
-    matches = client.get("/exercises/search", query_string={"q": query}).json["matches"]
+    matches = client.get("/exercises/search", params={"q": query}).json()["matches"]
     if not expected:
         assert matches == []
         return
@@ -196,7 +202,7 @@ def editor_form(page):
 
 def test_browser_edits_an_imported_workout_and_keeps_rest_and_notes(client, tmp_path, recorded_session):
     day, path, repository = recorded_session
-    calendar = client.get("/", query_string={"week": day})
+    calendar = client.get("/", params={"week": day})
     assert f'href="{path}"' in calendar.text
     fields = editor_form(client.get(path))
     original = deepcopy(repository.state)
@@ -381,7 +387,7 @@ def test_browser_rejects_a_readable_template_outside_the_library(client, recorde
     outside = saved_templates.parent / "legs.txt"
     outside.write_text("# Ноги\nПрисед с гирей — 2 [garmin=SQUAT/GOBLET_SQUAT]\n", encoding="utf-8")
 
-    response = client.get(path, query_string={"program": "../legs.txt"})
+    response = client.get(path, params={"program": "../legs.txt"})
 
     assert response.status_code == 400
     assert "Выбери программу из папки programs/" in response.text

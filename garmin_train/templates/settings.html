@@ -41,8 +41,8 @@
     <section class="calendar settings-panel"><h2>{{ icon('settings', 22) }} Приложение</h2>
       <form method="post">{{ csrf_input() }}
         <label>Оформление<select name="theme">{% for key,name in [('auto','Как в системе'),('light','Светлое'),('dark','Тёмное')] %}<option value="{{ key }}"{% if key == theme %} selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
-        <label><input type="checkbox" name="auto"{% if g.settings.get('auto', true) %} checked{% endif %}> При открытии главной обновлять последние 14 дней, не чаще раза в 15 минут</label>
-        <label><input type="checkbox" name="pounds"{% if g.settings.pounds %} checked{% endif %}> Показывать вес в фунтах. Ввод всегда в килограммах.</label>
+        <label><input type="checkbox" name="auto"{% if preferences.get('auto', true) %} checked{% endif %}> При открытии главной обновлять последние 14 дней, не чаще раза в 15 минут</label>
+        <label><input type="checkbox" name="pounds"{% if preferences.pounds %} checked{% endif %}> Показывать вес в фунтах. Ввод всегда в килограммах.</label>
         <button type="submit" class="button primary">Сохранить настройки</button>
       </form>
     </section>
@@ -57,7 +57,7 @@
       <p>Для зала без сети открой тренировку на главной и скачай её на телефон. Чтобы пользоваться всеми разделами, настрой локальный порт в SSH-клиенте телефона.</p>
       <details><summary>Настроить защищённый туннель</summary>
         <p>Подключись с телефона к компьютеру по SSH с проверкой ключа хоста. Нужен уже настроенный SSH-доступ.</p>
-        <p>Выбери Local forwarding. На телефоне: 127.0.0.1:8765. Назначение на компьютере: {{ request.host }}. Открой http://127.0.0.1:8765 в браузере телефона.</p>
+        <p>Выбери Local forwarding. На телефоне: 127.0.0.1:8765. Назначение на компьютере: {{ request.url.netloc }}. Открой http://127.0.0.1:8765 в браузере телефона.</p>
         <p>Держи приложение и туннель запущенными. Не публикуй порт приложения в сети: отдельного пароля у него нет.</p>
       </details>
     </section>

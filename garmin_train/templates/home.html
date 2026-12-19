@@ -7,7 +7,7 @@
 {% block content %}
 <header class="page-heading home-heading">
   <div><h1>Сегодня</h1><p>{{ day_names[today.weekday()] }}, {{ today.strftime('%d.%m.%Y') }}</p></div>
-  <form action="{{ url_for('sync_garmin') }}" method="post"{% if connected %} data-loading="Обновляем…"{% if g.settings.get('auto', true) %} data-auto-sync{% endif %}{% endif %}>
+  <form action="{{ url_for('sync_garmin') }}" method="post"{% if connected %} data-loading="Обновляем…"{% if preferences.get('auto', true) %} data-auto-sync{% endif %}{% endif %}>
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if connected %}<button class="button secondary" type="submit">{{ icon('sync', 17) }}<span>Обновить из Garmin</span></button>
     {% else %}<a class="button secondary" href="/settings#garmin">{{ icon('watch', 18) }}Подключить Garmin</a>{% endif %}

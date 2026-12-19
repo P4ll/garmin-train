@@ -81,7 +81,7 @@ def test_journal_pagination_preserves_literal_casefolded_search_and_inclusive_da
     _save(tmp_path, 126, "2026-11-02", "Верх", [[1, "Подъём 100 кг", 8, 25, None]])
     filters = {"q": "ПОДЪЕМ 100%", "date_from": "2026-11-02", "date_to": "2026-11-02"}
 
-    first = client.get("/journal", query_string=filters)
+    first = client.get("/journal", params=filters)
     assert first.status_code == 200
     assert _workout_links(first.text) == list(range(122, 102, -1))
     next_page = re.search(r'<a\b(?=[^>]*rel="next")[^>]*href="([^"]+)"', first.text)
@@ -91,7 +91,7 @@ def test_journal_pagination_preserves_literal_casefolded_search_and_inclusive_da
     previous = re.search(r'<a\b(?=[^>]*rel="prev")[^>]*href="([^"]+)"', second.text)
     assert previous and 'rel="next"' not in second.text
     assert _workout_links(client.get(unescape(previous[1])).text) == _workout_links(first.text)
-    assert "На этой странице нет тренировок" in client.get("/journal", query_string=filters | {"page": 3}).text
+    assert "На этой странице нет тренировок" in client.get("/journal", params=filters | {"page": 3}).text
 
 
 def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client, tmp_path, calendar):
@@ -128,7 +128,7 @@ def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client
     ("/progress", {"date_from": "2026-03-01", "date_to": "2026-01-01"}),
 ])
 def test_invalid_bounds_return_focused_form_error(client, path, params):
-    response = client.get(path, query_string=params)
+    response = client.get(path, params=params)
     assert response.status_code == 400
     assert 'role="alert"' in response.text
     assert f'action="{path}"' in response.text
@@ -187,7 +187,7 @@ def test_progress_renders_data_points_with_date_spacing_and_keeps_only_matching_
     _save(tmp_path, 104, "2026-11-07", "В тот же день", [[1, exercise, 1, 20, None]])
     _save(tmp_path, 105, "2026-11-08", "Вне периода", [[1, exercise, 35, 120, None]])
 
-    result = client.get("/progress", query_string={"exercise": exercise, "date_to": "2026-11-07"})
+    result = client.get("/progress", params={"exercise": exercise, "date_to": "2026-11-07"})
     assert result.status_code == 200
     assert _workout_links(result.text) == [104, 102, 101, 100]
     expected = {
@@ -221,7 +221,7 @@ def test_progress_centers_single_measurement_and_omits_unknown_metrics(client, t
     exercise = "Мой подъём"
     _save(tmp_path, 100, "2026-11-02", "Только повторы", [[1, exercise, 3, None, None]])
     assert "Введи точное название" in client.get("/progress").text
-    partial = client.get("/progress", query_string={"exercise": exercise}).text
+    partial = client.get("/progress", params={"exercise": exercise}).text
     assert _svg(partial, "weight") is None and _svg(partial, "volume") is None
     reps = _svg(partial, "reps")
     point, = reps.findall("circle")
@@ -238,7 +238,7 @@ def test_progress_formats_pounds_and_keeps_zero_load_in_history(client, tmp_path
     _save(tmp_path, 100, "2026-11-02", "До периода", [[1, exercise, 3, None, None]])
     _save(tmp_path, 101, "2026-11-03", "С весом", [[1, exercise, 10, 10, None]])
     _save(tmp_path, 102, "2026-11-04", "Без нагрузки", [[1, exercise, 7, 0, None]])
-    text = client.get("/progress", query_string={"exercise": exercise, "date_from": "2026-11-03"}).text
+    text = client.get("/progress", params={"exercise": exercise, "date_from": "2026-11-03"}).text
     assert "220,46 фунт." in text and "22,05 фунт." in text
     assert "22,05" in client.get("/workouts/101").text
     assert _svg(text, "weight").find("title").text.endswith("фунт.")
@@ -259,7 +259,7 @@ def test_progress_offers_recorded_variants_and_inspects_only_the_selected_one(cl
     assert _workout_links(response.text) == [12]
     assert _svg(response.text, "volume").find("circle/title").text == "12.11.2026 · 40 кг"
 
-    selected = client.get("/progress", query_string={"exercise": "BENCH_PRESS/BARBELL_BENCH_PRESS"})
+    selected = client.get("/progress", params={"exercise": "BENCH_PRESS/BARBELL_BENCH_PRESS"})
     assert _workout_links(selected.text) == [11]
     assert _svg(selected.text, "volume").findtext("circle/title") == "11.11.2026 · 40 кг"
 
@@ -269,7 +269,7 @@ def test_progress_does_not_merge_ambiguous_exercises(client, tmp_path):
     for ident, variant in [(11, "BARBELL_BENCH_PRESS"), (12, "DUMBBELL_BENCH_PRESS")]:
         _save(tmp_path, ident, "2026-11-02", "Жим", [[1, exercise, 4, 10, None]],
               note_only=[], label_keys=[[1, None, "BENCH_PRESS", variant]])
-    response = client.get("/progress", query_string={"exercise": exercise})
+    response = client.get("/progress", params={"exercise": exercise})
     assert response.status_code == 400
     alert = re.search(r'role="alert"[^>]*>(.*?)</', response.text, re.DOTALL)
     assert alert
