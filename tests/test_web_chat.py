@@ -5,9 +5,9 @@ from json import loads
 import pytest
 from web_helpers import field, make_client, submit
 
-from garmin_train.application import plan
+from garmin_train.actions import plan
 from garmin_train.domain.plan import Slot, week_start
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 

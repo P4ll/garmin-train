@@ -2,14 +2,14 @@ from datetime import date
 
 import pytest
 
-from garmin_train.application.editor import (
+from garmin_train.actions.editor import (
     preview_program,
     remember_corrections,
     review_context,
     working_fields,
 )
 from garmin_train.bootstrap import build_workspace
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 GOBLET = "SQUAT/GOBLET_SQUAT"
 BACK_SQUAT = "SQUAT/BARBELL_BACK_SQUAT"

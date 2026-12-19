@@ -58,7 +58,7 @@
         {% set slot = by_day.get(day) %}
         {% set actual = recorded.get(day, ()) %}
         {% set completed = slot and slot.activity_id is not none %}
-        {% set can_link = confirmed and slot and not completed and day <= today and workouts %}
+        {% set can_link = workouts and slot and not completed and day <= today %}
         {% set pending = draft and draft.day == day %}
         {% set selected = draft if pending else slot %}
         {% set can_select = not completed and (confirmed or day >= today and not actual) %}

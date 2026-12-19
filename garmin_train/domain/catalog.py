@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import cache
 from itertools import chain
 
@@ -63,6 +63,54 @@ def _match_rank(label: str, query: str, terms: Sequence[tuple[str, int]]) -> _Ra
     return 2 + edits, len(label)
 
 
+def _muscle_code(muscle: str, labels: Mapping[str, str]) -> str:
+    key = normalize(muscle)
+    for code, label in MUSCLES.items():
+        if key in (normalize(code), normalize(label), normalize(tr(label, locale="ru"))):
+            return code
+    raise ValueError(tr("Unknown muscle group. Available: {groups}", groups=", ".join(sorted(labels.values()))))
+
+
+def _catalog_matches(
+    catalog: Catalog,
+    muscle: str | None,
+    name_key: str,
+    aliases: Mapping[str, str],
+    rank_name: Callable[[str], _Rank | None] | None,
+) -> Iterator[_Match]:
+    saved_matches: dict[str, list[str]] = {}
+    if rank_name is not None:
+        for alias, code in aliases.items():
+            if rank_name(alias) is not None:
+                code = format_code(parse_code(code, alias, catalog))
+                saved_matches.setdefault(code, []).append(alias)
+
+    for row in catalog.values():
+        primary = row["primary"].split("|") if row["primary"] else []
+        if muscle and muscle not in primary:
+            continue
+        if rank_name is None:
+            yield row, primary, "", (0, 0)
+            continue
+
+        rank = min(
+            filter(None, (rank_name(row[key]) for key in ("code", "name_ru", "garmin_ru", "garmin_en"))),
+            default=None,
+        )
+        found: dict[str, str] = {}
+        for alias in chain(row["aliases"].split("|"), saved_matches.get(row["code"], ())):
+            alias_rank = rank_name(alias)
+            if alias_rank is None:
+                continue
+            if rank is None or alias_rank < rank:
+                rank = alias_rank
+            found.setdefault(normalize(alias), alias)
+        if found:
+            found.pop(normalize(row[name_key]), None)
+        if rank is not None:
+            yield row, primary, "; ".join(found.values()), rank
+
+
 def catalog_rows(
     query: str, muscle: str | None, sort: str, aliases: Mapping[str, str], catalog: Catalog
 ) -> list[CatalogRow]:
@@ -70,58 +118,12 @@ def catalog_rows(
     labels = {code: tr(label) for code, label in MUSCLES.items()}
     query = normalize(query)
     if muscle is not None:
-        muscle_key = normalize(muscle)
-        muscle = next(
-            (
-                code
-                for code, label in MUSCLES.items()
-                if muscle_key in (normalize(code), normalize(label), normalize(tr(label, locale="ru")))
-            ),
-            None,
-        )
-        if not muscle:
-            raise ValueError(
-                tr("Unknown muscle group. Available: {groups}", groups=", ".join(sorted(labels.values())))
-            )
-
+        muscle = _muscle_code(muscle, labels)
     terms = [(term, min(2, len(term) // 4)) for term in query.split()]
 
     @cache
     def rank_name(name: str) -> _Rank | None:
         return _match_rank(normalize(name), query, terms)
-
-    saved_matches: dict[str, list[str]] = {}
-    if query:
-        for alias, code in aliases.items():
-            if rank_name(alias) is not None:
-                code = format_code(parse_code(code, alias, catalog))
-                saved_matches.setdefault(code, []).append(alias)
-
-    matches: list[_Match] = []
-    for row in catalog.values():
-        primary = row["primary"].split("|") if row["primary"] else []
-        if muscle and muscle not in primary:
-            continue
-        rank: _Rank | None = (0, 0)
-        alias_text = ""
-        if query:
-            rank = min(
-                filter(None, (rank_name(row[key]) for key in ("code", "name_ru", "garmin_ru", "garmin_en"))),
-                default=None,
-            )
-            found: dict[str, str] = {}
-            for alias in chain(row["aliases"].split("|"), saved_matches.get(row["code"], ())):
-                alias_rank = rank_name(alias)
-                if alias_rank is None:
-                    continue
-                if rank is None or alias_rank < rank:
-                    rank = alias_rank
-                found.setdefault(normalize(alias), alias)
-            if found:
-                found.pop(normalize(row[name_key]), None)
-                alias_text = "; ".join(found.values())
-        if rank is not None:
-            matches.append((row, primary, alias_text, rank))
 
     def sort_key(item: _Match) -> tuple[bool, str | _Rank, str, str] | tuple[str, str]:
         row, primary, _, rank = item
@@ -133,6 +135,7 @@ def catalog_rows(
             return not exact_code, rank, name, row["code"]
         return name, row["code"]
 
+    matches = _catalog_matches(catalog, muscle, name_key, aliases, rank_name if query else None)
     return [
         (
             row["code"],

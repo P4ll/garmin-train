@@ -5,12 +5,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 ALLOWED = {
-    "app": {"bootstrap", "cli"},
-    "bootstrap": {"application", "repositories"},
-    "cli": {"application", "web"},
-    "web": {"application"},
-    "application": {"domain"},
-    "repositories": {"domain"},
+    "app": {"bootstrap", "api"},
+    "bootstrap": {"actions.workspace", "repository"},
+    "api": {"handlers", "actions.workspace"},
+    "handlers": {"actions"},
+    "actions": {"domain"},
+    "repository": {"domain"},
     "domain": set(),
     "i18n": set(),
     "__init__": set(),
@@ -32,7 +32,15 @@ def violations(path: Path) -> Iterator[str]:
     allowed = ALLOWED[layer] | {layer, "i18n"}
     for line, module in imports(ast.parse(path.read_bytes(), filename=str(path))):
         package, _, rest = module.partition(".")
-        if package == "garmin_train" and rest.partition(".")[0] not in allowed:
+        if package == "garmin_train":
+            permitted = any(rest == prefix or rest.startswith(prefix + ".") for prefix in allowed)
+        elif package in {"click", "flask", "werkzeug"}:
+            permitted = layer in {"app", "api", "handlers"}
+        elif package in {"sqlite3", "garminconnect", "requests"}:
+            permitted = layer == "repository"
+        else:
+            continue
+        if not permitted:
             yield f"{path}:{line}: {layer} cannot import {module}"
 
 

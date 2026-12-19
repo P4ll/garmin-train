@@ -52,6 +52,62 @@ def goal_options(exercises: Sequence[Exercise]) -> dict[int, str]:
     }
 
 
+def _validate_targets(
+    exercises: Sequence[Exercise], rep_range: tuple[int, int], steps: Mapping[int, float]
+) -> None:
+    require_set_counts(exercises)
+    if (
+        len(rep_range) != 2
+        or any(type(reps) is not int for reps in rep_range)
+        or not 0 < rep_range[0] <= rep_range[1]
+    ):
+        raise ValueError(tr("The rep range must contain two positive integers in ascending order."))
+    if any(
+        type(number) is not int
+        or not 1 <= number <= len(exercises)
+        or type(step) not in (int, float)
+        or not isfinite(step)
+        or step <= 0
+        for number, step in steps.items()
+    ):
+        raise ValueError(tr("Use one positive kg increment per exercise, e.g. --step-kg 2=2.5."))
+
+
+@dataclass(frozen=True)
+class _Coach:
+    workouts: Sequence[WorkoutLog]
+    catalog: Catalog
+    today: date
+    plan: CoachPlan | None
+    efforts: Mapping[tuple[int, int], float] | None
+    phase: str
+    target: tuple[int, int]
+
+    def prescription(
+        self, exercise: Exercise, count: int, step: float | None
+    ) -> tuple[tuple[int, int], tuple[float, ...], str]:
+        try:
+            sessions = exercise_sessions(
+                self.workouts, exercise.name, catalog=self.catalog, start=date.min, end=self.today,
+                code=exercise.code, efforts=self.efforts,
+            )
+        except ValueError:
+            return self.target, (), tr(
+                "Could not safely match exercise history. Confirm the recorded exercise before using it."
+            )
+        target = self.target
+        goal = self.plan.goals.get(exercise.name) if self.plan else None
+        if goal and self.phase == "standard":
+            target = (max(1, goal[1] - min(4, goal[1] // 3)), goal[1])
+        training = sessions
+        if self.plan and (self.plan.cycle_start or self.plan.deload_week):
+            training = [s for s in sessions if self.plan.phase(s.day) != "recovery"]
+        loads, reason = _prescribe(training, count, self.today, target, step, self.phase == "recovery")
+        if goal:
+            reason = f"{_goal_progress(sessions, *goal)} {reason}"
+        return target, loads, reason
+
+
 def recommend(
     workouts: Sequence[WorkoutLog],
     exercises: Sequence[Exercise],
@@ -64,65 +120,23 @@ def recommend(
     workout_day: date | None = None,
     efforts: Mapping[tuple[int, int], float] | None = None,
 ) -> list[Recommendation]:
-    require_set_counts(exercises)
-    if (
-        len(rep_range) != 2
-        or any(type(reps) is not int for reps in rep_range)
-        or not 0 < rep_range[0] <= rep_range[1]
-    ):
-        raise ValueError(tr("The rep range must contain two positive integers in ascending order."))
-    steps = {} if steps is None else steps
-    if any(
-        type(number) is not int
-        or not 1 <= number <= len(exercises)
-        or type(step) not in (int, float)
-        or not isfinite(step)
-        or step <= 0
-        for number, step in steps.items()
-    ):
-        raise ValueError(tr("Use one positive kg increment per exercise, e.g. --step-kg 2=2.5."))
-
+    increments = {} if steps is None else steps
+    _validate_targets(exercises, rep_range, increments)
     phase = plan.phase(workout_day or today) if plan else "standard"
     options = goal_options(exercises)
+
+    coach = _Coach(workouts, catalog, today, plan, efforts, phase, PHASE_RANGES.get(phase, rep_range))
     result = []
     for number, exercise in enumerate(exercises, 1):
         count = exercise.count
         assert count is not None
-        code = exercise.code
         if is_warmup(exercise):
             result.append(Recommendation(exercise.name, count, None, None, tr("Warm-up only; keep it easy.")))
             continue
-        target = PHASE_RANGES.get(phase, rep_range)
-        loads: tuple[float, ...] = ()
-        if number not in options:
-            reason = tr(AMBIGUOUS_EXERCISE_REASON)
+        if number in options:
+            target, loads, reason = coach.prescription(exercise, count, increments.get(number))
         else:
-            try:
-                sessions = exercise_sessions(
-                    workouts,
-                    exercise.name,
-                    catalog=catalog,
-                    start=date.min,
-                    end=today,
-                    code=code,
-                    efforts=efforts,
-                )
-            except ValueError:
-                reason = tr(
-                    "Could not safely match exercise history. Confirm the recorded exercise before using it."
-                )
-            else:
-                goal = plan.goals.get(exercise.name) if plan else None
-                if goal and phase == "standard":
-                    target = (max(1, goal[1] - min(4, goal[1] // 3)), goal[1])
-                training = sessions
-                if plan and (plan.cycle_start or plan.deload_week):
-                    training = [s for s in sessions if plan.phase(s.day) != "recovery"]
-                loads, reason = _prescribe(
-                    training, count, today, target, steps.get(number), phase == "recovery"
-                )
-                if goal:
-                    reason = f"{_goal_progress(sessions, *goal)} {reason}"
+            target, loads, reason = coach.target, (), tr(AMBIGUOUS_EXERCISE_REASON)
         if phase != "standard":
             reason = f"{tr(PHASE_LABELS[phase])} · {reason}"
         uniform = bool(loads) and loads.count(loads[0]) == len(loads)
@@ -152,21 +166,26 @@ def _goal_progress(sessions: Sequence[ExerciseSession], kg_target: float, reps: 
     return result
 
 
-def _loads(session: ExerciseSession, count: int) -> tuple[float, ...]:
-    if len(session.measurements) != count:
+type _CompleteSets = tuple[tuple[int, float], ...]
+
+
+def _complete_sets(session: ExerciseSession, count: int) -> _CompleteSets:
+    sets = session.measurements
+    if len(sets) != count or any(reps is None or weight is None for reps, weight in sets):
         return ()
-    weights = tuple(
-        weight for reps, weight in session.measurements if reps is not None and weight is not None
-    )
-    return weights if len(weights) == count else ()
+    return cast(_CompleteSets, sets)
+
+
+def _same_loads(sets: _CompleteSets, loads: tuple[float, ...]) -> bool:
+    return bool(sets) and all(weight == load for (_, weight), load in zip(sets, loads, strict=True))
 
 
 def _hard(session: ExerciseSession) -> bool:
     return session.min_rir is not None and session.min_rir <= 1
 
 
-def _minimum(session: ExerciseSession) -> int:
-    return min(reps for reps, _ in session.measurements if reps is not None)
+def _below_minimum(sets: _CompleteSets, low: int) -> bool:
+    return any(reps < low for reps, _ in sets)
 
 
 def _prescribe(
@@ -184,53 +203,81 @@ def _prescribe(
         return (), tr(
             "After a long break from this exercise, start lighter and aim for the bottom of the rep range."
         )
-    loads = _loads(latest, count)
-    if not loads or (len(sessions) > 1 and sessions[-2].day == latest.day):
+    current = _complete_sets(latest, count)
+    if not current or (len(sessions) > 1 and sessions[-2].day == latest.day):
         return (), tr(STARTING_LOAD_REASON)
+    loads = tuple(weight for _, weight in current)
     if recovery:
         reduced = tuple(_recovery_weight(weight, step) for weight in loads)
         if any(old > 0 and new == 0 for old, new in zip(loads, reduced, strict=True)):
             reduced = ()
         return reduced, tr("Deload week: use a lighter load and leave at least three reps in reserve.")
 
+    recent = _recent_sessions(sessions, today)
+    prior = recent[-2] if len(recent) > 1 and (today - recent[-2].day).days <= RECENT_DAYS else None
+    return _working_loads(recent, prior, current, loads, rep_range, step)
+
+
+def _recent_sessions(sessions: Sequence[ExerciseSession], today: date) -> Sequence[ExerciseSession]:
     # Do not bridge a day with multiple sessions: their order is unknown.
     start = len(sessions) - 1
-    while start > max(0, len(sessions) - HISTORY_SESSIONS):
+    limit = max(0, len(sessions) - HISTORY_SESSIONS)
+    while start > limit:
         previous_day = sessions[start - 1].day
         if (today - previous_day).days > HISTORY_DAYS or (
             start > 1 and sessions[start - 2].day == previous_day
         ):
             break
         start -= 1
-    recent = sessions[start:]
-    prior = recent[-2] if len(recent) > 1 and (today - recent[-2].day).days <= RECENT_DAYS else None
-    previous = _loads(prior, count) if prior else ()
-    comparable = [session for session in recent if _loads(session, count) == loads]
+    return sessions[start:]
+
+
+def _frequent_strain(recent: Sequence[ExerciseSession], loads: tuple[float, ...], low: int) -> bool:
+    comparable = strained = 0
+    for session in recent:
+        sets = _complete_sets(session, len(loads))
+        if not _same_loads(sets, loads):
+            continue
+        comparable += 1
+        if _hard(session) or _below_minimum(sets, low):
+            strained += 1
+    return comparable >= 5 and 2 * strained >= comparable
+
+
+def _working_loads(
+    recent: Sequence[ExerciseSession],
+    prior: ExerciseSession | None,
+    current: _CompleteSets,
+    loads: tuple[float, ...],
+    rep_range: tuple[int, int],
+    step: float | None,
+) -> tuple[tuple[float, ...], str]:
+    previous = _complete_sets(prior, len(loads)) if prior else ()
+    same_loads = _same_loads(previous, loads)
     low, high = rep_range
-    strained = sum(_hard(session) or _minimum(session) < low for session in comparable)
-    if prior and previous == loads and _minimum(latest) < low and _minimum(prior) < low:
+    if same_loads and _below_minimum(current, low) and _below_minimum(previous, low):
         return (), tr(
             "The last two comparable sessions missed the rep minimum. Use a lighter load you can control."
         ) + " " + tr("Consider a deload week in the calendar.")
-    if (prior and _hard(latest) and _hard(prior)) or (
-        len(comparable) >= 5 and 2 * strained >= len(comparable)
-    ):
+    last_hard = _hard(recent[-1])
+    prior_hard = prior is not None and _hard(prior)
+    if (last_hard and prior_hard) or _frequent_strain(recent, loads, low):
         return (), tr("Repeated high effort or missed reps. Use a lighter load.") + " " + tr(
             "Consider a deload week in the calendar."
         )
-    if _hard(latest) or (prior and _hard(prior)):
+    if last_hard or prior_hard:
         return loads, tr("Near failure recently. Repeat the weight with at least two reps in reserve.")
-    mixed = loads.count(loads[0]) != len(loads)
-    if previous and previous != loads and not mixed:
-        return (), tr(STARTING_LOAD_REASON)
-
-    if prior and previous:
+    if previous:
+        mixed = loads.count(loads[0]) != len(loads)
+        if not mixed and not same_loads:
+            return (), tr(STARTING_LOAD_REASON)
         ready = [
-            weight == old_weight and a is not None and b is not None and min(a, b) >= high
-            for (a, weight), (b, old_weight) in zip(latest.measurements, prior.measurements, strict=True)
+            weight == old_weight and min(a, b) >= high
+            for (a, weight), (b, old_weight) in zip(current, previous, strict=True)
         ]
-        if all(ready) or (mixed and any(ready)):
-            return _progress_loads(loads, ready, step)
+        all_ready = all(ready)
+        if all_ready or (mixed and any(ready)):
+            return _progress_loads(loads, ready, step, all_ready=all_ready)
     if plateau(recent):
         return loads, tr(
             "Plateau over four sessions. Try one extra rep on the first set before adding weight."
@@ -239,15 +286,15 @@ def _prescribe(
 
 
 def _progress_loads(
-    loads: tuple[float, ...], ready: list[bool], step: float | None
+    loads: tuple[float, ...], ready: list[bool], step: float | None, *, all_ready: bool
 ) -> tuple[tuple[float, ...], str]:
     if step:
         raised = tuple(w + step if ok else w for w, ok in zip(loads, ready, strict=True))
         if all(isfinite(w) for w in raised) and raised != loads:
-            if all(ready):
+            if all_ready:
                 return raised, tr("All sets reached the top of the range twice. Add the available increment.")
             return raised, tr("Increase only sets that reached the top of the range twice.")
-    if all(ready):
+    if all_ready:
         return loads, tr(
             "All sets reached the top of the range twice. Repeat the load without a known increment."
         )

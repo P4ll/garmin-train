@@ -3,11 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from garmin_train.application import plan
+from garmin_train.actions import plan
 from garmin_train.domain.plan import Slot, week_start
 from garmin_train.domain.programs import Exercise
-from garmin_train.repositories import files
-from garmin_train.repositories.calendar import Calendar
+from garmin_train.repository import files
+from garmin_train.repository.calendar import Calendar
 
 MONDAY = date(2026, 12, 7)
 

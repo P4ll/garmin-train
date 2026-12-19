@@ -10,8 +10,8 @@ from garminconnect import Garmin, GarminConnectConnectionError
 
 from garmin_train.domain.coach import recommend
 from garmin_train.domain.programs import Exercise
-from garmin_train.repositories import files, garmin
-from garmin_train.repositories.constants import storage
+from garmin_train.repository import files, garmin
+from garmin_train.repository.constants import storage
 
 ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"

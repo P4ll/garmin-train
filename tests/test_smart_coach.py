@@ -3,17 +3,17 @@ from json import loads
 
 import pytest
 
-from garmin_train.application.chat import chat_plan
-from garmin_train.application.plan import save_week
-from garmin_train.application.training import gym_workout
+from garmin_train.actions.chat import chat_plan
+from garmin_train.actions.plan import save_week
+from garmin_train.actions.training import gym_workout
 from garmin_train.domain.coach import recommend, set_targets
 from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import week_start
 from garmin_train.domain.programs import Exercise
-from garmin_train.repositories import files
-from garmin_train.repositories.cycle import save_plan
-from garmin_train.repositories.journal import Journal
-from garmin_train.repositories.watch import watch_program
+from garmin_train.repository import files
+from garmin_train.repository.cycle import save_plan
+from garmin_train.repository.journal import Journal
+from garmin_train.repository.watch import watch_program
 
 TODAY = date(2026, 12, 14)
 LIFT = Exercise("Жим", 2, None)

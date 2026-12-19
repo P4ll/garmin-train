@@ -7,7 +7,7 @@ from threading import Barrier
 
 import pytest
 
-from garmin_train.repositories import files, garmin
+from garmin_train.repository import files, garmin
 
 
 def _log(activity_id, **changes):

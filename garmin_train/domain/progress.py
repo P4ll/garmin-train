@@ -13,7 +13,7 @@ from garmin_train.domain.catalog import (
     normalize,
     parse_code,
 )
-from garmin_train.domain.workout import WorkoutLog
+from garmin_train.domain.workout import StoredLabelKey, WorkoutLog
 from garmin_train.i18n import tr
 
 
@@ -64,51 +64,45 @@ def exercise_sessions(
     efforts: Mapping[tuple[int, int], float] | None = None,
 ) -> list[ExerciseSession]:
     """Collect comparable sessions from workout records; labels are reported by Garmin or the user."""
-    query = normalize(name)
-    target = format_code(code) if code else None
-    specific = code is not None and code[1] is not None
-    by_code = target is not None and name.strip().upper() == target
-    known_names = (
-        {normalize(value) for value in catalog_names(catalog[target])}
-        if target is not None and target in catalog
-        else set()
-    )
-    category_names: dict[str, str] = {}
+    collector = _SessionCollector(name, code, catalog)
     sessions = []
-    codes = set()
     for log in workouts:
         day = date.fromisoformat(log["date"])
         if not start <= day <= end:
             continue
+        session = collector.collect(log, day, efforts)
+        if session:
+            sessions.append((day, log["activity_id"], session))
+    collector.check_ambiguity()
+    sessions.sort(key=lambda item: (item[0], item[1]))
+    return [session for _, _, session in sessions]
+
+
+class _SessionCollector:
+    def __init__(self, name: str, code: ExerciseCode | None, catalog: Catalog) -> None:
+        self.catalog = catalog
+        self.query = normalize(name)
+        self.target = format_code(code) if code else None
+        self.specific = code is not None and code[1] is not None
+        self.by_code = name.strip().upper() == self.target
+        entry = catalog.get(self.target) if self.target is not None else None
+        self.known_names = {normalize(value) for value in catalog_names(entry)} if entry is not None else set()
+        self.category_names: dict[str, str] = {}
+        self.codes: set[str] = set()
+
+    def collect(
+        self, log: WorkoutLog, day: date, efforts: Mapping[tuple[int, int], float] | None
+    ) -> ExerciseSession | None:
         measurements = []
         min_rir = None
         keys = log.get("label_keys")
         note_only = log.get("note_only")
-        for index, (number, raw_label, reps, weight, _) in enumerate(log["sets"]):
+        for index, (raw_number, raw_label, reps, weight, _) in enumerate(log["sets"]):
             key = keys[index] if keys else None
+            number = cast(int, raw_number)
             label = cast(str, raw_label or "")
-            label_name = normalize(label)
-            if note_only and number in note_only:
-                recorded_code = None
-            elif key:
-                recorded_code = format_code(cast("Sequence[str | None]", key[2:]))
-            else:
-                recorded_code = label if label in catalog else None
-            code_matches = target is not None and recorded_code == target
-            if code_matches and note_only is None and label != target:
-                # An older journal may have a corrected label but only the original Garmin code.
-                code_matches = label_name in known_names
-            if by_code:
-                if not code_matches:
-                    continue
-                if not specific:
-                    category_names.setdefault(label_name, label)
-            elif not (specific and code_matches) and (
-                label_name != query or (target and recorded_code and recorded_code != target)
-            ):
+            if not self._matches(label, key, number, note_only):
                 continue
-            if recorded_code:
-                codes.add(recorded_code)
             reps = reps if type(reps) is int and reps > 0 else None
             weight = (
                 weight
@@ -117,24 +111,54 @@ def exercise_sessions(
             )
             measurements.append((reps, weight))
             if efforts:
-                rir = efforts.get((log["activity_id"], cast(int, number)))
+                rir = efforts.get((log["activity_id"], number))
                 if rir is not None and (min_rir is None or rir < min_rir):
                     min_rir = rir
-        if measurements:
-            sessions.append((day, log["activity_id"], ExerciseSession(day, tuple(measurements), min_rir)))
-    if len(category_names) > 1:
-        raise ValueError(
-            tr(
-                "Garmin code covers several recorded names. Use one of these names: {names}.",
-                names=", ".join(sorted(category_names.values())),
+        return ExerciseSession(day, tuple(measurements), min_rir) if measurements else None
+
+    def _matches(
+        self, label: str, key: StoredLabelKey | None, number: int, note_only: list[int] | None
+    ) -> bool:
+        label_name = normalize(label)
+        if note_only and number in note_only:
+            recorded_code = None
+        elif key:
+            recorded_code = format_code(cast("Sequence[str | None]", key[2:]))
+        else:
+            recorded_code = label if label in self.catalog else None
+
+        if self.target and recorded_code and recorded_code != self.target:
+            return False
+        code_matches = self.target is not None and recorded_code == self.target
+        if code_matches and note_only is None and label != self.target:
+            # An older journal may have a corrected label but only the original Garmin code.
+            code_matches = label_name in self.known_names
+        if self.by_code:
+            if not code_matches:
+                return False
+            if not self.specific:
+                self.category_names.setdefault(label_name, label)
+        elif label_name != self.query and not (self.specific and code_matches):
+            return False
+        if recorded_code:
+            self.codes.add(recorded_code)
+        return True
+
+    def check_ambiguity(self) -> None:
+        if len(self.category_names) > 1:
+            raise ValueError(
+                tr(
+                    "Garmin code covers several recorded names. Use one of these names: {names}.",
+                    names=", ".join(sorted(self.category_names.values())),
+                )
             )
-        )
-    if len(codes) > 1:
-        raise ValueError(
-            tr("Exercise name is ambiguous. Use a Garmin code: {codes}.", codes=", ".join(sorted(codes)))
-        )
-    sessions.sort(key=lambda item: (item[0], item[1]))
-    return [session for _, _, session in sessions]
+        if len(self.codes) > 1:
+            raise ValueError(
+                tr(
+                    "Exercise name is ambiguous. Use a Garmin code: {codes}.",
+                    codes=", ".join(sorted(self.codes)),
+                )
+            )
 
 
 def exercise_progress(sessions: Iterable[ExerciseSession]) -> list[DayProgress]:

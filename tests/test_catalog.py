@@ -5,7 +5,7 @@ import pytest
 from garminconnect.exercises import EXERCISES
 
 from garmin_train.domain import programs
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 
 def _catalog_tsv(run_cli, *args):

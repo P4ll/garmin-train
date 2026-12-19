@@ -6,30 +6,15 @@ from pathlib import Path
 
 import click
 
+from garmin_train.api.cli import COMMANDS
+from garmin_train.api.locale import LocalizedGroup, select_language, show_click_error
 from garmin_train.bootstrap import SERVICE_ERRORS, build_workspace
-from garmin_train.cli import handlers, training
-from garmin_train.cli.locale import LocalizedGroup, select_language, show_click_error
 from garmin_train.i18n import language, terminal_text, tr
 
 
 @click.group(
     cls=LocalizedGroup,
-    commands=[
-        handlers.list_activities,
-        handlers.list_programs,
-        handlers.search_catalog,
-        handlers.edit_activity,
-        handlers.review_activity,
-        handlers.restore_activity,
-        handlers.export_workouts,
-        handlers.show_progress,
-        handlers.convert_workout_program,
-        handlers.sync_workouts,
-        training.workout_plan,
-        training.coach_workout,
-        training.coach_login,
-        training.open_gui,
-    ],
+    commands=COMMANDS,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 @click.option(

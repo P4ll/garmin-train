@@ -1,8 +1,8 @@
 import re
 from html import unescape
 
+from garmin_train.api.web import create_app
 from garmin_train.bootstrap import build_workspace
-from garmin_train.web import create_app
 
 
 def make_client(root):

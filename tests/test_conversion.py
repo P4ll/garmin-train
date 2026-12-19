@@ -3,7 +3,7 @@ import tomllib
 
 import pytest
 
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 
 def test_convert_toml_round_trip_preserves_explicit_codes_and_note_only(run_cli, tmp_path):

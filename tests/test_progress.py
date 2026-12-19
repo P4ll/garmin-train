@@ -7,7 +7,7 @@ from garmin_train.domain.progress import (
     exercise_progress,
     exercise_sessions,
 )
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 DAY = date(2026, 12, 2)
 CODE = ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
@@ -60,7 +60,7 @@ def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp
         def today(cls):
             return DAY
 
-    monkeypatch.setattr("garmin_train.cli.handlers.date", Today)
+    monkeypatch.setattr("garmin_train.handlers.cli.workouts.date", Today)
     rec = workout(1, DAY.isoformat(), [
         ("Жим лёжа", 8, 60, CODE),
         ("Жим лёжа", 7, None, CODE),

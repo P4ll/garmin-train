@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from garmin_train.domain.plan import Slot
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 TODAY = date(2026, 12, 6)
 NEXT_MONDAY = date(2026, 12, 7)
@@ -12,7 +12,7 @@ NEXT_MONDAY = date(2026, 12, 7)
 
 @pytest.fixture(autouse=True)
 def sunday():
-    with patch("garmin_train.cli.training.date", wraps=date) as clock:
+    with patch("garmin_train.handlers.cli.training.date", wraps=date) as clock:
         clock.today.return_value = TODAY
         yield
 

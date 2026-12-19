@@ -8,7 +8,7 @@ from garmin_train.domain.programs import Exercise
 from garmin_train.domain.progress import ExerciseSession
 from garmin_train.domain.trends import trend, volume
 from garmin_train.domain.workout import WorkoutLog
-from garmin_train.repositories.files import exercise_catalog
+from garmin_train.repository.files import exercise_catalog
 
 TODAY = date(2026, 12, 14)
 BENCH = Exercise("Bench Press", 2, ("BENCH_PRESS", "BARBELL_BENCH_PRESS"))

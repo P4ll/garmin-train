@@ -53,6 +53,67 @@ def _matching_codes(keys: set[str], aliases: Mapping[str, str], catalog: Catalog
     return codes
 
 
+@dataclass(frozen=True)
+class _TextLine:
+    name: str
+    count: int | None
+    code: ExerciseCode | None
+    key: str | None
+    ref: str | None
+
+
+def _parse_text_line(line: str, number: int, catalog: Catalog) -> _TextLine:
+    ref = None
+    count: int | None
+    if tagged := TAGGED_SET.fullmatch(line):
+        name, raw_count, raw = tagged.groups()
+        count, key = int(raw_count), None
+        code = None if raw == "-" else parse_code(raw, tr("Exercise {number}", number=number), catalog)
+    else:
+        line = re.sub(r"^[-*•]\s+", "", line)
+        index = SET_INDEX.match(line)
+        if index:
+            line = line[index.end() :]
+        match = SET_COUNT.search(line)
+        count = int(match["bare"] or match["count"]) if match else None
+        # A single index before a counted exercise is just a list number.
+        if index and (index["group"] or count is None):
+            ref = index["group"] or index["single"]
+        if not index and not match and re.match(r"^\d+\s", line):
+            raise ValueError(
+                tr("Line {number}: write a single set number as '1.' or add a set count.", number=number)
+            )
+        name = line[: match.start()].strip() if match else line
+        key, code = normalize(name), None
+    if NOTE_START in name or NOTE_END in name or (key is not None and (not key or name.startswith("#"))):
+        raise ValueError(tr("Line {number}: an exercise name is required.", number=number))
+    if count == 0:
+        raise ValueError(tr("Line {number}: the set count must be greater than zero.", number=number))
+    return _TextLine(name, count, code, key, ref)
+
+
+def _numbered_sets(lines: Sequence[_TextLine]) -> list[list[tuple[int, int]]] | None:
+    if not any(line.ref for line in lines):
+        return None
+    if any(line.count is not None for line in lines):
+        raise ValueError(tr("Do not mix recorded set numbers with set counts in a TXT program."))
+    if not all(line.ref for line in lines):
+        raise ValueError(tr("Specify set numbers on every line of a numbered program."))
+
+    numbered = []
+    for line in lines:
+        assert line.ref is not None
+        ranges = []
+        for token in line.ref.split(","):
+            bounds = re.split(r"[-–—]", token)
+            first, last = int(bounds[0]), int(bounds[-1])
+            if len(bounds) > 2 or not 1 <= first <= last:
+                raise ValueError(tr("Invalid set number or range: {token}.", token=token.strip()))
+            ranges.append((first, last))
+        numbered.append(ranges)
+    return numbered
+
+
 def parse_text_program(
     text: str, title: str, aliases: Mapping[str, str], catalog: Catalog
 ) -> tuple[str, list[Exercise], list[list[tuple[int, int]]] | None]:
@@ -62,61 +123,12 @@ def parse_text_program(
     if not lines:
         raise ValueError(tr("The program is empty. Enter one exercise per line."))
 
-    parsed = []
-    refs = []
-    uses_set_numbers = False
-    for number, line in enumerate(lines, 1):
-        ref = None
-        count: int | None
-        if tagged := TAGGED_SET.fullmatch(line):
-            name, raw_count, raw = tagged.groups()
-            count, key = int(raw_count), None
-            code = None if raw == "-" else parse_code(raw, tr("Exercise {number}", number=number), catalog)
-        else:
-            line = re.sub(r"^[-*•]\s+", "", line)
-            index = SET_INDEX.match(line)
-            if index:
-                ref = index["group"] or index["single"]
-                line = line[index.end() :]
-            match = SET_COUNT.search(line)
-            count = int(match["bare"] or match["count"]) if match else None
-            if index and (index["group"] or count is None):
-                uses_set_numbers = True
-            if not index and not match and re.match(r"^\d+\s", line):
-                raise ValueError(
-                    tr("Line {number}: write a single set number as '1.' or add a set count.", number=number)
-                )
-            name = line[: match.start()].strip() if match else line
-            key, code = normalize(name), None
-        if NOTE_START in name or NOTE_END in name or (key is not None and (not key or name.startswith("#"))):
-            raise ValueError(tr("Line {number}: an exercise name is required.", number=number))
-        if count == 0:
-            raise ValueError(tr("Line {number}: the set count must be greater than zero.", number=number))
-        refs.append(ref)
-        parsed.append((name, key, count, code))
-
-    numbered = None
-    if uses_set_numbers:
-        if any(count is not None for _, _, count, _ in parsed):
-            raise ValueError(tr("Do not mix recorded set numbers with set counts in a TXT program."))
-        if not all(refs):
-            raise ValueError(tr("Specify set numbers on every line of a numbered program."))
-        numbered = []
-        for ref in refs:
-            assert ref is not None
-            ranges = []
-            for token in ref.split(","):
-                bounds = re.split(r"[-–—]", token)
-                first, last = int(bounds[0]), int(bounds[-1])
-                if len(bounds) > 2 or not 1 <= first <= last:
-                    raise ValueError(tr("Invalid set number or range: {token}.", token=token.strip()))
-                ranges.append((first, last))
-            numbered.append(ranges)
-
-    codes = _matching_codes({key for _, key, _, _ in parsed if key is not None}, aliases, catalog)
+    parsed = [_parse_text_line(line, number, catalog) for number, line in enumerate(lines, 1)]
+    numbered = _numbered_sets(parsed)
+    codes = _matching_codes({line.key for line in parsed if line.key is not None}, aliases, catalog)
     exercises = [
-        Exercise(name, count, code if key is None else codes.get(key))
-        for name, key, count, code in parsed
+        Exercise(line.name, line.count, line.code if line.key is None else codes.get(line.key))
+        for line in parsed
     ]
     return title, exercises, numbered
 
@@ -156,6 +168,35 @@ def _planned_measurements(
     return tuple(changes) if any(changes) else None
 
 
+def _toml_exercise(entry: Mapping[str, object], number: int, catalog: Catalog) -> tuple[Exercise, str | None]:
+    label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")
+    if label is not None and (
+        not isinstance(label, str)
+        or not label.strip()
+        or len(label.splitlines()) != 1
+        or NOTE_START in label
+        or NOTE_END in label
+    ):
+        raise ValueError(tr("Exercise {number}: name must be a non-empty single line.", number=number))
+    if type(count) is not int or count < 1:
+        raise ValueError(tr("Exercise {number}: sets must be a positive integer.", number=number))
+    exercise = tr("Exercise {number}", number=number)
+    rest = entry.get("rest_seconds")
+    if rest is not None and (type(rest) is not int or rest < 0):
+        raise ValueError(tr("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise))
+
+    code = parse_code(raw, exercise, catalog) if raw not in (None, "-") else None
+    if label is None:
+        if code is None:
+            raise ValueError(tr("{exercise}: specify name or a Garmin code.", exercise=exercise))
+        identifier = format_code(code)
+        label = catalog[identifier]["garmin_en"] or identifier
+    label = label.strip()
+    key = normalize(label) if raw is None else None
+    measurements = _planned_measurements(entry, count, exercise)
+    return Exercise(label, count, code, measurements, rest), key
+
+
 def parse_toml_program(data: Mapping[str, object], catalog: Catalog) -> tuple[str, list[Exercise], dict[int, str]]:
     name, entries = data.get("name"), data.get("exercises")
     if not isinstance(name, str) or not name.strip() or not isinstance(entries, list) or not entries:
@@ -174,31 +215,10 @@ def parse_toml_program(data: Mapping[str, object], catalog: Catalog) -> tuple[st
                     fields=", ".join(sorted(unknown)),
                 )
             )
-        label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")
-        if label is not None and (
-            not isinstance(label, str)
-            or not label.strip()
-            or len(label.splitlines()) != 1
-            or NOTE_START in label
-            or NOTE_END in label
-        ):
-            raise ValueError(tr("Exercise {number}: name must be a non-empty single line.", number=number))
-        if type(count) is not int or count < 1:
-            raise ValueError(tr("Exercise {number}: sets must be a positive integer.", number=number))
-        exercise = tr("Exercise {number}", number=number)
-        rest = entry.get("rest_seconds")
-        if rest is not None and (type(rest) is not int or rest < 0):
-            raise ValueError(tr("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise))
-        code = parse_code(raw, exercise, catalog) if raw not in (None, "-") else None
-        if label is None:
-            if code is None:
-                raise ValueError(tr("{exercise}: specify name or a Garmin code.", exercise=exercise))
-            identifier = format_code(code)
-            label = catalog[identifier]["garmin_en"] or identifier
-        label = label.strip()
-        if raw is None and (key := normalize(label)):
+        exercise, key = _toml_exercise(entry, number, catalog)
+        if key:
             keys[len(exercises)] = key
-        exercises.append(Exercise(label, count, code, _planned_measurements(entry, count, exercise), rest))
+        exercises.append(exercise)
     return name.strip(), exercises, keys
 
 
@@ -208,7 +228,7 @@ def resolve_codes(
     codes = _matching_codes(set(keys.values()), aliases, catalog)
     return [
         replace(exercise, code=codes[key])
-        if (key := keys.get(index)) is not None and key in codes
+        if (key := keys.get(index)) in codes
         else exercise
         for index, exercise in enumerate(exercises)
     ]

@@ -6,11 +6,11 @@ import pytest
 from garmin_helpers import GarminReads, activity
 from web_helpers import field, submit
 
-from garmin_train.application import plan
+from garmin_train.actions import plan
 from garmin_train.domain.plan import Slot, week_start
-from garmin_train.repositories import files
-from garmin_train.repositories.constants import storage
-from garmin_train.repositories.garmin import GarminRepository
+from garmin_train.repository import files
+from garmin_train.repository.constants import storage
+from garmin_train.repository.garmin import GarminRepository
 
 
 def _week_text(page):

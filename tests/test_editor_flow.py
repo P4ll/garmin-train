@@ -7,11 +7,11 @@ from sqlite3 import OperationalError
 
 import pytest
 
-from garmin_train.cli.edit import edit_workout
-from garmin_train.cli.review import review
 from garmin_train.domain.programs import Exercise
-from garmin_train.repositories import files
-from garmin_train.repositories.journal import Journal
+from garmin_train.handlers.cli.edit import edit_workout
+from garmin_train.handlers.cli.review import review
+from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 
 class Repository:

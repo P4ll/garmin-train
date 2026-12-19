@@ -1,8 +1,8 @@
 from garmin_helpers import GarminReads, activity
 from garminconnect import GarminConnectConnectionError
 
-from garmin_train.repositories import files
-from garmin_train.repositories.garmin import GarminRepository
+from garmin_train.repository import files
+from garmin_train.repository.garmin import GarminRepository
 
 
 def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path, monkeypatch):

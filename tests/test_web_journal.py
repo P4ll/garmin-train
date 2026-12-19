@@ -7,8 +7,8 @@ import pytest
 from garmin_helpers import GarminReads
 from web_helpers import field
 
-from garmin_train.application import plan
-from garmin_train.repositories import files
+from garmin_train.actions import plan
+from garmin_train.repository import files
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 

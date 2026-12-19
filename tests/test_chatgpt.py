@@ -19,7 +19,7 @@ from openai_helpers import (
     tokens,
 )
 
-from garmin_train.repositories import chatgpt
+from garmin_train.repository import chatgpt
 
 SUMMARY = "Language: en\n1. Squat | sets: 3 | reps: 8–12 | weight: 52.5 kg | increase by 2.5 kg"
 

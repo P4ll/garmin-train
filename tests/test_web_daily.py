@@ -9,11 +9,11 @@ import pytest
 from garminconnect import GarminConnectAuthenticationError
 from web_helpers import field, submit
 
-from garmin_train.application import plan
+from garmin_train.actions import plan
 from garmin_train.domain.plan import week_start
-from garmin_train.repositories import files
-from garmin_train.repositories.constants.garmin import TOKEN_FILE
-from garmin_train.repositories.garmin import GarminRepository
+from garmin_train.repository import files
+from garmin_train.repository.constants.garmin import TOKEN_FILE
+from garmin_train.repository.garmin import GarminRepository
 
 
 def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path):
@@ -186,7 +186,7 @@ def login_api(monkeypatch):
     api = Mock()
     api.client.di_token = "new-token"
     api.client.dump.side_effect = lambda path: Path(path).write_text(api.client.di_token)
-    monkeypatch.setattr("garmin_train.repositories.garmin.Garmin", lambda: api)
+    monkeypatch.setattr("garmin_train.repository.garmin.Garmin", lambda: api)
     return api
 
 

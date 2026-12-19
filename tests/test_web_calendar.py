@@ -5,9 +5,9 @@ from html import unescape
 import pytest
 from web_helpers import field
 
-from garmin_train.application import plan
+from garmin_train.actions import plan
 from garmin_train.domain.plan import Slot, week_start
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 
 def _record(root, day, activity, title):

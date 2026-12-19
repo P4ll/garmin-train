@@ -3,7 +3,7 @@ import csv
 import pytest
 
 import app
-from garmin_train.repositories import files
+from garmin_train.repository import files
 
 
 @pytest.mark.parametrize(("args", "command"), [

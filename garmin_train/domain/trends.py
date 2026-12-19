@@ -23,7 +23,7 @@ class Trend:
 
 
 def plateau(sessions: Sequence[ExerciseSession]) -> bool:
-    if len(sessions) < 4 or (len(sessions) > 4 and sessions[-5].day == sessions[-4].day):
+    if len(sessions) > 4 and sessions[-5].day == sessions[-4].day:
         return False
     recent = sessions[-4:]
     if len({session.day for session in recent}) != 4:

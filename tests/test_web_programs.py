@@ -8,8 +8,8 @@ from html import unescape
 import pytest
 from web_helpers import field
 
-from garmin_train.repositories import files
-from garmin_train.repositories.programs import (
+from garmin_train.repository import files
+from garmin_train.repository.programs import (
     convert_program,
     load_program,
     user_programs,

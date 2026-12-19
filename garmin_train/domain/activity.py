@@ -131,7 +131,7 @@ def propose(
         return assignments
     missing = sum(ex.count is None for ex in exercises)
     remaining = len(active) - sum(ex.count or 0 for ex in exercises)
-    if remaining < missing or (missing != 1 and remaining != missing):
+    if remaining < missing or (remaining > missing and missing != 1):
         # shortcut: do not guess where sets shifted without reliable exercise markers from the watch.
         return dict.fromkeys(active)
     inferred = remaining if missing == 1 else 1
@@ -146,18 +146,19 @@ def planned_measurements(
         number: [] for number, exercise in enumerate(exercises, 1) if exercise.measurements is not None
     }
     changes: dict[int, Measurements] = {}
-    skipped = []
-    if configured:
-        for index, choice in assignments.items():
-            if choice is not None and choice in configured:
-                configured[choice].append(index)
-        for number, indices in configured.items():
-            measurements = exercises[number - 1].measurements
-            assert measurements is not None
-            if len(indices) == len(measurements):
-                changes.update(zip(indices, measurements, strict=True))
-            else:
-                skipped.append((number, len(indices), len(measurements)))
+    skipped: list[tuple[int, int, int]] = []
+    if not configured:
+        return changes, skipped
+    for index, choice in assignments.items():
+        if choice in configured:
+            configured[choice].append(index)
+    for number, indices in configured.items():
+        measurements = exercises[number - 1].measurements
+        assert measurements is not None
+        if len(indices) == len(measurements):
+            changes.update(zip(indices, measurements, strict=True))
+        else:
+            skipped.append((number, len(indices), len(measurements)))
     return changes, skipped
 
 

@@ -3,10 +3,10 @@ from datetime import date, timedelta
 import pytest
 from web_helpers import field, make_client
 
-from garmin_train.application.plan import save_week
+from garmin_train.actions.plan import save_week
 from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import week_start
-from garmin_train.repositories.cycle import load_plan, save_plan
+from garmin_train.repository.cycle import load_plan, save_plan
 
 
 @pytest.mark.parametrize(

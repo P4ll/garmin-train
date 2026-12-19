@@ -9,9 +9,9 @@ from openai_helpers import OpenAIService
 from web_helpers import make_client
 
 import app
-from garmin_train.repositories import chatgpt
-from garmin_train.repositories.calendar import Calendar
-from garmin_train.repositories.garmin import GarminRepository
+from garmin_train.repository import chatgpt
+from garmin_train.repository.calendar import Calendar
+from garmin_train.repository.garmin import GarminRepository
 
 
 @pytest.fixture

@@ -34,6 +34,31 @@ if (results) {
     input = null;
   }
 
+  async function search(query) {
+    request = new AbortController();
+    const { signal } = request;
+    try {
+      const response = await fetch(`${results.dataset.exerciseResults}?${new URLSearchParams({ q: query })}`, { signal });
+      if (!response.ok) throw new Error(response.statusText);
+      const { matches, more } = await response.json();
+      if (signal.aborted) return;
+      status.textContent = !matches.length ? 'Ничего не найдено. Попробуй другое название.' :
+        more ? 'Первые 12 результатов. Уточни запрос, если нужного нет.' : '';
+      for (const { name, code, aliases, value } of matches) {
+        const button = document.createElement('button');
+        const detail = document.createElement('small');
+        button.type = 'button';
+        button.value = value;
+        button.textContent = name;
+        detail.textContent = aliases ? `${aliases} · ${code}` : code;
+        button.append(detail);
+        options.append(button);
+      }
+    } catch {
+      if (!signal.aborted) status.textContent = 'Не удалось загрузить каталог. Введи запрос ещё раз.';
+    }
+  }
+
   editor.addEventListener('input', ({ target, isComposing }) => {
     if (!target.matches('[data-exercise-search]') || isComposing) return;
     closeResults();
@@ -45,30 +70,7 @@ if (results) {
     results.scrollTop = 0;
     status.textContent = 'Поиск…';
     results.hidden = false;
-    timer = setTimeout(async () => {
-      request = new AbortController();
-      const { signal } = request;
-      try {
-        const response = await fetch(`${results.dataset.exerciseResults}?${new URLSearchParams({ q: query })}`, { signal });
-        if (!response.ok) throw new Error(response.statusText);
-        const { matches, more } = await response.json();
-        if (signal.aborted) return;
-        status.textContent = !matches.length ? 'Ничего не найдено. Попробуй другое название.' :
-          more ? 'Первые 12 результатов. Уточни запрос, если нужного нет.' : '';
-        for (const { name, code, aliases, value } of matches) {
-          const button = document.createElement('button');
-          const detail = document.createElement('small');
-          button.type = 'button';
-          button.value = value;
-          button.textContent = name;
-          detail.textContent = aliases ? `${aliases} · ${code}` : code;
-          button.append(detail);
-          options.append(button);
-        }
-      } catch {
-        if (!signal.aborted) status.textContent = 'Не удалось загрузить каталог. Введи запрос ещё раз.';
-      }
-    }, 120);
+    timer = setTimeout(() => search(query), 120);
   });
 
   editor.addEventListener('focusout', ({ relatedTarget }) => {
@@ -103,54 +105,70 @@ if (results) {
   });
 }
 
-if (editor?.querySelector('[data-editor-tools]')) setupEditor(editor);
+function setFields(row) {
+  return row.querySelectorAll('[data-default]');
+}
 
-function setupEditor(form) {
-  const groups = form.querySelectorAll('.editor-group');
-  const rows = form.querySelectorAll('[data-set]');
-  const fields = form.querySelectorAll('[data-default]');
-  const filter = form.querySelector('[data-doubt-filter]');
-  const bulkMessage = form.querySelector('[data-bulk-message]');
-  const draftStatus = form.querySelector('[data-draft-status]');
-  const key = `${draftPrefix(form.dataset.editWorkout)}${form.dataset.program}`;
-  const version = form.elements.version.value;
-  const program = Boolean(form.dataset.program);
-  const tellDraft = (message) => {
-    if (draftStatus.textContent !== message) draftStatus.textContent = message;
-  };
-  const setFields = (row) => row.querySelectorAll('[data-default]');
+class WorkoutEditor {
+  constructor(form) {
+    this.form = form;
+    this.groups = form.querySelectorAll('.editor-group');
+    this.rows = form.querySelectorAll('[data-set]');
+    this.fields = form.querySelectorAll('[data-default]');
+    this.filter = form.querySelector('[data-doubt-filter]');
+    this.draftStatus = form.querySelector('[data-draft-status]');
+    this.key = `${draftPrefix(form.dataset.editWorkout)}${form.dataset.program}`;
+    this.version = form.elements.version.value;
+    this.program = Boolean(form.dataset.program);
+  }
 
-  for (const control of form.querySelectorAll('[data-editor-tools], [data-bulk-editor], [data-row-check], [data-select-group], [data-use-suggestion], [data-copy-set]')) {
-    control.hidden = false;
+  setup() {
+    const { form } = this;
+    for (const control of form.querySelectorAll('[data-editor-tools], [data-bulk-editor], [data-row-check], [data-select-group], [data-use-suggestion], [data-copy-set]')) {
+      control.hidden = false;
+    }
+    if (form.hasAttribute('data-submitted')) this.storeDraft();
+    else this.restoreDraft();
+    this.filterRows();
+    this.filter.addEventListener('change', () => this.filterRows());
+    form.addEventListener('input', ({ target, isComposing }) => {
+      if (target.matches('[data-default]') && !isComposing && !target.options) this.storeDraft();
+    });
+    form.addEventListener('change', ({ target }) => {
+      if (!target.matches('[data-default]')) return;
+      this.storeDraft();
+      if (target.options) this.filterRows();
+    });
+    form.addEventListener('click', (event) => this.handleClick(event));
+    this.setupReview();
   }
-  function isDoubtful(row) {
-    return row.hasAttribute('data-doubtful') || (program && !setFields(row)[0].value);
-  }
-  function filterRows() {
+
+  filterRows() {
     let doubtful = 0;
-    for (const group of groups) {
+    for (const group of this.groups) {
       let visible = false;
       for (const row of group.querySelectorAll('[data-set]')) {
-        const doubt = isDoubtful(row);
+        const doubt = row.hasAttribute('data-doubtful') || (this.program && !setFields(row)[0].value);
         if (doubt) doubtful++;
-        row.hidden = filter.checked && !doubt;
+        row.hidden = this.filter.checked && !doubt;
         if (row.hidden) row.querySelector('[data-select-set]').checked = false;
         else visible = true;
       }
       group.hidden = !visible;
     }
-    form.querySelector('[data-doubt-count]').textContent = `(${doubtful})`;
-    form.querySelector('[data-filter-empty]').hidden = !filter.checked || doubtful > 0;
+    this.form.querySelector('[data-doubt-count]').textContent = `(${doubtful})`;
+    this.form.querySelector('[data-filter-empty]').hidden = !this.filter.checked || doubtful > 0;
   }
 
-  function change(field) {
+  change(field) {
     const before = field.dataset.before;
     let after = field.value.trim();
     if (field.name.startsWith('exercise-')) {
-      if (program) {
-        if (!after || after === '0') return;
+      if (!after) return;
+      if (this.program) {
+        if (after === '0') return;
         after = field.selectedOptions[0].textContent.trim();
-      } else if (!after || before.endsWith(` · ${after.toUpperCase()}`)) return;
+      } else if (before.endsWith(` · ${after.toUpperCase()}`)) return;
     } else {
       if (after === '.') return;
       if (after === '-') after = '';
@@ -159,12 +177,18 @@ function setupEditor(form) {
     }
     if (after !== before) return `${before || '—'} → ${after || '—'}`;
   }
-  function highlightChanges() {
-    for (const field of fields) field.classList.toggle('changed', Boolean(change(field)));
+
+  highlightChanges() {
+    for (const field of this.fields) field.classList.toggle('changed', Boolean(this.change(field)));
   }
 
-  function storeDraft() {
-    highlightChanges();
+  tellDraft(message) {
+    if (this.draftStatus.textContent !== message) this.draftStatus.textContent = message;
+  }
+
+  storeDraft() {
+    this.highlightChanges();
+    const { key, version, fields } = this;
     const values = {};
     for (const field of fields) {
       if (field.value !== field.dataset.default) values[field.name] = field.value;
@@ -172,18 +196,18 @@ function setupEditor(form) {
     try {
       if (Object.keys(values).length) {
         localStorage.setItem(key, JSON.stringify({ version, values }));
-        tellDraft('Черновик сохранён в этом браузере.');
+        this.tellDraft('Черновик сохранён в этом браузере.');
       } else {
         localStorage.removeItem(key);
-        tellDraft('');
+        this.tellDraft('');
       }
     } catch {
-      tellDraft('Браузер не смог сохранить черновик.');
+      this.tellDraft('Браузер не смог сохранить черновик.');
     }
   }
-  if (form.hasAttribute('data-submitted')) {
-    storeDraft();
-  } else {
+
+  restoreDraft() {
+    const { key, version, fields } = this;
     try {
       const draft = JSON.parse(localStorage.getItem(key));
       if (draft?.version === version && draft.values) {
@@ -193,28 +217,46 @@ function setupEditor(form) {
             field.value = value;
           }
         }
-        tellDraft('Восстановлен черновик из этого браузера.');
+        this.tellDraft('Восстановлен черновик из этого браузера.');
       } else if (draft) {
-        tellDraft('Старый черновик не восстановлен: тренировка или программа изменилась.');
+        this.tellDraft('Старый черновик не восстановлен: тренировка или программа изменилась.');
       }
     } catch {
-      tellDraft('Не удалось загрузить черновик из этого браузера.');
+      this.tellDraft('Не удалось загрузить черновик из этого браузера.');
     }
-    highlightChanges();
+    this.highlightChanges();
   }
-  filterRows();
-  filter.addEventListener('change', filterRows);
-  form.addEventListener('input', ({ target, isComposing }) => {
-    if (target.matches('[data-default]') && !isComposing && !target.options) storeDraft();
-  });
-  form.addEventListener('change', ({ target }) => {
-    if (target.matches('[data-default]')) {
-      storeDraft();
-      if (target.options) filterRows();
-    }
-  });
 
-  form.addEventListener('click', (event) => {
+  applyBulk() {
+    const { form } = this;
+    const bulkMessage = form.querySelector('[data-bulk-message]');
+    const values = ['exercise', 'reps', 'weight'].map((name) => form.querySelector(`#bulk-${name}`).value.trim());
+    const checked = form.querySelectorAll('[data-select-set]:checked');
+    if (!values.some(Boolean) || !checked.length) {
+      bulkMessage.textContent = 'Отметь подходы и заполни хотя бы одно поле.';
+      return false;
+    }
+    for (const check of checked) {
+      setFields(check.closest('[data-set]')).forEach((field, i) => {
+        if (values[i]) field.value = values[i] === '-' && i ? '' : values[i];
+      });
+      check.checked = false;
+    }
+    bulkMessage.textContent = `Подходов обновлено в черновике: ${checked.length}.`;
+    return true;
+  }
+
+  copySet(button) {
+    const row = button.closest('[data-set]');
+    const previous = setFields(this.rows[Number(row.dataset.set) - 2]);
+    setFields(row).forEach((field, i) => {
+      const source = previous[i];
+      const useBefore = i === 0 ? !this.program && !source.value.trim() : source.value.trim() === '.';
+      field.value = useBefore ? source.dataset.before : source.value;
+    });
+  }
+
+  handleClick(event) {
     const button = event.target.closest('button');
     if (!button) return;
     if (button.matches('[data-select-group]')) {
@@ -222,50 +264,26 @@ function setupEditor(form) {
       const select = checks.some((check) => !check.checked);
       for (const check of checks) check.checked = select;
     } else if (button.matches('[data-apply-bulk]')) {
-      const values = ['exercise', 'reps', 'weight'].map((name) => form.querySelector(`#bulk-${name}`).value.trim());
-      const checked = form.querySelectorAll('[data-select-set]:checked');
-      if (!values.some(Boolean) || !checked.length) {
-        bulkMessage.textContent = 'Отметь подходы и заполни хотя бы одно поле.';
-        return;
-      }
-      for (const check of checked) {
-        setFields(check.closest('[data-set]')).forEach((field, i) => {
-          if (values[i]) field.value = values[i] === '-' && i ? '' : values[i];
-        });
-        check.checked = false;
-      }
-      bulkMessage.textContent = `Подходов обновлено в черновике: ${checked.length}.`;
+      if (!this.applyBulk()) return;
     } else if (button.matches('[data-copy-set]')) {
-      const row = button.closest('[data-set]');
-      const previous = setFields(rows[Number(row.dataset.set) - 2]);
-      setFields(row).forEach((field, i) => {
-        const source = previous[i];
-        const useBefore = i === 0 ? !program && !source.value.trim() : source.value.trim() === '.';
-        field.value = useBefore ? source.dataset.before : source.value;
-      });
+      this.copySet(button);
     } else if (button.matches('[data-use-suggestion]')) {
       setFields(button.closest('[data-set]'))[0].value = button.dataset.useSuggestion;
     } else {
       return;
     }
-    storeDraft();
-    filterRows();
-  });
+    this.storeDraft();
+    this.filterRows();
+  }
 
-  const dialog = document.querySelector('[data-review-dialog]');
-  const changes = dialog.querySelector('[data-change-list]');
-  let confirmed = false;
-  let submitter;
-  form.addEventListener('submit', (event) => {
-    if (confirmed || form.getAttribute('aria-busy') === 'true') return;
-    event.preventDefault();
-    submitter = event.submitter;
+  showReview(dialog) {
+    const changes = dialog.querySelector('[data-change-list]');
     changes.replaceChildren();
     const labels = ['Упражнение', 'Повторы', 'Вес, кг'];
-    for (const row of rows) {
+    for (const row of this.rows) {
       const edits = [];
       setFields(row).forEach((field, i) => {
-        const difference = change(field);
+        const difference = this.change(field);
         if (!difference) return;
         const line = document.createElement('li');
         line.textContent = `${labels[i]}: ${difference}`;
@@ -283,19 +301,34 @@ function setupEditor(form) {
     }
     dialog.querySelector('[data-no-changes]').hidden = Boolean(changes.childElementCount);
     dialog.showModal();
-  });
-  dialog.querySelector('[data-close-review]').addEventListener('click', () => dialog.close());
-  dialog.querySelector('[data-confirm-review]').addEventListener('click', () => {
-    dialog.close();
-    storeDraft();
-    confirmed = true;
-    try {
-      form.requestSubmit(submitter ?? undefined);
-    } finally {
-      confirmed = false;
-    }
-  });
+  }
+
+  setupReview() {
+    const { form } = this;
+    const dialog = document.querySelector('[data-review-dialog]');
+    let confirmed = false;
+    let submitter;
+    form.addEventListener('submit', (event) => {
+      if (confirmed || form.getAttribute('aria-busy') === 'true') return;
+      event.preventDefault();
+      submitter = event.submitter;
+      this.showReview(dialog);
+    });
+    dialog.querySelector('[data-close-review]').addEventListener('click', () => dialog.close());
+    dialog.querySelector('[data-confirm-review]').addEventListener('click', () => {
+      dialog.close();
+      this.storeDraft();
+      confirmed = true;
+      try {
+        form.requestSubmit(submitter ?? undefined);
+      } finally {
+        confirmed = false;
+      }
+    });
+  }
 }
+
+if (editor?.querySelector('[data-editor-tools]')) new WorkoutEditor(editor).setup();
 
 for (const form of document.querySelectorAll('form[data-loading]')) {
   const button = form.querySelector('button[type=submit]');

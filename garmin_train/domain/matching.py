@@ -16,20 +16,26 @@ class Alignment:
     suggestions: dict[int, int]
 
 
-def align(log: WorkoutLog, exercises: Sequence[Exercise], catalog: Catalog) -> Alignment:
-    """Only identities count as performed; position may suggest a correction, never prove one."""
+def _exercise_indexes(
+    exercises: Sequence[Exercise], catalog: Catalog
+) -> tuple[dict[str, set[int]], dict[str, set[int]]]:
     codes: defaultdict[str, set[int]] = defaultdict(set)
     names: defaultdict[str, set[int]] = defaultdict(set)
     for i, exercise in enumerate(exercises):
         names[normalize(exercise.name)].add(i)
-        if exercise.code:
-            planned_code = format_code(exercise.code)
-            codes[planned_code].add(i)
-            entry = catalog.get(planned_code)
-            if entry and exercise.code[1]:
-                for label in catalog_names(entry):
-                    names[normalize(label)].add(i)
+        if not exercise.code:
+            continue
+        planned_code = format_code(exercise.code)
+        codes[planned_code].add(i)
+        entry = catalog.get(planned_code)
+        if entry and exercise.code[1]:
+            for label in catalog_names(entry):
+                names[normalize(label)].add(i)
+    return codes, names
 
+
+def _assign_sets(log: WorkoutLog, exercises: Sequence[Exercise], catalog: Catalog) -> tuple[int | None, ...]:
+    codes, names = _exercise_indexes(exercises, catalog)
     keys = log.get("label_keys")
     notes = set(log.get("note_only", ()))
     assigned: list[int | None] = []
@@ -53,7 +59,12 @@ def align(log: WorkoutLog, exercises: Sequence[Exercise], catalog: Catalog) -> A
             else:
                 named = {i for i in named if not exercises[i].code or i in specific}
         assigned.append(next(iter(named)) if len(named) == 1 else None)
+    return tuple(assigned)
 
+
+def align(log: WorkoutLog, exercises: Sequence[Exercise], catalog: Catalog) -> Alignment:
+    """Only identities count as performed; position may suggest a correction, never prove one."""
+    assigned = _assign_sets(log, exercises, catalog)
     counts = Counter(i for i in assigned if i is not None)
     reordered = list(counts) != sorted(counts)
     expected = [ex.count or 0 for ex in exercises]
@@ -67,7 +78,7 @@ def align(log: WorkoutLog, exercises: Sequence[Exercise], catalog: Catalog) -> A
 
     unassigned = assigned.count(None)
     if not unassigned:
-        return Alignment(tuple(assigned), score, reordered, {})
+        return Alignment(assigned, score, reordered, {})
 
     suggestions = {}
     missing = [i for i, count in enumerate(expected) if counts[i] < count]
@@ -77,7 +88,7 @@ def align(log: WorkoutLog, exercises: Sequence[Exercise], catalog: Catalog) -> A
         positions = [i for i, count in enumerate(expected) for _ in range(count)]
         if all(value is None or value == positions[pos] for pos, value in enumerate(assigned)):
             suggestions = {pos: positions[pos] for pos, value in enumerate(assigned) if value is None}
-    return Alignment(tuple(assigned), score, reordered, suggestions)
+    return Alignment(assigned, score, reordered, suggestions)
 
 
 def choose(log: WorkoutLog, candidates: Mapping[str, Sequence[Exercise]], catalog: Catalog) -> str | None:

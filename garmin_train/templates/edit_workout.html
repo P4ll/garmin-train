@@ -131,7 +131,7 @@
                   <label for="{{ weight }}">Вес, кг</label>
                   <input id="{{ weight }}" name="{{ weight }}" inputmode="decimal" value="{{ form.get(weight, row.weight) }}" data-default="{{ row.weight }}" data-before="{{ item.before.weight }}">
                 </div>
-                {% if item.issues or item.previous or item.suggestion or number > 1 %}
+                {% if item.issues or item.previous or number > 1 %}
                 <div class="editor-row-notes">
                   {% if item.issues %}<p class="editor-doubt"><strong>Проверь:</strong> {{ item.issues | join(', ') }}</p>{% endif %}
                   {% if item.previous %}
