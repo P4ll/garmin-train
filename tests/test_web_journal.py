@@ -7,9 +7,9 @@ import pytest
 from garmin_helpers import GarminReads
 from web_helpers import field
 
-from garmin_train.actions import plan
 from garmin_train.repository import files
 from garmin_train.repository.journal import Journal
+from garmin_train.services import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
@@ -35,8 +35,8 @@ def test_local_rename_survives_sync_without_changing_sets_or_plan(client, tmp_pa
         {"setType": "ACTIVE", "messageIndex": 0, "repetitionCount": 8, "weight": 45000},
     ]}})
     assert api.sync(tmp_path).with_sets == 1
-    plan.save_week(calendar, library, date(2026, 11, 30), {day: "back"})
-    plan.link_activity(calendar, journal, day, 11)
+    planning.save_week(calendar, library, date(2026, 11, 30), {day: "back"})
+    planning.link_activity(calendar, journal, day, 11)
     before = Journal(tmp_path).read(11)
     page = client.get("/workouts/11")
     form = {"target": "journal", "name": "  Спина <вечер>  ", "original": field(page, "original")}
@@ -99,12 +99,12 @@ def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client
     day = date(2026, 11, 2)
     template = tmp_path / "gym.txt"
     template.write_text("# Зал\nМоя тяга — 1 подход\n", encoding="utf-8")
-    plan.save_week(calendar, library, day, {day: str(template)})
+    planning.save_week(calendar, library, day, {day: str(template)})
     _save(tmp_path, 10, "2026-11-01", "Раньше", [[1, "Моя тяга", 8, 20, None]])
     _save(tmp_path, 11, str(day), "Зал", [
         [1, "Моя тяга", 7, 25, None], [2, "Другое", 4, 10, None], [3, "UNKNOWN", None, None, 30],
     ])
-    plan.link_activity(calendar, journal, day, 11)
+    planning.link_activity(calendar, journal, day, 11)
     _save(tmp_path, 12, "2026-11-03", "Позже", [[1, "Моя тяга", 10, 50, None]])
 
     page = client.get("/journal?q=Зал").text

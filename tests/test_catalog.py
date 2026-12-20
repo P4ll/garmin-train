@@ -4,8 +4,8 @@ import io
 import pytest
 from garminconnect.exercises import EXERCISES
 
-from garmin_train.domain import programs
 from garmin_train.repository import files
+from garmin_train.services.program_format import parse_text_program
 
 
 def _catalog_tsv(run_cli, *args):
@@ -86,7 +86,7 @@ def test_catalog_ranks_exact_reordered_and_misspelled_queries(run_cli, query, fi
 def test_bad_garmin_translation_is_searchable_but_does_not_rename_sets(run_cli):
     rows = _catalog_tsv(run_cli, "скручивания с гантелями")
     assert ["BENCH_PRESS/DUMBBELL_FLOOR_PRESS", "Dumbbell Floor Press"] in [row[:2] for row in rows]
-    _, exercises, _ = programs.parse_text_program(
+    _, exercises, _ = parse_text_program(
         "Жим гантелей лёжа на полу\nСкручивания с гантелями\n", "Upper body", {}, files.exercise_catalog(),
     )
     assert exercises[0].code == ("BENCH_PRESS", "DUMBBELL_FLOOR_PRESS")

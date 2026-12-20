@@ -13,9 +13,9 @@ from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
 
-from garmin_train.domain.activity import ActivityState
-from garmin_train.domain.workout import WorkoutLog
 from garmin_train.errors import ConflictError, InputError, StorageError
+from garmin_train.models.activity import ActivityState
+from garmin_train.models.workout import WorkoutLog
 from garmin_train.repository.constants import storage
 
 _ALIASES = TypeAdapter(dict[str, str])

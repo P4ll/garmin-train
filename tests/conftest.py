@@ -11,13 +11,12 @@ from web_helpers import make_client
 import app
 from garmin_train.bootstrap import build_workspace
 from garmin_train.repository import chatgpt
-from garmin_train.repository.calendar import Calendar
 from garmin_train.repository.garmin import GarminRepository
 
 
 @pytest.fixture
 def calendar(tmp_path):
-    return Calendar(tmp_path)
+    return build_workspace(tmp_path).calendar
 
 
 @pytest.fixture

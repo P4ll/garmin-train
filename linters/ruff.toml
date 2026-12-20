@@ -11,8 +11,8 @@ ban-relative-imports = "all"
 "!app.py" = ["TID251"]
 
 [lint.flake8-tidy-imports.banned-api]
-"garmin_train.actions".msg = "Use the API or bootstrap."
-"garmin_train.domain".msg = "Use the API or bootstrap."
+"garmin_train.services".msg = "Use the API or bootstrap."
+"garmin_train.models".msg = "Use the API or bootstrap."
 "garmin_train.handlers".msg = "Use the API."
 "garmin_train.repository".msg = "Use bootstrap."
 "garminconnect".msg = "Use a repository."

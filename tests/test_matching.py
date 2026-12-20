@@ -1,10 +1,9 @@
 from collections.abc import Sequence
 
-from garmin_train.domain.activity import SetLabelKey
-from garmin_train.domain.catalog import Catalog
-from garmin_train.domain.matching import align, choose
-from garmin_train.domain.programs import Exercise
-from garmin_train.domain.workout import WorkoutLog
+from garmin_train.models.activity import SetLabelKey
+from garmin_train.models.exercise import Catalog, Exercise
+from garmin_train.models.workout import WorkoutLog
+from garmin_train.services.matching import align, choose
 
 BARBELL = ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
 DUMBBELL = ("BENCH_PRESS", "DUMBBELL_BENCH_PRESS")

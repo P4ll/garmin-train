@@ -3,12 +3,12 @@ from types import MappingProxyType
 
 import pytest
 
-from garmin_train.domain.cycle import CoachPlan
-from garmin_train.domain.plan import schedule_defaults
 from garmin_train.errors import StorageError
+from garmin_train.models.coach import CoachPlan
 from garmin_train.repository import files, preferences
 from garmin_train.repository.cycle import load_plan, save_plan
 from garmin_train.repository.database import write_transaction
+from garmin_train.services.calendar import schedule_defaults
 
 
 def test_partial_settings_round_trip_without_filling_defaults(tmp_path):

@@ -6,11 +6,6 @@ from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
-from garmin_train.actions import plan, training
-from garmin_train.actions.history import highlight_weights, workout_summaries
-from garmin_train.actions.plan import week_start
-from garmin_train.actions.programs import schedule_programs
-from garmin_train.actions.week import Week, save_assignments, summarize_week, week_days
 from garmin_train.errors import ConflictError, InputError
 from garmin_train.handlers.web.common import (
     flash,
@@ -28,6 +23,14 @@ from garmin_train.handlers.web.dependencies import (
     LibraryDep,
     WorkspaceDep,
 )
+from garmin_train.models.calendar import week_start
+from garmin_train.models.program import Exercises
+from garmin_train.services import calendar as planning
+from garmin_train.services import training
+from garmin_train.services.calendar import schedule_programs
+from garmin_train.services.coach import goal_options
+from garmin_train.services.history import highlight_weights, workout_summaries
+from garmin_train.services.week import Week, save_assignments, summarize_week, week_days
 
 type _Integer = Annotated[int, BeforeValidator(int)]
 type _PositiveKg = Annotated[float, BeforeValidator(float), Field(gt=0, allow_inf_nan=False)]
@@ -62,8 +65,8 @@ def _highlight(result: tuple[str, dict[date, float]] | None) -> _Highlight | Non
     return _Highlight(name, first, last, daily[first], daily[last], points)
 
 
-def _goals(form: Fields, exercises: training.Exercises) -> dict[str, tuple[float, int]]:
-    options = training.goal_options(exercises)
+def _goals(form: Fields, exercises: Exercises) -> dict[str, tuple[float, int]]:
+    options = goal_options(exercises)
     goals = {}
     for number in range(1, len(exercises) + 1):
         weight = form.get(f"kg-{number}", "").strip()
@@ -135,7 +138,7 @@ def index(request: Request, calendar: CalendarDep, library: LibraryDep, journal:
         if week.confirmed:
             scheduled = calendar.scheduled_workouts(week.monday, week.days[-1])
         else:
-            _, programs = plan.calendar_defaults(calendar, library)
+            _, programs = planning.calendar_defaults(calendar, library)
     completion = week.completion_options(editing)
     selected = request.query_params.get("day")
     requested = draft or (week.by_day.get(parse_day(selected)) if selected else None)
@@ -198,14 +201,14 @@ def link_workout(request: Request, form: Fields, calendar: CalendarDep, journal:
     planned = parse_day(form.get("day", ""))
     activity = parse_activity(form.get("activity", ""), "Выбери тренировку Garmin из списка.")
     try:
-        plan.link_activity(calendar, journal, planned, activity, version=form.get("link_version", ""))
+        planning.link_activity(calendar, journal, planned, activity, version=form.get("link_version", ""))
     except ConflictError as exc:
         return render_error(request, exc, calendar_url=url_for(request, "index", week=planned))
     flash(request, "Тренировка отмечена выполненной.", "success")
     return RedirectResponse(url_for(request, "index", week=week_start(planned)), 303)
 
 
-def _planned_exercises(calendar: CalendarDep, library: LibraryDep, form: Fields) -> tuple[date, str, training.Exercises]:
+def _planned_exercises(calendar: CalendarDep, library: LibraryDep, form: Fields) -> tuple[date, str, Exercises]:
     day = parse_day(form.get("day", ""))
     reference = form.get("program", "")
     return day, reference, training.planned_exercises(calendar, library, day, reference, date.today())

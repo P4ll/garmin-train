@@ -11,9 +11,9 @@ from typing import Annotated
 
 from pydantic import Field, FiniteFloat, TypeAdapter
 
-from garmin_train.domain.activity import ActivityState
-from garmin_train.domain.cycle import CoachPlan
-from garmin_train.domain.workout import WorkoutLog
+from garmin_train.models.activity import ActivityState
+from garmin_train.models.coach import CoachPlan
+from garmin_train.models.workout import WorkoutLog
 from garmin_train.repository import files, workouts
 from garmin_train.repository.cycle import load_plan, save_plan
 from garmin_train.repository.database import read_transaction, write_transaction

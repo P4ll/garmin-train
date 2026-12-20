@@ -4,9 +4,9 @@ import click
 import uvicorn
 from fastapi.responses import PlainTextResponse
 
-from garmin_train.actions.workspace import Workspace
 from garmin_train.api.web import create_app
 from garmin_train.i18n import tr
+from garmin_train.services.workspace import Workspace
 
 
 def serve(workspace: Workspace, port: int, *, open_browser: bool = False) -> None:

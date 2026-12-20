@@ -3,8 +3,8 @@ from pathlib import Path
 from sqlite3 import Connection, DatabaseError
 from typing import cast
 
-from garmin_train.domain.workout import WorkoutLog
 from garmin_train.i18n import tr
+from garmin_train.models.workout import WorkoutLog
 from garmin_train.repository.files import read_json
 from garmin_train.repository.workouts import save_workout
 

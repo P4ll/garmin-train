@@ -6,10 +6,10 @@ from traceback import format_exception
 import pytest
 from openai_helpers import MODELS, RESPONSES, TOKEN, frame, journal_call, tokens
 
-from garmin_train.actions.chat import read_chat_journal
 from garmin_train.errors import AuthenticationError, StorageError, UpstreamError
 from garmin_train.repository import chatgpt
 from garmin_train.repository.journal import Journal
+from garmin_train.services.chat import read_chat_journal
 
 PRIVATE = "private-response-value"
 DELTA = frame("response.output_text.delta", delta=PRIVATE)

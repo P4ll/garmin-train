@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from garmin_train.actions import plan
-from garmin_train.domain.plan import Slot, week_start
-from garmin_train.domain.programs import Exercise
-from garmin_train.repository.calendar import Calendar
+from garmin_train.bootstrap import build_workspace
+from garmin_train.models.calendar import Slot, week_start
+from garmin_train.models.exercise import Exercise
+from garmin_train.services import calendar as planning
+from garmin_train.services.ports import Schedule
 
 MONDAY = date(2026, 12, 7)
 
@@ -23,8 +24,8 @@ def test_review_keeps_confirmed_title_codes_and_targets_after_template_changes(t
         encoding="utf-8",
     )
     reference = str(template)
-    calendar = Calendar(tmp_path)
-    plan.save_week(calendar, library, MONDAY, {MONDAY: reference})
+    calendar = build_workspace(tmp_path).calendar
+    planning.save_week(calendar, library, MONDAY, {MONDAY: reference})
     original = [
         Exercise(
             "Bench", 3, ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
@@ -36,24 +37,24 @@ def test_review_keeps_confirmed_title_codes_and_targets_after_template_changes(t
 
     template.write_text('name="Edited program"\n[[exercises]]\nname="Cooldown"\nsets=1\n', encoding="utf-8")
     assert library.load(reference) == ("Edited program", [Exercise("Cooldown", 1, None)])
-    assert plan.review_plans_for(Calendar(tmp_path), library, {31: MONDAY})[31] == [
+    assert planning.review_plans_for(build_workspace(tmp_path).calendar, library, {31: MONDAY})[31] == [
         (Slot(MONDAY, reference), "Original program", original, True),
     ]
 
     calendar.link(MONDAY, 31, MONDAY)
-    plan.save_week(calendar, library, MONDAY, {MONDAY: reference})
+    planning.save_week(calendar, library, MONDAY, {MONDAY: reference})
     template.unlink()
-    assert plan.review_plans_for(Calendar(tmp_path), library, {31: MONDAY})[31] == [
+    assert planning.review_plans_for(build_workspace(tmp_path).calendar, library, {31: MONDAY})[31] == [
         (Slot(MONDAY, reference, 31), "Original program", original, True),
     ]
 
 
 def test_moving_unlinking_and_relinking_preserve_snapshot(tmp_path: Path, library) -> None:
-    calendar = Calendar(tmp_path)
+    calendar = build_workspace(tmp_path).calendar
     template = tmp_path / "circuit.txt"
     template.write_text("# Circuit\nWarmup: 2\n", encoding="utf-8")
     reference = str(template)
-    plan.save_week(calendar, library, MONDAY, {MONDAY: reference})
+    planning.save_week(calendar, library, MONDAY, {MONDAY: reference})
     template.unlink()
 
     (slot,) = calendar.week(MONDAY)
@@ -63,39 +64,39 @@ def test_moving_unlinking_and_relinking_preserve_snapshot(tmp_path: Path, librar
     assert calendar.confirmed_week(MONDAY) == (True, ())
     calendar.link(target, 41, MONDAY)
     exercises = [Exercise("Warmup", 2, None)]
-    linked = plan.review_plans_for(calendar, library, {41: MONDAY})[41]
+    linked = planning.review_plans_for(calendar, library, {41: MONDAY})[41]
     assert linked == [(Slot(target, reference, 41), "Circuit", exercises, True)]
     slot = linked[0][0]
     assert slot.version is not None
 
     calendar.unlink(target, 41, slot.version)
-    assert plan.review_plans_for(calendar, library, {41: MONDAY})[41] == []
-    assert plan.review_plans_for(calendar, library, {41: target})[41] == [(Slot(target, reference), "Circuit", exercises, True)]
+    assert planning.review_plans_for(calendar, library, {41: MONDAY})[41] == []
+    assert planning.review_plans_for(calendar, library, {41: target})[41] == [(Slot(target, reference), "Circuit", exercises, True)]
     calendar.link(target, 42, MONDAY)
-    assert plan.review_plans_for(Calendar(tmp_path), library, {42: MONDAY})[42] == [(Slot(target, reference, 42), "Circuit", exercises, True)]
+    assert planning.review_plans_for(build_workspace(tmp_path).calendar, library, {42: MONDAY})[42] == [(Slot(target, reference, 42), "Circuit", exercises, True)]
 
 
 def test_unlinked_review_lists_only_available_confirmed_slots_within_seven_days(tmp_path: Path, library) -> None:
-    calendar = Calendar(tmp_path)
+    calendar = build_workspace(tmp_path).calendar
     actual = MONDAY + timedelta(days=2)
     days = {offset: actual + timedelta(days=offset) for offset in (-8, -7, -2, 0, 7, 8)}
     for monday in sorted({week_start(day) for day in days.values()}):
-        plan.save_week(calendar, library, monday, {day: "back" for day in days.values() if week_start(day) == monday})
+        planning.save_week(calendar, library, monday, {day: "back" for day in days.values() if week_start(day) == monday})
     calendar.link(days[-2], 51, actual)
 
-    review = plan.review_plans_for(calendar, library, {52: actual})[52]
+    review = planning.review_plans_for(calendar, library, {52: actual})[52]
     assert [slot for slot, _, _, _ in review] == [Slot(days[offset], "back") for offset in (-7, 0, 7)]
     assert calendar.linked_activity_ids() == {51}
-    assert [slot for slot, _, _, _ in plan.review_plans_for(calendar, library, {51: actual})[51]] == [Slot(days[-2], "back", 51)]
+    assert [slot for slot, _, _, _ in planning.review_plans_for(calendar, library, {51: actual})[51]] == [Slot(days[-2], "back", 51)]
 
 
 @pytest.mark.parametrize(("day", "planned"), [
     pytest.param(date.min, date(1, 1, 8), id="minimum"),
     pytest.param(date.max, date(9999, 12, 24), id="maximum"),
 ])
-def test_review_window_includes_seventh_day_at_date_limits(calendar: Calendar, day: date, planned: date, library) -> None:
-    plan.save_week(calendar, library, week_start(planned), {planned: "back"})
-    assert [slot for slot, *_ in plan.review_plans_for(calendar, library, {61: day})[61]] == [Slot(planned, "back")]
+def test_review_window_includes_seventh_day_at_date_limits(calendar: Schedule, day: date, planned: date, library) -> None:
+    planning.save_week(calendar, library, week_start(planned), {planned: "back"})
+    assert [slot for slot, *_ in planning.review_plans_for(calendar, library, {61: day})[61]] == [Slot(planned, "back")]
 
 
 def test_legacy_review_uses_live_template_when_available(tmp_path: Path, library) -> None:
@@ -111,11 +112,11 @@ def test_legacy_review_uses_live_template_when_available(tmp_path: Path, library
             "insert into calendar_slots values (?, ?, ?, ?, ?, ?)",
             (MONDAY.isoformat(), reference, "Confirmed title", 71, MONDAY.isoformat(), "legacy-version"),
         )
-    calendar = Calendar(tmp_path)
+    calendar = build_workspace(tmp_path).calendar
     slot = Slot(MONDAY, reference, 71)
-    assert plan.review_plans_for(calendar, library, {71: MONDAY})[71] == [
+    assert planning.review_plans_for(calendar, library, {71: MONDAY})[71] == [
         (slot, "Current title", [Exercise("Warmup", 3, None)], False),
     ]
 
     template.unlink()
-    assert plan.review_plans_for(Calendar(tmp_path), library, {71: MONDAY})[71] == [(slot, "Confirmed title", [], False)]
+    assert planning.review_plans_for(build_workspace(tmp_path).calendar, library, {71: MONDAY})[71] == [(slot, "Confirmed title", [], False)]

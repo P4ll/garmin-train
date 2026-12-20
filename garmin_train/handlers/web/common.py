@@ -8,7 +8,6 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
-from garmin_train.actions.plan import valid_activity_id
 from garmin_train.errors import (
     ApplicationError,
     AuthenticationError,
@@ -17,6 +16,7 @@ from garmin_train.errors import (
     StorageError,
     UpstreamError,
 )
+from garmin_train.models.activity import valid_activity_id
 
 STATIC = Path(__file__).resolve().parents[2] / "static"
 

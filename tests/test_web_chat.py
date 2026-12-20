@@ -5,9 +5,9 @@ from json import loads
 import pytest
 from web_helpers import field, make_client, submit
 
-from garmin_train.actions import plan
-from garmin_train.domain.plan import Slot, week_start
+from garmin_train.models.calendar import Slot, week_start
 from garmin_train.repository.journal import Journal
+from garmin_train.services import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
@@ -26,7 +26,7 @@ def test_trainer_receives_the_plan_and_only_requested_journal_fields(client, tmp
     day = date.today() - timedelta(days=3)
     upcoming = day + timedelta(days=10)
     monday = week_start(upcoming)
-    plan.save_week(calendar, library, monday, {upcoming: "chest-arm"})
+    planning.save_week(calendar, library, monday, {upcoming: "chest-arm"})
     Journal(tmp_path).save(
         987654321,
         {

@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import cast
 
-from garmin_train.domain.workout import WorkoutLog
+from garmin_train.models.workout import WorkoutLog
 from garmin_train.repository.database import read_transaction, write_transaction
 
 

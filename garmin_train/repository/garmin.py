@@ -11,18 +11,19 @@ from garminconnect import (
 )
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from garmin_train.domain.activity import (
-    ActivityId,
-    ActivityState,
-    ExerciseSets,
-    RecentActivity,
-)
-from garmin_train.domain.constants.activity import ACTIVE_SET, STRENGTH
 from garmin_train.errors import (
     AuthenticationError,
     InputError,
     StorageError,
     UpstreamError,
+)
+from garmin_train.models.activity import (
+    ACTIVE_SET,
+    STRENGTH,
+    ActivityId,
+    ActivityState,
+    ExerciseSets,
+    RecentActivity,
 )
 from garmin_train.repository.constants.garmin import (
     FITNESS_EQUIPMENT,

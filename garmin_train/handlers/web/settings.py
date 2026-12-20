@@ -16,9 +16,6 @@ from pydantic import (
     ValidationError,
 )
 
-from garmin_train.actions import plan
-from garmin_train.actions.programs import schedule_choices
-from garmin_train.actions.workspace import GarminAccess
 from garmin_train.errors import AuthenticationError, ConflictError, InputError
 from garmin_train.handlers.web.common import flash, render, url_for
 from garmin_train.handlers.web.constants.sync import DEFAULT_LOOKBACK
@@ -33,6 +30,10 @@ from garmin_train.handlers.web.dependencies import (
     WebState,
     WorkspaceDep,
 )
+from garmin_train.services import calendar as planning
+from garmin_train.services.calendar import schedule_choices
+from garmin_train.services.constants.calendar import WEEKDAYS
+from garmin_train.services.workspace import GarminAccess
 
 
 class _PreferencesForm(BaseModel):
@@ -64,7 +65,7 @@ def settings(request: Request, workspace: WorkspaceDep, state: StateDep) -> Resp
     return render(
         request, "settings.html",
         days=days,
-        weekdays=plan.WEEKDAYS,
+        weekdays=WEEKDAYS,
         selected=selected,
         choices=choices,
         today=today,
@@ -96,7 +97,7 @@ def save_schedule(request: Request, form: Fields, calendar: CalendarDep, library
         )
     except ValidationError:
         raise InputError("Выбери дни недели и хотя бы одну программу из списка.") from None
-    plan.save_schedule(calendar, list(dict.fromkeys(values.weekday)), list(dict.fromkeys(values.program)), choices)
+    planning.save_schedule(calendar, list(dict.fromkeys(values.weekday)), list(dict.fromkeys(values.program)), choices)
     flash(request, "Новое расписание действует для неподтверждённых недель.", "success")
     return RedirectResponse(url_for(request, "settings"), 303)
 

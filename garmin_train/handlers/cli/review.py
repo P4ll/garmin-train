@@ -2,17 +2,18 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from garmin_train.actions.drafts import ProgramDraft
-from garmin_train.actions.edits import save_update
-from garmin_train.actions.ports import ActivityState, Garmin, Journal
-from garmin_train.actions.restore import restore as restore_backup
-from garmin_train.actions.workspace import Program
 from garmin_train.handlers.cli.editor_input import (
     latest_activity_id,
     report_save,
     set_selection,
 )
 from garmin_train.i18n import terminal_text, tr
+from garmin_train.models.activity import ActivityState
+from garmin_train.models.program import Program
+from garmin_train.services.drafts import ProgramDraft
+from garmin_train.services.edits import save_update
+from garmin_train.services.ports import Garmin, Journal
+from garmin_train.services.restore import restore as restore_backup
 
 
 def _shown_measurement(before: float | None, after: float | None) -> str | int | float:

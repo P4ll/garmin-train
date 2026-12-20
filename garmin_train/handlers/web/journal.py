@@ -14,15 +14,6 @@ from pydantic import (
     field_validator,
 )
 
-from garmin_train.actions.history import (
-    HistoryRow,
-    exercise_choices,
-    exercise_history,
-    recent_exercise_names,
-    workout_summaries,
-)
-from garmin_train.actions.plan import review_plans_for
-from garmin_train.actions.review import review_workout
 from garmin_train.handlers.web.common import render, require_activity, url_for
 from garmin_train.handlers.web.constants.journal import METRICS, PAGE_SIZE
 from garmin_train.handlers.web.dependencies import (
@@ -31,6 +22,15 @@ from garmin_train.handlers.web.dependencies import (
     JournalDep,
     LibraryDep,
 )
+from garmin_train.models.progress import HistoryRow
+from garmin_train.services.calendar import review_plans_for
+from garmin_train.services.history import (
+    exercise_choices,
+    exercise_history,
+    recent_exercise_names,
+    workout_summaries,
+)
+from garmin_train.services.review import review_workout
 
 type _Metric = Literal["weight", "reps", "volume"]
 

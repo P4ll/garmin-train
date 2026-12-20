@@ -4,9 +4,9 @@ from typing import Literal
 
 import click
 
-from garmin_train.actions.workspace import Workspace
 from garmin_train.api.locale import LocalizedCommand, LocalizedGroup
 from garmin_train.handlers.cli import training, workouts
+from garmin_train.services.workspace import Workspace
 
 WEEK_HELP = "Any date in the week to display or change."
 

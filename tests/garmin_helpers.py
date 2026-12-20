@@ -1,8 +1,8 @@
 from datetime import date
 
-from garmin_train.actions.sync import sync
 from garmin_train.repository.garmin import GarminRepository
 from garmin_train.repository.journal import Journal
+from garmin_train.services.sync import sync
 
 START, END = date(2026, 12, 1), date(2026, 12, 3)
 

@@ -11,7 +11,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from garmin_train.actions.workspace import Workspace
 from garmin_train.errors import (
     ApplicationError,
     InputError,
@@ -37,6 +36,7 @@ from garmin_train.handlers.web.dependencies import (
     display_preferences,
 )
 from garmin_train.i18n import language
+from garmin_train.services.workspace import Workspace
 
 
 class _LocalRequests:

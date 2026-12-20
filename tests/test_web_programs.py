@@ -10,11 +10,7 @@ from web_helpers import field
 
 from garmin_train.repository import files
 from garmin_train.repository.journal import Journal
-from garmin_train.repository.programs import (
-    convert_program,
-    load_program,
-    user_programs,
-)
+from garmin_train.repository.programs import user_programs
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
@@ -42,7 +38,7 @@ def _values(form, key):
     return re.findall(rf'<input\b(?=[^>]*\bdata-{key}\b)[^>]*\bvalue="([^"]*)"', form)
 
 
-def test_create_and_edit_private_program_preserves_order_and_planned_values(client, tmp_path):
+def test_create_and_edit_private_program_preserves_order_and_planned_values(client, tmp_path, library):
     page = client.get("/programs/new")
     assert page.status_code == 200
     assert client.post("/programs/new", data={"name": "Жим"}).status_code == 403
@@ -57,7 +53,7 @@ def test_create_and_edit_private_program_preserves_order_and_planned_values(clie
     if os.name != "nt":
         assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    name, exercises = load_program(path, tmp_path)
+    name, exercises = library.load(str(path))
     assert name == "Жим и тяга"
     assert [(ex.name, ex.count, ex.rest_seconds) for ex in exercises] == [("Жим", 3, 90), ("Моя разминка", 1, None)]
     assert exercises[0].measurements == (
@@ -74,7 +70,7 @@ def test_create_and_edit_private_program_preserves_order_and_planned_values(clie
     assert _values(form, "reps") == ["12", "", "-", "0"]
     updated = _save(client, edit, rows[::-1], name="Новый порядок", target=edit_url)
     assert updated.status_code == 303
-    updated_name, reordered = load_program(path, tmp_path)
+    updated_name, reordered = library.load(str(path))
     assert updated_name == "Новый порядок" and reordered == exercises[::-1]
     assert user_programs(tmp_path) == {filename: path}
     assert "Новый порядок" in client.get("/programs").text
@@ -140,7 +136,7 @@ def test_failed_sync_keeps_original_program_without_partial_files(client, saved_
     assert list(path.parent.iterdir()) == [path]
 
 
-def test_duplicate_builtin_and_personal_without_conflicting_filenames(client, tmp_path):
+def test_duplicate_builtin_and_personal_without_conflicting_filenames(client, tmp_path, library):
     builtins = files.program_template_paths()
     source = builtins["back.txt"]
     before = source.read_bytes()
@@ -157,8 +153,9 @@ def test_duplicate_builtin_and_personal_without_conflicting_filenames(client, tm
     assert _save(client, copy, [_row(rest="0")], name="back").status_code == 303
     paths = user_programs(tmp_path)
     assert len(paths) == 2 and source.read_bytes() == before
-    assert load_program(paths[first], tmp_path)[1][0].rest_seconds is None
-    assert load_program(next(path for name, path in paths.items() if name != first), tmp_path)[1][0].rest_seconds == 0
+    second, = paths.keys() - {first}
+    assert library.load(str(paths[first]))[1][0].rest_seconds is None
+    assert library.load(str(paths[second]))[1][0].rest_seconds == 0
 
 
 def test_journal_import_uses_contiguous_runs_and_does_not_copy_active_duration_as_rest(client, tmp_path):
@@ -220,18 +217,18 @@ def test_symlinked_program_directory_cannot_receive_new_files(client, tmp_path):
 
 
 @pytest.mark.parametrize("rest", ["-1", "true", "1.0", '"90"'])
-def test_toml_rest_requires_a_nonnegative_integer(tmp_path, rest):
+def test_toml_rest_requires_a_nonnegative_integer(tmp_path, rest, library):
     path = tmp_path / "plan.toml"
     path.write_text(f'name="Жим"\n[[exercises]]\nname="Жим"\nsets=2\nrest_seconds={rest}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="rest_seconds must be a non-negative integer"):
-        load_program(path, tmp_path)
+        library.load(str(path))
 
 
 @pytest.mark.parametrize("rest", [0, 90])
-def test_txt_conversion_refuses_to_drop_rest(tmp_path, rest):
+def test_txt_conversion_refuses_to_drop_rest(tmp_path, rest, library):
     path = tmp_path / "plan.toml"
     path.write_text(f'name="Жим"\n[[exercises]]\nname="Жим"\nsets=2\nrest_seconds={rest}\n', encoding="utf-8")
     destination = path.with_suffix(".txt")
     with pytest.raises(ValueError, match="TXT cannot store rest_seconds"):
-        convert_program(tmp_path, path, destination)
+        library.convert(path, destination)
     assert not destination.exists()

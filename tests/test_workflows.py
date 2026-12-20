@@ -8,11 +8,11 @@ from unittest.mock import patch
 import pytest
 from garminconnect import Garmin, GarminConnectConnectionError
 
-from garmin_train.domain.coach import recommend
-from garmin_train.domain.programs import Exercise
+from garmin_train.models.exercise import Exercise
 from garmin_train.repository import files, garmin
 from garmin_train.repository.constants import storage
 from garmin_train.repository.journal import Journal
+from garmin_train.services.coach import recommend
 
 ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"

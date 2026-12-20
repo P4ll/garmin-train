@@ -3,8 +3,8 @@ from json import dumps
 
 import pytest
 
-from garmin_train.actions.chat import read_chat_journal
 from garmin_train.repository.journal import Journal
+from garmin_train.services.chat import read_chat_journal
 
 TODAY = date(2026, 12, 2)
 LATEST = {"date_from": None, "date_to": None, "limit": 1, "offset": 0}

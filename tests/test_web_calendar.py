@@ -7,9 +7,9 @@ from html import unescape
 import pytest
 from web_helpers import field
 
-from garmin_train.actions import plan
-from garmin_train.domain.plan import Slot, week_start
+from garmin_train.models.calendar import Slot, week_start
 from garmin_train.repository.journal import Journal
+from garmin_train.services import calendar as planning
 
 
 def _record(root, day, activity, title):
@@ -44,12 +44,12 @@ def test_calendar_confirms_proposed_days_without_opening_editor(client, calendar
 
 def test_stale_week_and_link_forms_cannot_replace_replanned_workout(client, calendar, tmp_path, library):
     monday = week_start(date.today()) - timedelta(days=7)
-    plan.save_week(calendar, library, monday, {monday: "back"})
+    planning.save_week(calendar, library, monday, {monday: "back"})
     _record(tmp_path, monday, 71, "Спина")
     edit = client.get("/calendar", params={"week": monday, "edit": 1})
     form = {key: field(edit, key) for key in ("csrf", "week", "week_version")}
     link = _action(client, "/link", monday)
-    plan.save_week(calendar, library, monday, {monday: "legs"})
+    planning.save_week(calendar, library, monday, {monday: "legs"})
 
     assert client.post("/week", data=form | {str(monday): "back"}).status_code == 409
     assert client.post("/link", data=link | {"activity": 71}).status_code == 409
@@ -59,7 +59,7 @@ def test_stale_week_and_link_forms_cannot_replace_replanned_workout(client, cale
 def test_library_previews_replacement_without_losing_other_days(client, calendar, library):
     monday = week_start(date.today()) + timedelta(days=7)
     friday = monday + timedelta(days=4)
-    plan.save_week(calendar, library, monday, {monday: "back", friday: "legs"})
+    planning.save_week(calendar, library, monday, {monday: "back", friday: "legs"})
 
     preview = client.get("/calendar", params={"week": friday, "program": "shulders.txt"})
 
@@ -92,11 +92,11 @@ def test_library_requires_known_filename_and_day_without_recording(client, calen
 def test_month_reports_saved_plan_linked_status_and_separate_local_facts(client, tmp_path, calendar, library, journal):
     thursday = date(2024, 2, 29)
     wednesday = thursday - timedelta(days=1)
-    plan.save_week(calendar, library, week_start(thursday), {wednesday: "legs", thursday: "back"})
+    planning.save_week(calendar, library, week_start(thursday), {wednesday: "legs", thursday: "back"})
     _record(tmp_path, thursday, 4, "Тяги <после работы>")
     _record(tmp_path, thursday, 5, "Вторая тренировка")
     _record(tmp_path, thursday + timedelta(days=1), 6, "Уже март")
-    plan.link_activity(calendar, journal, wednesday, 4)
+    planning.link_activity(calendar, journal, wednesday, 4)
 
     page = client.get("/month?month=2024-02")
 
@@ -142,8 +142,8 @@ def test_month_wraps_year_and_disables_out_of_range_navigation(client):
 def test_move_across_weeks_does_not_restore_source_proposal(client, calendar, library):
     source = week_start(date.today()) + timedelta(days=7)
     target = source + timedelta(days=9)
-    plan.save_week(calendar, library, source, {source: "back"})
-    plan.save_week(calendar, library, week_start(target), {target + timedelta(days=1): "legs"})
+    planning.save_week(calendar, library, source, {source: "back"})
+    planning.save_week(calendar, library, week_start(target), {target + timedelta(days=1): "legs"})
     action = _action(client, "/week/move", source)
     assert action["day"] == str(source)
 
@@ -170,8 +170,8 @@ def test_move_across_weeks_does_not_restore_source_proposal(client, calendar, li
 def test_rejected_move_keeps_both_weeks(client, calendar, target, status, library):
     source = date(2024, 2, 26)
     occupied = date(2024, 3, 4)
-    plan.save_week(calendar, library, source, {source: "back"})
-    plan.save_week(calendar, library, occupied, {occupied: "legs"})
+    planning.save_week(calendar, library, source, {source: "back"})
+    planning.save_week(calendar, library, occupied, {occupied: "legs"})
     action = _action(client, "/week/move", source)
 
     response = client.post("/week/move", data={**action, "target": target})
@@ -187,18 +187,18 @@ def test_move_rejects_unverified_or_changed_source(client, tmp_path, calendar, l
     source = week_start(date.today()) + timedelta(days=7)
     occupied = source + timedelta(days=7)
     free = occupied + timedelta(days=1)
-    plan.save_week(calendar, library, source, {source: "back"})
-    plan.save_week(calendar, library, occupied, {occupied: "legs"})
+    planning.save_week(calendar, library, source, {source: "back"})
+    planning.save_week(calendar, library, occupied, {occupied: "legs"})
     action = _action(client, "/week/move", source)
     assert client.post("/week/move", data={"day": source, "target": free, "version": action["version"]}).status_code == 403
     assert calendar.week(source) == (Slot(source, "back"),)
     assert calendar.week(occupied) == (Slot(occupied, "legs"),)
 
-    plan.save_week(calendar, library, source, {source: "back"})  # Replaced even though the program label is unchanged.
+    planning.save_week(calendar, library, source, {source: "back"})  # Replaced even though the program label is unchanged.
     assert client.post("/week/move", data={**action, "target": free}).status_code == 409
     action = _action(client, "/week/move", source)
     _record(tmp_path, date.today(), 71, "Спина")
-    plan.link_activity(calendar, journal, source, 71)
+    planning.link_activity(calendar, journal, source, 71)
     assert client.post("/week/move", data={**action, "target": free}).status_code == 409
     assert calendar.week(source) == (Slot(source, "back", 71),)
     assert calendar.week(occupied) == (Slot(occupied, "legs"),)
@@ -207,10 +207,10 @@ def test_move_rejects_unverified_or_changed_source(client, tmp_path, calendar, l
 def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path, calendar, library, journal):
     day = week_start(date.today()) - timedelta(days=7)
     actual = day + timedelta(days=2)
-    plan.save_week(calendar, library, day, {day: "back"})
+    planning.save_week(calendar, library, day, {day: "back"})
     first = _record(tmp_path, actual, 71, "Спина")
     second = _record(tmp_path, actual, 72, "Утренняя тренировка")
-    plan.link_activity(calendar, journal, day, 71)
+    planning.link_activity(calendar, journal, day, 71)
     action = _action(client, "/week/unlink", day)
     assert action["activity"] == "71"
     assert client.post("/week/unlink", data={"day": day, "activity": 71}).status_code == 403
@@ -223,7 +223,7 @@ def test_unlink_checks_exact_confirmation_and_keeps_garmin_logs(client, tmp_path
     assert '<option value="71"' in unlinked.text
     assert calendar.week(day) == (Slot(day, "back"),)
 
-    plan.link_activity(calendar, journal, day, 71)
+    planning.link_activity(calendar, journal, day, 71)
     assert client.post("/week/unlink", data=action).status_code == 409
     assert calendar.week(day) == (Slot(day, "back", 71),)
     assert Journal(tmp_path).read(71) == first

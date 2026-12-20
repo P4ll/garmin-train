@@ -2,13 +2,10 @@ from datetime import date
 
 import pytest
 
-from garmin_train.domain.progress import (
-    DayProgress,
-    exercise_progress,
-    exercise_sessions,
-)
+from garmin_train.models.progress import DayProgress
 from garmin_train.repository import files
 from garmin_train.repository.journal import Journal
+from garmin_train.services.progress import exercise_progress, exercise_sessions
 
 DAY = date(2026, 12, 2)
 CODE = ("BENCH_PRESS", "BARBELL_BENCH_PRESS")

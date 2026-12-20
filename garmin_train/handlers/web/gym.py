@@ -7,7 +7,6 @@ from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ValidationError
 
-from garmin_train.actions.training import gym_workout, send_to_watch
 from garmin_train.errors import InputError
 from garmin_train.handlers.web.common import (
     STATIC,
@@ -23,6 +22,7 @@ from garmin_train.handlers.web.dependencies import (
     JournalDep,
     LibraryDep,
 )
+from garmin_train.services.training import gym_workout, send_to_watch
 
 
 class _SendForm(BaseModel):

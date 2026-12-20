@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from garmin_train.domain.plan import Slot
+from garmin_train.models.calendar import Slot
 from garmin_train.repository.journal import Journal
 
 TODAY = date(2026, 12, 6)

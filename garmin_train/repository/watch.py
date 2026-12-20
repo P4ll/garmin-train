@@ -5,9 +5,9 @@ from pathlib import Path
 from secrets import token_urlsafe
 from typing import cast
 
-from garmin_train.domain.coach import GymBlock, UploadReceipt
-from garmin_train.domain.constants.activity import STRENGTH
 from garmin_train.errors import ConflictError
+from garmin_train.models.activity import STRENGTH
+from garmin_train.models.coach import GymBlock, UploadReceipt
 from garmin_train.repository.database import read_transaction, write_transaction
 from garmin_train.repository.files import file_lock
 

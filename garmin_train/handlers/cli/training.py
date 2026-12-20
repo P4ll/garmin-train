@@ -3,12 +3,12 @@ from datetime import date
 
 import click
 
-from garmin_train.actions import plan
-from garmin_train.actions.plan import Slot, week_start
-from garmin_train.actions.training import Prescription, prescription
-from garmin_train.actions.workspace import Workspace
 from garmin_train.errors import InputError
 from garmin_train.i18n import language, terminal_text, tr
+from garmin_train.models.calendar import Slot, week_start
+from garmin_train.services import calendar as planning
+from garmin_train.services.training import Prescription, prescription
+from garmin_train.services.workspace import Workspace
 
 
 def workout_plan(ctx: click.Context, week: date | None) -> None:
@@ -16,12 +16,12 @@ def workout_plan(ctx: click.Context, week: date | None) -> None:
         return
     today = date.today()
     calendar = ctx.obj.calendar
-    monday, confirmed, slots = plan.calendar_view(calendar, ctx.obj.library, week, today)
+    monday, confirmed, slots = planning.calendar_view(calendar, ctx.obj.library, week, today)
     if not confirmed:
         _print_week(slots, today, proposed=True)
         click.echo(tr("Proposal only. Run plan set to confirm it."))
     else:
-        suggested = plan.completion_suggestions(calendar, ctx.obj.library, ctx.obj.journal, monday)
+        suggested = planning.completion_suggestions(calendar, ctx.obj.library, ctx.obj.journal, monday)
         _print_week(slots, today, suggested=suggested)
 
 
@@ -60,12 +60,12 @@ def save_week(ctx: click.Context, assignments: tuple[str, ...], week: date | Non
     except ValueError as exc:
         raise InputError("Use unique assignments in YYYY-MM-DD=PROGRAM format.") from exc
     today = date.today()
-    slots = plan.confirm_week(calendar, ctx.obj.library, schedule, week, today)
+    slots = planning.confirm_week(calendar, ctx.obj.library, schedule, week, today)
     _print_week(slots, today)
 
 
 def link_workout(workspace: Workspace, day: date, activity: int) -> None:
-    plan.link_activity(workspace.calendar, workspace.journal, day, activity)
+    planning.link_activity(workspace.calendar, workspace.journal, day, activity)
     click.echo(tr("Linked {day} to Garmin workout {activity}.", day=day, activity=activity))
 
 

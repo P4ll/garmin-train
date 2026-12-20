@@ -6,11 +6,11 @@ import pytest
 from garmin_helpers import GarminReads, activity
 from web_helpers import field, submit
 
-from garmin_train.actions import plan
-from garmin_train.domain.plan import Slot, week_start
+from garmin_train.models.calendar import Slot, week_start
 from garmin_train.repository.constants import storage
 from garmin_train.repository.garmin import GarminRepository
 from garmin_train.repository.journal import Journal
+from garmin_train.services import calendar as planning
 
 
 def _week_text(page):
@@ -43,7 +43,7 @@ def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp
     friday = monday + timedelta(days=4)
     Journal(tmp_path).save(4, {"date": str(friday), "activity_id": 4, "program": "Ноги и пресс", "sets": []})
     if confirmed:
-        plan.save_week(calendar, library, monday, {friday: "chest-arm"})
+        planning.save_week(calendar, library, monday, {friday: "chest-arm"})
 
     page = client.get("/", params={"week": friday})
 
@@ -59,7 +59,7 @@ def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(clie
     monday = week_start(date.today()) - timedelta(days=7)
     thursday = monday + timedelta(days=3)
     friday = monday + timedelta(days=4)
-    plan.save_week(calendar, library, monday, {monday: "back", friday: "chest-arm"})
+    planning.save_week(calendar, library, monday, {monday: "back", friday: "chest-arm"})
     title = "Тяги <после работы>"
     Journal(tmp_path).save(421337, {"date": str(thursday), "activity_id": 421337, "program": title,
                                          "sets": [[1, "T-bar row", 10, 40, None]]})
@@ -83,7 +83,7 @@ def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path
     (tmp_path / "plan.toml").write_text('programs = ["push.txt"]\n', encoding="utf-8")
     today = date.today()
     monday = week_start(today) + timedelta(days=7)
-    plan.save_week(calendar, library, monday, {monday: str(program)})
+    planning.save_week(calendar, library, monday, {monday: str(program)})
     for age in (1, 2):
         Journal(tmp_path).save(age, {"date": str(today - timedelta(days=age)), "activity_id": age, "program": "Грудь",
                                            "sets": [[n, "Жим", 12, 60, None] for n in (1, 2, 3)]})
@@ -98,7 +98,7 @@ def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path
 def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, calendar, monkeypatch, library):
     today = date.today()
     monday = week_start(today)
-    plan.save_week(calendar, library, monday, {today: "back"})
+    planning.save_week(calendar, library, monday, {today: "back"})
     absent = submit(client, "/sync", week=monday)
     assert "Войди в Garmin" in absent.text
     assert not Journal(tmp_path).logs()

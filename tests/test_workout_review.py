@@ -4,8 +4,8 @@ import pytest
 from garmin_helpers import GarminReads
 from web_helpers import field, submit
 
-from garmin_train.actions import plan
 from garmin_train.repository.journal import Journal
+from garmin_train.services import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 MONDAY = date(2026, 11, 30)
@@ -29,7 +29,7 @@ sets = 2
 """,
         encoding="utf-8",
     )
-    plan.save_week(calendar, library, MONDAY, {MONDAY: str(path), DAY: "back"})
+    planning.save_week(calendar, library, MONDAY, {MONDAY: str(path), DAY: "back"})
     path.write_text(path.read_text().replace("22.5", "50"), encoding="utf-8")
     rows = [
         {
@@ -71,7 +71,7 @@ sets = 2
 def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp_path, calendar, library, journal):
     path = tmp_path / "gym.txt"
     path.write_text("# Зал\nЖим — 2 подхода\nТяга — 1 подход\n", encoding="utf-8")
-    plan.save_week(calendar, library, MONDAY, {DAY: str(path)})
+    planning.save_week(calendar, library, MONDAY, {DAY: str(path)})
     Journal(tmp_path).save_weight_steps(str(path), {"Жим": 2.5})
     for ident, weight in [(1, 30), (2, 35), (3, 100)]:
         Journal(tmp_path).save(
@@ -83,7 +83,7 @@ def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp
                 "sets": [[1, "Жим", 12, 60, 30], [2, "Жим", 12, 60, 32], [3, "Тяга", 10, weight, 30]],
             },
         )
-    plan.link_activity(calendar, journal, DAY, 2)
+    planning.link_activity(calendar, journal, DAY, 2)
     text = client.get("/workouts/2").text
     assert "1790 кг" in text and "+2,9%" in text
     assert "Личный рекорд" in text and "10 × 30" in text and "10 × 100" not in text
@@ -104,7 +104,7 @@ def test_ambiguous_match_keeps_unplanned_session_local(client, tmp_path, calenda
         (tmp_path / f"{name}.txt").write_text(
             f"# {name}\nТяга — 1 подход\nЖим — 1 подход\n", encoding="utf-8"
         )
-    plan.save_week(calendar, library, MONDAY, {MONDAY: "a.txt", DAY: "b.txt"})
+    planning.save_week(calendar, library, MONDAY, {MONDAY: "a.txt", DAY: "b.txt"})
     Journal(tmp_path).save(
         42,
         {

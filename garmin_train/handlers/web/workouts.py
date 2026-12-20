@@ -6,11 +6,6 @@ from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, BeforeValidator, Field, ValidationError, field_validator
 
-from garmin_train.actions import editor, rename
-from garmin_train.actions.catalog import suggestions
-from garmin_train.actions.plan import week_start
-from garmin_train.actions.restore import restore
-from garmin_train.actions.workspace import Workspace
 from garmin_train.errors import (
     ApplicationError,
     ConflictError,
@@ -31,6 +26,12 @@ from garmin_train.handlers.web.dependencies import (
     JournalDep,
     WorkspaceDep,
 )
+from garmin_train.models.calendar import week_start
+from garmin_train.models.editor import RenamePreview
+from garmin_train.services import editor, rename
+from garmin_train.services.catalog import suggestions
+from garmin_train.services.restore import restore
+from garmin_train.services.workspace import Workspace
 
 
 class _RenameForm(BaseModel):
@@ -104,7 +105,7 @@ def rename_workout(
         return render_error(request, exc, back_url=back_url)
     if result is None:
         raise HTTPException(404)
-    if isinstance(result, rename.RenamePreview):
+    if isinstance(result, RenamePreview):
         return render(
             request, "rename_workout.html", log=result.log, current=result.current, name=values.name,
             version=result.version, back_url=back_url,

@@ -6,8 +6,9 @@ from garminconnect import (
 )
 from requests import HTTPError, Response
 
-from garmin_train.actions.sync import SyncReport, sync
+from garmin_train.models.sync import SyncReport
 from garmin_train.repository.journal import Journal
+from garmin_train.services.sync import sync
 
 
 def active_set(index=0, variant="GOBLET_SQUAT"):

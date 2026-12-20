@@ -5,7 +5,7 @@ include_external_packages = true
 name = "All application layers follow the dependency direction"
 type = "layers"
 containers = ["garmin_train"]
-layers = ["api | bootstrap", "handlers", "actions | repository", "domain", "errors", "i18n"]
+layers = ["api | bootstrap", "handlers", "services | repository", "models", "errors", "i18n"]
 exhaustive = true
 
 [[contracts]]
@@ -28,26 +28,28 @@ protected_modules = ["garmin_train.repository"]
 allowed_importers = ["garmin_train.bootstrap"]
 
 [[contracts]]
-name = "Only handlers call actions; API and bootstrap can use the workspace"
+name = "Handlers call services; bootstrap wires dependencies and the API receives the workspace"
 type = "forbidden"
 source_modules = ["garmin_train"]
-forbidden_modules = ["garmin_train.actions"]
+forbidden_modules = ["garmin_train.services"]
 allow_indirect_imports = true
 allowed_imports = [
-    "garmin_train.handlers -> garmin_train.actions",
-    "garmin_train.handlers -> garmin_train.actions.**",
-    "garmin_train.handlers.** -> garmin_train.actions",
-    "garmin_train.handlers.** -> garmin_train.actions.**",
-    "garmin_train.api -> garmin_train.actions.workspace",
-    "garmin_train.api.** -> garmin_train.actions.workspace",
-    "garmin_train.bootstrap -> garmin_train.actions.workspace",
+    "garmin_train.handlers -> garmin_train.services",
+    "garmin_train.handlers -> garmin_train.services.**",
+    "garmin_train.handlers.** -> garmin_train.services",
+    "garmin_train.handlers.** -> garmin_train.services.**",
+    "garmin_train.api -> garmin_train.services.workspace",
+    "garmin_train.api.** -> garmin_train.services.workspace",
+    "garmin_train.bootstrap -> garmin_train.services.workspace",
+    "garmin_train.bootstrap -> garmin_train.services.programs",
+    "garmin_train.bootstrap -> garmin_train.services.program_format",
 ]
 
 [[contracts]]
-name = "Only actions and repositories use the domain directly"
+name = "Only handlers, services and repositories use models directly"
 type = "protected"
-protected_modules = ["garmin_train.domain"]
-allowed_importers = ["garmin_train.actions", "garmin_train.repository"]
+protected_modules = ["garmin_train.models"]
+allowed_importers = ["garmin_train.handlers", "garmin_train.services", "garmin_train.repository"]
 
 [[contracts]]
 name = "Import application modules explicitly, not the package root"

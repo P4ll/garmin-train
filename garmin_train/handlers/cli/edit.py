@@ -1,10 +1,6 @@
 import sys
 from typing import Literal
 
-from garmin_train.actions.catalog import CatalogRow, ExerciseCatalog, ExerciseCode
-from garmin_train.actions.drafts import RecordedDraft
-from garmin_train.actions.edits import save_recorded_edits
-from garmin_train.actions.ports import Garmin, Journal
 from garmin_train.handlers.cli.constants import CATALOG_PAGE_SIZE
 from garmin_train.handlers.cli.editor_input import (
     latest_activity_id,
@@ -12,6 +8,11 @@ from garmin_train.handlers.cli.editor_input import (
     set_selection,
 )
 from garmin_train.i18n import language, terminal_text, tr
+from garmin_train.models.exercise import CatalogRow, ExerciseCode
+from garmin_train.services.catalog import ExerciseCatalog
+from garmin_train.services.drafts import RecordedDraft
+from garmin_train.services.edits import save_recorded_edits
+from garmin_train.services.ports import Garmin, Journal
 
 
 def _show_catalog_page(target: str, matches: list[CatalogRow], start: int, end: int) -> None:

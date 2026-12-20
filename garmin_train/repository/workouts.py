@@ -3,8 +3,8 @@ from datetime import date
 from sqlite3 import Connection
 from typing import cast
 
-from garmin_train.domain.workout import WorkoutLog, WorkoutSet
 from garmin_train.i18n import tr
+from garmin_train.models.workout import WorkoutLog, WorkoutSet
 
 
 def save_workout(db: Connection, activity_id: int, log: WorkoutLog | None) -> None:

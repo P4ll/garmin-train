@@ -1,34 +1,18 @@
 import json
 import os
 import tomllib
+from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 from sqlite3 import Connection
 from tempfile import NamedTemporaryFile
 
-from garmin_train.domain.plan import Slot, week_bounds, week_start, week_version
-from garmin_train.domain.programs import Exercise, format_toml
 from garmin_train.errors import ConflictError, InputError
+from garmin_train.models.calendar import Slot, week_bounds, week_start, week_version
+from garmin_train.models.exercise import Exercise
+from garmin_train.models.program import Program
 from garmin_train.repository import files
 from garmin_train.repository.database import read_transaction, write_transaction
-from garmin_train.repository.programs import parse_program
-
-
-def _slot(root: Path, day: str, program: str, activity_id: int | None, version: str, snapshot: str | None) -> Slot:
-    saved = parse_program(tomllib.loads(snapshot), root) if snapshot is not None else None
-    return Slot(date.fromisoformat(day), program, activity_id, version, saved)
-
-
-def _read_week(db: Connection, root: Path, monday: date) -> tuple[Slot, ...]:
-    start, end = week_bounds(monday)
-    return tuple(
-        _slot(root, *row)
-        for row in db.execute(
-            """select day, program, activity_id, version, snapshot
-               from calendar_slots where day between ? and ? order by day""",
-            (start.isoformat(), end.isoformat()),
-        )
-    )
 
 
 def _confirmed(db: Connection, monday: date, slots: tuple[Slot, ...]) -> bool:
@@ -44,8 +28,29 @@ def _linked_activity_ids(db: Connection) -> set[int]:
 
 
 class Calendar:
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, parse: Callable[[Mapping[str, object]], Program], encode: Callable[[str, list[Exercise]], str]
+    ) -> None:
         self.root = root
+        self._parse = parse
+        self._encode = encode
+
+    def _slot(
+        self, day: str, program: str, activity_id: int | None, version: str, snapshot: str | None
+    ) -> Slot:
+        saved = self._parse(tomllib.loads(snapshot)) if snapshot is not None else None
+        return Slot(date.fromisoformat(day), program, activity_id, version, saved)
+
+    def _read_week(self, db: Connection, monday: date) -> tuple[Slot, ...]:
+        start, end = week_bounds(monday)
+        return tuple(
+            self._slot(*row)
+            for row in db.execute(
+                """select day, program, activity_id, version, snapshot
+                   from calendar_slots where day between ? and ? order by day""",
+                (start.isoformat(), end.isoformat()),
+            )
+        )
 
     def read_schedule(self) -> dict[str, object]:
         path = self.root / "plan.toml"
@@ -63,11 +68,11 @@ class Calendar:
 
     def week(self, monday: date) -> tuple[Slot, ...]:
         with read_transaction(self.root) as db:
-            return _read_week(db, self.root, monday)
+            return self._read_week(db, monday)
 
     def confirmed_week(self, monday: date) -> tuple[bool, tuple[Slot, ...]]:
         with read_transaction(self.root) as db:
-            slots = _read_week(db, self.root, monday)
+            slots = self._read_week(db, monday)
             return _confirmed(db, monday, slots), slots
 
     def scheduled_workouts(self, start: date, end: date) -> dict[date, tuple[str, bool]]:
@@ -91,7 +96,7 @@ class Calendar:
             """,
                 (today.isoformat(),),
             ).fetchone()
-        return _slot(self.root, *row) if row else None
+        return self._slot(*row) if row else None
 
     def last_completed_before(self, start: date) -> dict[str, str]:
         with read_transaction(self.root) as db:
@@ -137,7 +142,7 @@ class Calendar:
         for ident, planned, program, linked, version, snapshot, stored_title in rows:
             plan = parsed.get(planned)
             if plan is None:
-                plan = _slot(self.root, planned, program, linked, version, snapshot), stored_title
+                plan = self._slot(planned, program, linked, version, snapshot), stored_title
                 parsed[planned] = plan
             plans[ident].append(plan)
         return plans
@@ -147,7 +152,7 @@ class Calendar:
     ) -> None:
         with write_transaction(self.root) as db:
             if version is not None:
-                slots = _read_week(db, self.root, start)
+                slots = self._read_week(db, start)
                 if version != week_version(_confirmed(db, start, slots), slots):
                     raise ConflictError("Неделя уже изменилась. Обнови календарь и повтори.")
             db.execute(
@@ -158,7 +163,7 @@ class Calendar:
                 inserted = db.execute(
                     """insert into calendar_slots (day, program, title, version, snapshot)
                        values (?, ?, ?, lower(hex(randomblob(16))), ?) on conflict(day) do nothing""",
-                    (day.isoformat(), reference, title, format_toml(title, exercises)),
+                    (day.isoformat(), reference, title, self._encode(title, exercises)),
                 ).rowcount
                 if inserted:
                     continue

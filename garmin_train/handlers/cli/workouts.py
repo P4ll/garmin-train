@@ -11,16 +11,16 @@ from typing import Literal
 
 import click
 
-from garmin_train.actions.catalog import CatalogRow
-from garmin_train.actions.catalog import search_catalog as catalog_search
-from garmin_train.actions.export import export
-from garmin_train.actions.history import exercise_progress
-from garmin_train.actions.ports import Garmin
-from garmin_train.actions.sync import sync
-from garmin_train.actions.workspace import Workspace
 from garmin_train.errors import AuthenticationError, InputError
 from garmin_train.handlers.cli import edit, review
 from garmin_train.i18n import terminal_text, tr
+from garmin_train.models.exercise import CatalogRow
+from garmin_train.services.catalog import search_catalog as catalog_search
+from garmin_train.services.export import export
+from garmin_train.services.history import exercise_progress
+from garmin_train.services.ports import Garmin
+from garmin_train.services.sync import sync
+from garmin_train.services.workspace import Workspace
 
 
 def _connect(workspace: Workspace) -> Garmin:

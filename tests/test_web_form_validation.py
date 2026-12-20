@@ -5,8 +5,9 @@ from unittest.mock import Mock
 import pytest
 from web_helpers import field, submit
 
-from garmin_train.actions import plan
 from garmin_train.handlers.web.constants.chat import CHAT_MESSAGE_LIMIT
+from garmin_train.models.calendar import week_start
+from garmin_train.services import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
@@ -27,13 +28,13 @@ def test_schedule_preserves_repeated_values_and_rejects_empty_selection(client, 
         client, "/settings/schedule", weekday=["fri", "mon", "fri"], program=["legs", "back", "legs"]
     ).status_code == 200
     saved = ([0, 4], ["legs", "back"])
-    days, choices = plan.calendar_defaults(calendar, library)
+    days, choices = planning.calendar_defaults(calendar, library)
     assert (days, list(choices)) == saved
 
     rejected = submit(client, "/settings/schedule", weekday=["wed"])
     assert rejected.status_code == 400
     assert "Выбери дни недели и хотя бы одну программу из списка." in rejected.text
-    days, choices = plan.calendar_defaults(calendar, library)
+    days, choices = planning.calendar_defaults(calendar, library)
     assert (days, list(choices)) == saved
 
 
@@ -88,7 +89,7 @@ def test_invalid_chat_keeps_trimmed_and_truncated_draft(client):
 
 def test_gym_does_not_treat_truthy_text_as_confirmation(client, calendar, library):
     day = date.today() + timedelta(days=1)
-    plan.save_week(calendar, library, plan.week_start(day), {day: "back"})
+    planning.save_week(calendar, library, week_start(day), {day: "back"})
     path = f"/gym?day={day}"
     version = field(client.get(path), "version")
     response = submit(client, path, version=version, confirm="true")

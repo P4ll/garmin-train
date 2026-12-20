@@ -5,7 +5,6 @@ from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import Field, TypeAdapter, ValidationError
 
-from garmin_train.actions.chat import ask_coach
 from garmin_train.errors import ApplicationError, ConflictError, InputError
 from garmin_train.handlers.web.common import error_status, render, url_for
 from garmin_train.handlers.web.constants.chat import (
@@ -18,6 +17,7 @@ from garmin_train.handlers.web.dependencies import (
     StateDep,
     WorkspaceDep,
 )
+from garmin_train.services.chat import ask_coach
 
 _MESSAGE: TypeAdapter[str] = TypeAdapter(Annotated[str, Field(min_length=1, max_length=CHAT_MESSAGE_LIMIT)])
 

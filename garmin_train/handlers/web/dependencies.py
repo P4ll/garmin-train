@@ -5,15 +5,10 @@ from typing import Annotated, cast
 from fastapi import Depends, HTTPException, Request
 from starlette.datastructures import ImmutableMultiDict
 
-from garmin_train.actions.ports import Journal, Schedule
-from garmin_train.actions.workspace import (
-    Assistant,
-    GarminAccess,
-    Library,
-    Preferences,
-    Settings,
-    Workspace,
-)
+from garmin_train.models.preferences import Preferences
+from garmin_train.services.ports import Journal, Schedule
+from garmin_train.services.programs import Library
+from garmin_train.services.workspace import Assistant, GarminAccess, Settings, Workspace
 
 
 class WebState:

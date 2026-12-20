@@ -3,8 +3,6 @@ from datetime import date, timedelta
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from garmin_train.actions.plan import week_start
-from garmin_train.actions.sync import sync_with_status
 from garmin_train.errors import InputError
 from garmin_train.handlers.web.common import flash, parse_day, render_error, url_for
 from garmin_train.handlers.web.constants.sync import DEFAULT_LOOKBACK
@@ -14,6 +12,8 @@ from garmin_train.handlers.web.dependencies import (
     StateDep,
     WorkspaceDep,
 )
+from garmin_train.models.calendar import week_start
+from garmin_train.services.sync import sync_with_status
 
 
 def _period(request: Request, form: Fields, today: date) -> tuple[date, date, str]:

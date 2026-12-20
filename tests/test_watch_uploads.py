@@ -6,15 +6,15 @@ from unittest.mock import Mock
 import pytest
 from web_helpers import field, make_client, submit
 
-from garmin_train.actions import plan
-from garmin_train.domain.plan import week_start
+from garmin_train.models.calendar import week_start
 from garmin_train.repository.garmin import GarminRepository
+from garmin_train.services import calendar as planning
 
 
 @pytest.fixture
 def watch(tmp_path, calendar, client, monkeypatch, library):
     today = date.today()
-    plan.save_week(calendar, library, week_start(today), {today: "back"})
+    planning.save_week(calendar, library, week_start(today), {today: "back"})
     api = Mock()
     monkeypatch.setattr(GarminRepository, "resume", lambda _: GarminRepository(api))
     form = {"version": field(client.get("/gym"), "version"), "confirm": "yes"}

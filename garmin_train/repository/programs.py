@@ -1,33 +1,18 @@
 import os
 import re
 import tomllib
-from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from garmin_train.domain import programs
-from garmin_train.errors import ConflictError, InputError, StorageError
+from garmin_train.errors import InputError
 from garmin_train.repository import files
 from garmin_train.repository.constants import storage
 
 
-def parse_program(data: Mapping[str, object], root: Path) -> tuple[str, list[programs.Exercise]]:
-    catalog = files.exercise_catalog()
-    name, exercises, keys = programs.parse_toml_program(data, catalog)
-    if keys:
-        exercises = programs.resolve_codes(exercises, keys, files.read_aliases(root), catalog)
-    return name, exercises
-
-
-def load_versioned_program(path: Path, root: Path) -> tuple[str, list[programs.Exercise], str]:
+def read_versioned_program(path: Path) -> tuple[dict[str, object], str]:
     data = path.read_bytes()
-    name, exercises = parse_program(tomllib.loads(data.decode("utf-8")), root)
-    return name, exercises, sha256(data).hexdigest()
-
-
-def load_program(path: Path, root: Path) -> tuple[str, list[programs.Exercise]]:
-    return parse_program(files.read_toml(path), root)
+    return tomllib.loads(data.decode("utf-8")), sha256(data).hexdigest()
 
 
 def program_reference(root: Path, reference: str, *, from_config: bool = False) -> str:
@@ -41,54 +26,16 @@ def program_reference(root: Path, reference: str, *, from_config: bool = False) 
         return str(path.absolute())
     return reference
 
-def read_program_source(root: Path, reference: str) -> str | tuple[str, list[programs.Exercise]]:
+
+def read_program_source(reference: str) -> str | dict[str, object]:
     path = Path(reference)
     match path.suffix.lower():
         case ".txt":
             return files.read_text_program(path)
         case ".toml":
-            return load_program(path, root)
+            return files.read_toml(path)
         case _:
             return files.read_saved_program(reference)
-
-
-def load_counted_program(root: Path, reference: str) -> tuple[str, list[programs.Exercise]]:
-    source = read_program_source(root, reference)
-    if not isinstance(source, str):
-        return source
-    name, exercises, numbered = programs.parse_text_program(
-        source,
-        programs.program_name(reference),
-        files.read_aliases(root),
-        files.exercise_catalog(),
-    )
-    if numbered is not None:
-        raise InputError("The coach needs a program with set counts, not recorded set numbers.")
-    programs.require_set_counts(exercises)
-    return name, exercises
-
-
-def convert_program(root: Path, source: Path, destination: Path) -> None:
-    match source.suffix.lower(), destination.suffix.lower():
-        case ".txt", ".toml":
-            text = files.read_text_program(source)
-            name, exercises, numbered = programs.parse_text_program(
-                text,
-                source.stem,
-                files.read_aliases(root),
-                files.exercise_catalog(),
-            )
-            output = programs.format_toml(name, programs.ordered_exercises(exercises, numbered))
-        case ".toml", ".txt":
-            output = programs.format_text(*load_program(source, root))
-        case _:
-            raise InputError("Use a .txt source and .toml destination, or vice versa.")
-    try:
-        files.write_program(destination, output)
-    except FileExistsError as exc:
-        raise ConflictError("The destination already exists: {path}", path=destination) from exc
-    except OSError as exc:
-        raise StorageError("Could not save {path}. Check free space and permissions.", path=destination) from exc
 
 
 def _directory(root: Path) -> Path | None:
@@ -129,9 +76,8 @@ def _new_path(directory: Path, name: str) -> Path:
 
 
 def save_program(
-    root: Path, filename: str | None, version: str | None, name: str, exercises: list[programs.Exercise],
+    root: Path, filename: str | None, version: str | None, name: str, text: str,
 ) -> str | None:
-    text = programs.format_toml(name, exercises)
     with files.file_lock(root / ".programs.lock"):
         if (directory := _directory(root)) is None:
             raise OSError("Папка программ должна находиться в локальном хранилище.")

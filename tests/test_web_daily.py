@@ -10,13 +10,13 @@ from fastapi.testclient import TestClient
 from garminconnect import GarminConnectAuthenticationError
 from web_helpers import field, submit
 
-from garmin_train.actions import plan
 from garmin_train.bootstrap import build_workspace
-from garmin_train.domain.plan import week_start
 from garmin_train.handlers.web.dependencies import get_workspace
+from garmin_train.models.calendar import week_start
 from garmin_train.repository.constants.garmin import TOKEN_FILE
 from garmin_train.repository.garmin import GarminRepository
 from garmin_train.repository.journal import Journal
+from garmin_train.services import calendar as planning
 
 
 def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path):
@@ -37,7 +37,7 @@ def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path
 
 def test_home_switches_to_review_and_compares_daily_maxima(client, tmp_path, calendar, no_garmin, library):
     today = date.today()
-    plan.save_week(calendar, library, week_start(today), {today: "back"})
+    planning.save_week(calendar, library, week_start(today), {today: "back"})
     assert "Начать тренировку" in client.get("/").text
     for number, age, kg in [(1, 90, 100), (2, 6, 40), (3, 0, 45), (4, 0, 42)]:
         Journal(tmp_path).save(number, {
@@ -99,12 +99,12 @@ def test_workspace_override_isolates_settings_and_journal(client, tmp_path):
 def test_unknown_program_path_cannot_replace_saved_schedule(client, calendar, library):
     response = submit(client, "/settings/schedule", weekday=["wed", "sat"], program=["back", "legs"])
     assert response.status_code == 200
-    saved = plan.calendar_defaults(calendar, library)
+    saved = planning.calendar_defaults(calendar, library)
     assert saved == ([2, 5], {"back": "Спина", "legs": "Ноги"})
 
     rejected = submit(client, "/settings/schedule", weekday="sun", program="/etc/private.toml")
     assert rejected.status_code == 400
-    assert plan.calendar_defaults(calendar, library) == saved
+    assert planning.calendar_defaults(calendar, library) == saved
 
 
 @pytest.fixture
@@ -246,7 +246,7 @@ def test_mfa_challenge_is_single_use_and_bound_to_one_browser(client, tmp_path, 
 ])
 def test_gym_never_pushes_an_unconfirmed_workout(client, calendar, garmin, upload, message, pushed, library):
     today = date.today()
-    plan.save_week(calendar, library, week_start(today), {today: "back"})
+    planning.save_week(calendar, library, week_start(today), {today: "back"})
     garmin.upload_workout.return_value = upload
     garmin.push_workout_to_device.side_effect = GarminConnectAuthenticationError("private")
     version = field(client.get("/gym"), "version")
@@ -267,7 +267,7 @@ def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp
     path.write_text('name="</script><script>alert(1)</script>"\n[[exercises]]\nname="Жим"\n'
                     'garmin="BENCH_PRESS/BARBELL_BENCH_PRESS"\nsets=2\nreps=[12,10]\n'
                     'weight_kg=[40,42.5]\nrest_seconds=60\n', encoding="utf-8")
-    plan.save_week(calendar, library, week_start(today), {today: str(path)})
+    planning.save_week(calendar, library, week_start(today), {today: str(path)})
     garmin.upload_workout.return_value = {"workoutId": 96}
     page = client.get("/gym")
     version = field(page, "version")

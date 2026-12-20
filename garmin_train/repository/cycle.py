@@ -5,9 +5,9 @@ from typing import Annotated
 
 from pydantic import Field, FiniteFloat, Json, PositiveInt, TypeAdapter
 
-from garmin_train.domain.cycle import CoachPlan
-from garmin_train.domain.plan import week_start
 from garmin_train.errors import StorageError
+from garmin_train.models.calendar import week_start
+from garmin_train.models.coach import CoachPlan
 from garmin_train.repository import files
 from garmin_train.repository.database import read_transaction, write_transaction
 

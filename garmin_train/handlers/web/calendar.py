@@ -6,7 +6,6 @@ from datetime import date, timedelta
 from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 
-from garmin_train.actions import plan
 from garmin_train.errors import ConflictError, InputError
 from garmin_train.handlers.web.common import (
     flash,
@@ -18,6 +17,7 @@ from garmin_train.handlers.web.common import (
 )
 from garmin_train.handlers.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
 from garmin_train.handlers.web.dependencies import CalendarDep, Fields, JournalDep
+from garmin_train.services import calendar as planning
 
 
 def _date(value: str) -> date:
@@ -65,7 +65,7 @@ def move_workout(request: Request, form: Fields, calendar: CalendarDep) -> Respo
     source = _date(form.get("day", ""))
     target = _date(form.get("target", ""))
     try:
-        plan.move_slot(calendar, source, target, form.get("version", ""))
+        planning.move_slot(calendar, source, target, form.get("version", ""))
     except ConflictError as exc:
         return render_error(request, exc, calendar_url=_week_url(request, source))
     flash(request, f"Тренировка перенесена на {target:%d.%m.%Y}.", "success")
@@ -76,7 +76,7 @@ def unlink_workout(request: Request, form: Fields, calendar: CalendarDep) -> Res
     day = _date(form.get("day", ""))
     activity_id = parse_activity(form.get("activity", ""), "Выбери существующую тренировку Garmin.")
     try:
-        plan.unlink_activity(calendar, day, activity_id, form.get("version", ""))
+        planning.unlink_activity(calendar, day, activity_id, form.get("version", ""))
     except ConflictError as exc:
         return render_error(request, exc, calendar_url=_week_url(request, day))
     flash(request, "Отметка снята. Запись Garmin осталась в журнале.", "success")

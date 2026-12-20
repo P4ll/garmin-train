@@ -2,7 +2,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from garmin_train.domain.preferences import Preferences, SyncStatus
+from garmin_train.models.preferences import Preferences, SyncStatus
 from garmin_train.repository import files
 
 _PREFERENCES: TypeAdapter[Preferences] = TypeAdapter(Preferences)

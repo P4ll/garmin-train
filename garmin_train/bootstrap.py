@@ -1,13 +1,6 @@
 from functools import partial
 from pathlib import Path
 
-from garmin_train.actions.workspace import (
-    Assistant,
-    GarminAccess,
-    Library,
-    Settings,
-    Workspace,
-)
 from garmin_train.repository import (
     chatgpt,
     chats,
@@ -21,6 +14,9 @@ from garmin_train.repository.calendar import Calendar
 from garmin_train.repository.garmin import ExpiredSessionError, GarminRepository
 from garmin_train.repository.journal import Journal
 from garmin_train.repository.watch import WatchUploads, watch_program
+from garmin_train.services.program_format import format_toml
+from garmin_train.services.programs import Library
+from garmin_train.services.workspace import Assistant, GarminAccess, Settings, Workspace
 
 SERVICE_ERRORS = Journal.errors + GarminRepository.errors
 
@@ -30,13 +26,13 @@ def _library(root: Path) -> Library:
         list_programs=files.list_programs,
         builtins=files.program_template_paths,
         personal=partial(programs.user_programs, root),
-        source=partial(programs.read_program_source, root),
         reference=partial(programs.program_reference, root),
-        load=partial(programs.load_counted_program, root),
-        versioned=lambda path: programs.load_versioned_program(path, root),
-        parse=lambda data: programs.parse_program(data, root),
-        save=partial(programs.save_program, root),
-        convert=partial(programs.convert_program, root),
+        read_source=programs.read_program_source,
+        read_versioned=programs.read_versioned_program,
+        read_aliases=partial(files.read_aliases, root),
+        catalog=files.exercise_catalog,
+        store=partial(programs.save_program, root),
+        write=files.write_program,
     )
 
 
@@ -78,10 +74,11 @@ def _assistant(root: Path) -> Assistant:
 
 
 def build_workspace(root: Path) -> Workspace:
+    library = _library(root)
     return Workspace(
-        calendar=Calendar(root),
+        calendar=Calendar(root, library.parse, format_toml),
         journal=Journal(root),
-        library=_library(root),
+        library=library,
         garmin=_garmin(root),
         settings=_settings(root),
         assistant=_assistant(root),

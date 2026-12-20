@@ -2,9 +2,9 @@ from datetime import date, timedelta
 
 import pytest
 
-from garmin_train.domain.coach import recommend, set_targets
-from garmin_train.domain.programs import Exercise
+from garmin_train.models.exercise import Exercise
 from garmin_train.repository import files
+from garmin_train.services.coach import recommend, set_targets
 
 TODAY = date(2026, 12, 6)
 BENCH = Exercise("Bench Press", 3, ("BENCH_PRESS", None))

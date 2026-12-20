@@ -3,8 +3,8 @@ import sys
 from pathlib import Path
 from shlex import quote
 
-from garmin_train.actions.ports import Garmin
 from garmin_train.i18n import terminal_text, tr
+from garmin_train.services.ports import Garmin
 
 
 def _shell_path(path: Path) -> str:
