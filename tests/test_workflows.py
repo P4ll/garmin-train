@@ -143,6 +143,21 @@ class TestWorkflow:
         assert not self.transport.writes
         assert Journal(self.root).read(ID) == journal
 
+    def test_edit_and_restore_preserve_unmodeled_fields_and_nulls(self):
+        row = self.transport.rows[0]
+        row["sensor"] = {"quality": [1, None]}
+        del row["weight"]
+        row["exercises"][0]["source"] = "watch"
+        original = deepcopy(self.transport.rows)
+        code, _, err = self.cli("edit", ID, answers="measure 1 11 25\nsave\n")
+        assert code == 0, err
+        assert self.transport.rows == [original[0] | {"weight": 25000, "repetitionCount": 11}, *original[1:]]
+        backup, = self.backups()
+        assert files.read_json(backup)["before"]["sets"]["exerciseSets"] == original
+        code, _, err = self.cli("restore", backup, answers="restore\n")
+        assert code == 0, err
+        assert self.transport.rows == original
+
     def test_edit_browses_catalog_and_saves_only_selected_working_sets(self):
         original = deepcopy(self.transport.rows)
         code, out, err = self.cli(
@@ -509,7 +524,7 @@ class TestWorkflow:
         assert not self.transport.writes
         assert len(self.backups()) == 2
 
-    @pytest.mark.parametrize("damage", ["prior", "prior_row", "sets", "measurement"])
+    @pytest.mark.parametrize("damage", ["prior", "prior_row", "sets", "measurement", "mixed_ids", "flag", "nonfinite"])
     def test_restore_rejects_corrupt_backup_without_touching_garmin_or_log(self, damage):
         self.save_review()
         path = self.save_review()
@@ -519,6 +534,12 @@ class TestWorkflow:
             backup["prior"] = []
         elif damage == "prior_row":
             backup["prior"]["sets"][0][1] = None
+        elif damage == "mixed_ids":
+            backup["before"]["sets"]["activityId"] = ID + 1
+        elif damage == "flag":
+            backup["prior"]["note_only"] = [True]
+        elif damage == "nonfinite":
+            backup["prior"]["sets"][0][3] = float("inf")
         elif damage == "sets":
             backup["before"]["sets"]["exerciseSets"] = [None]
         else:

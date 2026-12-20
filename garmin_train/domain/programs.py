@@ -6,6 +6,8 @@ from decimal import Decimal
 from pathlib import PurePath
 from typing import cast
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from garmin_train.domain.activity import Measurements, SetRanges, parse_measurements
 from garmin_train.domain.catalog import (
     Catalog,
@@ -137,21 +139,33 @@ def require_set_counts(exercises: Iterable[Exercise]) -> None:
         raise InputError("The coach needs a program with fixed set counts.")
 
 
-def _planned_measurements(
-    entry: Mapping[str, object], count: int, exercise: str
-) -> tuple[Measurements, ...] | None:
-    reps, weights = entry.get("reps"), entry.get("weight_kg")
+class _ProgramExercise(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    sets: int = Field(gt=0)
+    garmin: str | None = None
+    rest_seconds: int | None = Field(default=None, ge=0)
+    reps: list[object] | None = None
+    weight_kg: list[object] | None = None
+
+
+class _ProgramFile(BaseModel):
+    name: str = Field(pattern=r"\S")
+    exercises: list[_ProgramExercise] = Field(min_length=1)
+
+
+def _planned_measurements(entry: _ProgramExercise, exercise: str) -> tuple[Measurements, ...] | None:
+    reps, weights, count = entry.reps, entry.weight_kg, entry.sets
     if reps is None and weights is None:
         return None
     for field, values in (("reps", reps), ("weight_kg", weights)):
-        if values is not None and (not isinstance(values, list) or len(values) != count):
+        if values is not None and len(values) != count:
             raise InputError("{exercise}: {field} must contain one value per set.", exercise=exercise, field=field)
-    rep_values = cast(list[object] | None, reps)
-    weight_values = cast(list[object] | None, weights)
     changes = []
     for index in range(count):
-        rep = rep_values[index] if rep_values is not None else "."
-        weight = weight_values[index] if weight_values is not None else "."
+        rep = reps[index] if reps is not None else "."
+        weight = weights[index] if weights is not None else "."
         try:
             if type(rep) is not int and rep not in (".", "-"):
                 raise InputError("Reps must be an integer.")
@@ -163,23 +177,13 @@ def _planned_measurements(
     return tuple(changes) if any(changes) else None
 
 
-def _toml_exercise(entry: Mapping[str, object], number: int, catalog: Catalog) -> tuple[Exercise, str | None]:
-    label, count, raw = entry.get("name"), entry.get("sets"), entry.get("garmin")
+def _toml_exercise(block: _ProgramExercise, number: int, catalog: Catalog) -> tuple[Exercise, str | None]:
+    exercise = tr("Exercise {number}", number=number)
+    label, raw = block.name, block.garmin
     if label is not None and (
-        not isinstance(label, str)
-        or not label.strip()
-        or len(label.splitlines()) != 1
-        or NOTE_START in label
-        or NOTE_END in label
+        not label.strip() or len(label.splitlines()) != 1 or NOTE_START in label or NOTE_END in label
     ):
         raise InputError("Exercise {number}: name must be a non-empty single line.", number=number)
-    if type(count) is not int or count < 1:
-        raise InputError("Exercise {number}: sets must be a positive integer.", number=number)
-    exercise = tr("Exercise {number}", number=number)
-    rest = entry.get("rest_seconds")
-    if rest is not None and (type(rest) is not int or rest < 0):
-        raise InputError("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise)
-
     code = parse_code(raw, exercise, catalog) if raw not in (None, "-") else None
     if label is None:
         if code is None:
@@ -188,31 +192,47 @@ def _toml_exercise(entry: Mapping[str, object], number: int, catalog: Catalog) -
         label = catalog[identifier]["garmin_en"] or identifier
     label = label.strip()
     key = normalize(label) if raw is None else None
-    measurements = _planned_measurements(entry, count, exercise)
-    return Exercise(label, count, code, measurements, rest), key
+    measurements = _planned_measurements(block, exercise)
+    return Exercise(label, block.sets, code, measurements, block.rest_seconds), key
+
+
+def _program_error(exc: ValidationError) -> InputError:
+    errors = exc.errors(include_input=False)
+    loc = errors[0]["loc"]
+    if len(loc) < 2 or not isinstance(loc[1], int):
+        return InputError("The program requires a name and at least one [[exercises]] block.")
+    number = loc[1] + 1
+    if len(loc) == 2:
+        return InputError("Exercise {number}: an [[exercises]] block is required.", number=number)
+    unknown = sorted(str(e["loc"][2]) for e in errors if e["type"] == "extra_forbidden" and e["loc"][:2] == loc[:2])
+    if unknown:
+        return InputError("Exercise {number}: unknown TOML fields: {fields}.", number=number, fields=", ".join(unknown))
+    exercise = tr("Exercise {number}", number=number)
+    field = loc[2]
+    if field == "sets":
+        return InputError("Exercise {number}: sets must be a positive integer.", number=number)
+    if field == "rest_seconds":
+        return InputError("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise)
+    if field == "garmin":
+        return InputError("{where}: the Garmin code must be a string.", where=exercise)
+    if field in ("reps", "weight_kg"):
+        return InputError("{exercise}: {field} must contain one value per set.", exercise=exercise, field=field)
+    return InputError("Exercise {number}: name must be a non-empty single line.", number=number)
 
 
 def parse_toml_program(data: Mapping[str, object], catalog: Catalog) -> tuple[str, list[Exercise], dict[int, str]]:
-    name, entries = data.get("name"), data.get("exercises")
-    if not isinstance(name, str) or not name.strip() or not isinstance(entries, list) or not entries:
-        raise InputError("The program requires a name and at least one [[exercises]] block.")
+    try:
+        program = _ProgramFile.model_validate(data, strict=True)
+    except ValidationError as exc:
+        raise _program_error(exc) from None
     exercises: list[Exercise] = []
     keys: dict[int, str] = {}
-    for number, item in enumerate(cast(list[object], entries), 1):
-        if not isinstance(item, dict):
-            raise InputError("Exercise {number}: an [[exercises]] block is required.", number=number)
-        entry = cast(dict[str, object], item)
-        if unknown := entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg", "rest_seconds"}:
-            raise InputError(
-                "Exercise {number}: unknown TOML fields: {fields}.",
-                number=number,
-                fields=", ".join(sorted(unknown)),
-            )
+    for number, entry in enumerate(program.exercises, 1):
         exercise, key = _toml_exercise(entry, number, catalog)
         if key:
             keys[len(exercises)] = key
         exercises.append(exercise)
-    return name.strip(), exercises, keys
+    return program.name.strip(), exercises, keys
 
 
 def resolve_codes(

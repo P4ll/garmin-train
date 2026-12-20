@@ -9,12 +9,16 @@ from collections.abc import Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from functools import cache
 from pathlib import Path
-from typing import IO, cast
+from typing import IO
+
+from pydantic import TypeAdapter, ValidationError
 
 from garmin_train.domain.activity import ActivityState
 from garmin_train.domain.workout import WorkoutLog
-from garmin_train.errors import ConflictError, InputError
+from garmin_train.errors import ConflictError, InputError, StorageError
 from garmin_train.repository.constants import storage
+
+_ALIASES = TypeAdapter(dict[str, str])
 
 if sys.platform == "win32":
     import msvcrt
@@ -92,14 +96,29 @@ def write_json(path: Path, value: object) -> None:
     _save_json(path.parent, value, path.stem + "-", path)
 
 
+def read_settings[T](path: Path, schema: TypeAdapter[T], default: T) -> T:
+    try:
+        return schema.validate_json(path.read_bytes(), strict=True) if path.is_file() else default
+    except FileNotFoundError:
+        return default
+    except (OSError, ValidationError):
+        raise StorageError() from None
+
+
+def validate_settings[T](schema: TypeAdapter[T], data: object) -> T:
+    try:
+        return schema.validate_python(data, strict=True)
+    except ValidationError:
+        raise StorageError() from None
+
+
 def read_aliases(root: Path) -> dict[str, str]:
-    path = root / "aliases.json"
-    return cast(dict[str, str], read_json(path)) if path.is_file() else {}
+    return read_settings(root / "aliases.json", _ALIASES, {})
 
 
 def save_aliases(root: Path, updates: dict[str, str]) -> None:
     with file_lock(root / ".aliases.lock"):
-        aliases = read_aliases(root) | updates
+        aliases = read_aliases(root) | validate_settings(_ALIASES, updates)
         write_json(root / "aliases.json", aliases)
 
 

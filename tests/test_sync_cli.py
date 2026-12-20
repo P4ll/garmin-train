@@ -26,7 +26,7 @@ def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp
 
     assert code == 1
     assert "с рабочими подходами — 1" in out
-    assert "42: ValueError: Не удалось сохранить подходы" in err
+    assert "42: Garmin вернул подходы в неверном формате." in err
     assert "43: GarminConnectConnectionError:" in err
     assert "signed-url-secret" not in out + err
     assert Journal(tmp_path).read(41)["sets"][0][2:4] == [8, 60]

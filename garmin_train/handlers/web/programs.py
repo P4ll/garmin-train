@@ -7,7 +7,14 @@ from typing import Annotated, NotRequired, TypedDict
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 
 from garmin_train.actions.programs import DraftRow, draft, journal_draft, summaries
 from garmin_train.actions.workspace import Library
@@ -23,6 +30,21 @@ from garmin_train.handlers.web.dependencies import Fields, JournalDep, LibraryDe
 from garmin_train.i18n import tr
 
 _Cell = Annotated[str, Field(max_length=40)]
+
+
+class _ProgramForm(BaseModel):
+    name: Annotated[str, Field(max_length=160)]
+    version: str
+
+    @field_validator("name")
+    @classmethod
+    def _single_line(cls, name: str) -> str:
+        if not name.strip() or len(name.splitlines()) != 1 or re.search(r"[\ud800-\udfff]", name):
+            raise ValueError("Expected a non-empty program name on one line.")
+        return name
+
+
+_ACTIVITY_ID: TypeAdapter[str] = TypeAdapter(Annotated[str, StringConstraints(pattern=r"^[0-9]{1,19}$")])
 
 
 @dataclass(frozen=True)
@@ -119,9 +141,10 @@ def program_new(request: Request, form: Fields, library: LibraryDep, journal: Jo
     if request.method == "POST":
         return _save(request, form, library)
     if (activity_id := request.query_params.get("activity_id")) is not None:
-        if not re.fullmatch(r"[0-9]{1,19}", activity_id):
-            raise HTTPException(404)
-        ident = int(activity_id)
+        try:
+            ident = int(_ACTIVITY_ID.validate_python(activity_id, strict=True))
+        except ValidationError:
+            raise HTTPException(404) from None
         require_activity(ident)
         if (source := journal_draft(journal, ident)) is None:
             raise HTTPException(404)
@@ -152,15 +175,19 @@ def _save(request: Request, form: Fields, library: Library, filename: str | None
     rows: Sequence[DraftRow] = ()
     try:
         rows = _read_draft(form.get("exercises", ""))
-        if len(name) > 160 or not name.strip() or len(name.splitlines()) != 1 or re.search(r"[\ud800-\udfff]", name):
-            raise ValueError("Укажи название программы (до 160 символов, одной строкой).")
+        values = _ProgramForm.model_validate({"name": name, "version": version}, strict=True)
         name, exercises = library.parse(
-            {"name": name, "exercises": [_entry(row, index) for index, row in enumerate(rows, 1)]}
+            {"name": values.name, "exercises": [_entry(row, index) for index, row in enumerate(rows, 1)]}
+        )
+    except ValidationError:
+        return _builder(
+            request, name, rows, filename=filename, version=version,
+            error="Укажи название программы (до 160 символов, одной строкой).", status=400,
         )
     except ValueError as error:
         return _builder(request, name, rows, filename=filename, version=version, error=str(error), status=400)
     try:
-        saved = library.save(filename, version, name, exercises)
+        saved = library.save(filename, values.version, name, exercises)
     except FileExistsError:
         return _builder(request, name, rows, error="Имя файла уже занято. Повтори сохранение.", status=409)
     if saved is None:

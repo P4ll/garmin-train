@@ -1,9 +1,11 @@
 from typing import NotRequired, TypedDict
 
+from pydantic import FiniteFloat
+
 from garmin_train.domain.activity import SetLabelKey
 
 # Journal row order: set number, exercise, reps, weight (kg), duration (s).
-type WorkoutSet = list[int | str | float | None]
+type WorkoutSet = list[int | str | FiniteFloat | None]
 type StoredLabelKey = list[int | str | None] | SetLabelKey
 
 

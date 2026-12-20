@@ -1,8 +1,10 @@
 from pathlib import Path
 from secrets import compare_digest
+from typing import Annotated, Literal
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError, field_validator
 
 from garmin_train.actions import editor, rename
 from garmin_train.actions.catalog import suggestions
@@ -29,6 +31,25 @@ from garmin_train.handlers.web.dependencies import (
     JournalDep,
     WorkspaceDep,
 )
+
+
+class _RenameForm(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=160), BeforeValidator(str.strip)]
+    target: Literal["journal", "garmin", "confirm"]
+    original: str | None = None
+    version: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _printable(cls, name: str) -> str:
+        if not name.isprintable():
+            raise ValueError("Expected a printable workout name.")
+        return name
+
+
+class _RestoreForm(BaseModel):
+    backup: str
+    confirm: Annotated[int, Field(gt=0), BeforeValidator(int)]
 
 
 def _render_editor(
@@ -59,18 +80,25 @@ def rename_workout(
     require_activity(activity_id)
     back_url = url_for(request, "workout_detail", activity_id=activity_id)
 
-    name = form.get("name", "").strip()
-    target = form.get("target")
-    if not name or len(name) > 160 or not name.isprintable():
-        return render_error(
-            request, InputError("Укажи название тренировки одной строкой, до 160 символов."), back_url=back_url
+    try:
+        values = _RenameForm.model_validate(
+            {
+                "name": form.get("name", ""), "target": form.get("target"),
+                "original": form.get("original"), "version": form.get("version"),
+            },
+            strict=True,
         )
-    if target not in ("journal", "garmin", "confirm"):
-        return render_error(request, InputError("Выбери, где изменить название тренировки."), back_url=back_url)
+    except ValidationError as error:
+        message = (
+            "Выбери, где изменить название тренировки."
+            if error.errors(include_input=False)[0]["loc"] == ("target",)
+            else "Укажи название тренировки одной строкой, до 160 символов."
+        )
+        return render_error(request, InputError(message), back_url=back_url)
 
     try:
         result = rename.rename_workout(
-            journal, garmin, activity_id, name, target, form.get("original"), form.get("version")
+            journal, garmin, activity_id, values.name, values.target, values.original, values.version
         )
     except ApplicationError as exc:
         return render_error(request, exc, back_url=back_url)
@@ -78,7 +106,7 @@ def rename_workout(
         raise HTTPException(404)
     if isinstance(result, rename.RenamePreview):
         return render(
-            request, "rename_workout.html", log=result.log, current=result.current, name=name,
+            request, "rename_workout.html", log=result.log, current=result.current, name=values.name,
             version=result.version, back_url=back_url,
         )
     flash(request, "Название подтверждено в Garmin и журнале." if result else "Название сохранено в журнале.", "success")
@@ -141,15 +169,17 @@ def _save_edit(
 def undo_edit(request: Request, form: Fields, journal: JournalDep, garmin: GarminDep) -> Response:
     paths = journal.backup_paths()
     if request.method == "POST":
-        path = paths.get(form.get("backup", ""))
         try:
-            ident = int(form.get("confirm", ""))
-        except ValueError:
-            ident = 0
-        if not path or not ident or not path.name.startswith(f"{ident}-"):
+            values = _RestoreForm.model_validate(
+                {"backup": form.get("backup", ""), "confirm": form.get("confirm", "")}, strict=True
+            )
+        except ValidationError:
+            raise InputError("Подтверди выбор резервной копии.") from None
+        path = paths.get(values.backup)
+        if path is None or not path.name.startswith(f"{values.confirm}-"):
             raise InputError("Подтверди выбор резервной копии.")
         try:
-            restore(garmin.connect(), journal, path, confirmed_activity_id=ident)
+            restore(garmin.connect(), journal, path, confirmed_activity_id=values.confirm)
         except UpstreamError as exc:
             raise UpstreamError("Не удалось подтвердить восстановление. Проверь тренировку в Garmin.") from exc
         flash(request, "Garmin подтвердил восстановление тренировки.", "success")

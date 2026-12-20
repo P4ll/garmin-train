@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from math import isfinite
-from typing import TYPE_CHECKING, NotRequired, TypedDict, TypeGuard
+from typing import TYPE_CHECKING, Annotated, Literal, NotRequired, TypedDict, TypeGuard
+
+from pydantic import AfterValidator, Field, FiniteFloat
 
 from garmin_train.domain.catalog import ExerciseCode, format_code
 from garmin_train.domain.constants.activity import (
@@ -20,8 +21,18 @@ if TYPE_CHECKING:
     from garmin_train.domain.programs import Exercise
 
 
+type ActivityId = Annotated[int, Field(gt=0, lt=2**63)]
+type _Number = int | FiniteFloat
+
+
+def _start_time(value: str) -> str:
+    if value:
+        datetime.fromisoformat(value)
+    return value  # Preserve Garmin's exact timestamp when writing an edit back.
+
+
 class RecentActivity(TypedDict):
-    activityId: int | str
+    activityId: ActivityId | Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$")]
     startTimeLocal: str
     activityName: str
 
@@ -29,23 +40,23 @@ class RecentActivity(TypedDict):
 class RecordedExercise(TypedDict, total=False):
     category: str | None
     name: str | None
-    probability: float | None
+    probability: _Number | None
 
 
 class ExerciseSet(TypedDict):
-    setType: str
-    repetitionCount: NotRequired[float | None]
-    weight: NotRequired[float | None]
-    duration: NotRequired[float | None]
+    setType: Literal["ACTIVE", "REST"]
+    repetitionCount: NotRequired[_Number | None]
+    weight: NotRequired[_Number | None]
+    duration: NotRequired[_Number | None]
     messageIndex: NotRequired[int | None]
     wktStepIndex: NotRequired[int | None]
-    startTime: NotRequired[str | None]
+    startTime: NotRequired[Annotated[str, AfterValidator(_start_time)] | None]
     exercises: NotRequired[list[RecordedExercise] | None]
 
 
 class ExerciseSets(TypedDict):
     exerciseSets: list[ExerciseSet]
-    activityId: NotRequired[int]
+    activityId: NotRequired[ActivityId]
 
 
 class ActivitySets(TypedDict):
@@ -71,10 +82,6 @@ type SnapshotRow = tuple[
     list[_RecordedCode],
     _RecordedCode,
 ]
-
-
-def number_or_none(value: object) -> TypeGuard[int | float | None]:
-    return value is None or type(value) is int or (type(value) is float and isfinite(value))
 
 
 def valid_activity_id(activity_id: object) -> TypeGuard[int]:

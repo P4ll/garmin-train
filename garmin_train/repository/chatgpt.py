@@ -13,11 +13,21 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socket import socket
-from typing import TYPE_CHECKING, Never, NotRequired, TypedDict, Unpack, cast
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Literal,
+    Never,
+    NotRequired,
+    TypedDict,
+    Unpack,
+    cast,
+)
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import jwt
 import requests
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from garmin_train.errors import AuthenticationError, StorageError, UpstreamError
 from garmin_train.i18n import terminal_text
@@ -76,21 +86,32 @@ class _State(_Credentials, total=False):
     nonce: str
 
 
+class _BoundaryModel(BaseModel):
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+
+
+class _Registration(_BoundaryModel):
+    ext_agent_host_id: str
+    client_id: str | None = None
+    subject: object = None
+    scopes: list[str] = Field(default_factory=list)
+
+
 def _read_state(path: Path) -> _State:
     try:
         _private(path)
         state: object = json.loads(path.read_bytes())
+        registration = _Registration.model_validate(state)
     except FileNotFoundError:
         return {}
-    except (json.JSONDecodeError, UnicodeError):
-        raise StorageError("The local ChatGPT credential file is invalid.") from None
-    if (not isinstance(state, dict) or not isinstance(state.get("ext_agent_host_id"), str)
-            or ("client_id" in state and (not _client_id(state["client_id"]) or not state.get("subject")))
-            or ("scopes" in state and (not isinstance(state["scopes"], list)
-                                       or not all(isinstance(scope, str) for scope in state["scopes"])))):
-        raise StorageError("The local ChatGPT credential file is invalid.")
-    # Keep the existing on-disk validation; other fields are consumed only when needed.
-    return cast("_State", state)
+    except ValueError:
+        pass
+    else:
+        if "client_id" not in registration.model_fields_set or (
+            _client_id(registration.client_id) and registration.subject
+        ):
+            return cast("_State", state)
+    raise StorageError("The local ChatGPT credential file is invalid.")
 
 
 def connected(root: Path) -> bool:
@@ -289,24 +310,37 @@ def _verify_id(
     return claims
 
 
+_NonEmptyText = Annotated[str, Field(min_length=1)]
+_REFRESH_TOKEN: TypeAdapter[str] = TypeAdapter(_NonEmptyText)
+
+
+class _TokenFields(_BoundaryModel):
+    scope: str
+    access_token: str
+    token_type: str
+    expires_in: int = Field(gt=0)
+
+
 def _credentials(payload: dict[str, object]) -> _Credentials:
-    scope, access, kind, duration = (payload.get(key) for key in ("scope", "access_token", "token_type", "expires_in"))
-    refresh = payload.get("refresh_token")
-    if (not isinstance(scope, str) or not isinstance(access, str)
-            or not re.fullmatch(r"[A-Za-z0-9._~+/\-]+=*", access)
-            or not isinstance(kind, str) or kind.lower() != "bearer" or type(duration) is not int or duration <= 0):
-        raise UpstreamError(config.BAD_TOKENS)
-    scopes = scope.split()
-    if "offline_access" not in scopes:
-        refresh = None
-    elif not isinstance(refresh, str) or not refresh:
-        raise UpstreamError(config.BAD_TOKENS)
-    earliest = payload.get("earliest_refresh_at")
-    return {
-        "access_token": access, "refresh_token": refresh,
-        "scopes": scopes, "expires_at": time.time() + duration,
-        "earliest_refresh_at": earliest if type(earliest) is int else 0,
-    }
+    try:
+        fields = _TokenFields.model_validate(payload)
+        scopes = fields.scope.split()
+        refresh = (
+            _REFRESH_TOKEN.validate_python(payload.get("refresh_token"), strict=True)
+            if "offline_access" in scopes else None
+        )
+        expires_at = time.time() + fields.expires_in
+    except (ValidationError, OverflowError):
+        pass
+    else:
+        if re.fullmatch(r"[A-Za-z0-9._~+/\-]+=*", fields.access_token) and fields.token_type.lower() == "bearer":
+            earliest = payload.get("earliest_refresh_at")
+            return {
+                "access_token": fields.access_token, "refresh_token": refresh,
+                "scopes": scopes, "expires_at": expires_at,
+                "earliest_refresh_at": earliest if type(earliest) is int else 0,
+            }
+    raise UpstreamError(config.BAD_TOKENS)
 
 
 def _token_error(status: int, code: object) -> Never:
@@ -414,7 +448,23 @@ def _api_error(status: int | None = None, error: object = None) -> Never:
     raise UpstreamError("ChatGPT could not generate an explanation.")
 
 
-def _stream_events(lines: Iterable[bytes]) -> Iterator[dict[str, object]]:
+class _StreamFrame(_BoundaryModel):
+    type: str
+    delta: object = None
+    response: object = None
+    error: object = None
+    code: object = None
+
+
+class _CompletedResponse(_BoundaryModel):
+    # The next inference turn replays output items with their unknown fields intact.
+    output: list[dict[str, object]] = Field(default_factory=list)
+
+
+_TEXT: TypeAdapter[str] = TypeAdapter(str)
+
+
+def _stream_events(lines: Iterable[bytes]) -> Iterator[_StreamFrame]:
     data: list[bytes] = []
     for line in lines:
         if line.startswith(b"data:"):
@@ -425,35 +475,28 @@ def _stream_events(lines: Iterable[bytes]) -> Iterator[dict[str, object]]:
         data.clear()
         if frame == b"[DONE]":
             return
-        try:
-            event: object = json.loads(frame)
-        except ValueError:
-            raise UpstreamError(config.BAD_STREAM) from None
-        if not isinstance(event, dict):
-            raise UpstreamError(config.BAD_STREAM)
-        yield cast("dict[str, object]", event)
+        yield _StreamFrame.model_validate_json(frame)
 
 
 def _stream_result(lines: Iterable[bytes]) -> tuple[str, list[dict[str, object]]]:
     text: list[str] = []
-    for event in _stream_events(lines):
-        kind = event.get("type")
-        if kind == "response.output_text.delta":
-            delta = event.get("delta")
-            if not isinstance(delta, str):
-                raise UpstreamError(config.BAD_STREAM)
-            text.append(delta)
-        elif kind == "response.completed":
-            response = event.get("response", {})
-            output: object = response.get("output", []) if isinstance(response, dict) else None
-            if not isinstance(output, list) or not all(isinstance(item, dict) for item in output):
-                raise UpstreamError(config.BAD_STREAM)
-            return "".join(text).strip(), cast("list[dict[str, object]]", output)
-        elif kind in ("response.failed", "error"):
-            response = event.get("response")
-            _api_error(error=response.get("error") if isinstance(response, dict) else event.get("error", event))
-        elif kind == "response.incomplete":
-            raise UpstreamError("ChatGPT returned an incomplete explanation.")
+    try:
+        for event in _stream_events(lines):
+            if event.type == "response.output_text.delta":
+                text.append(_TEXT.validate_python(event.delta, strict=True))
+            elif event.type == "response.completed":
+                output = (
+                    _CompletedResponse.model_validate(event.response).output
+                    if "response" in event.model_fields_set else []
+                )
+                return "".join(text).strip(), output
+            elif event.type in ("response.failed", "error"):
+                error = event.error if "error" in event.model_fields_set else {"code": event.code}
+                _api_error(error=event.response.get("error") if isinstance(event.response, dict) else error)
+            elif event.type == "response.incomplete":
+                raise UpstreamError("ChatGPT returned an incomplete explanation.")
+    except ValidationError:
+        pass
     raise UpstreamError(config.BAD_STREAM)
 
 
@@ -473,18 +516,29 @@ def coach_reply(
     return _respond(root, config.CHAT_INSTRUCTIONS, inputs, journal_read=journal_read)
 
 
+class _ModelCatalog(_BoundaryModel):
+    models: list[object]
+
+
+class _ListedModel(_BoundaryModel):
+    visibility: Literal["list"]
+    slug: _NonEmptyText
+
+
 def _select_model(session: requests.Session, headers: dict[str, str]) -> str:
     with _request(session, "GET", f"{config.RESOURCE}/models", headers=headers) as response:
         catalog = _object(response)
         if response.status_code != 200:
             _api_error(response.status_code, catalog.get("error"))
-    models = catalog.get("models")
-    for item in cast("list[object]", models) if isinstance(models, list) else ():
-        if not isinstance(item, dict) or item.get("visibility") != "list":
+    try:
+        models = _ModelCatalog.model_validate(catalog).models
+    except ValidationError:
+        models = []
+    for item in models:
+        try:
+            return _ListedModel.model_validate(item).slug
+        except ValidationError:
             continue
-        model: object = item.get("slug")
-        if isinstance(model, str) and model:
-            return model
     raise UpstreamError("No models are available for this ChatGPT account.")
 
 
@@ -498,15 +552,24 @@ def _response_turn(
         return _stream_result(cast("Iterator[bytes]", response.iter_lines()))
 
 
+class _JournalCall(_BoundaryModel):
+    name: str
+    arguments: str
+    call_id: _NonEmptyText
+
+
 def _journal_result(call: dict[str, object], journal_read: Callable[[str], dict[str, object]]) -> dict[str, object]:
-    arguments, call_id = call.get("arguments"), call.get("call_id")
-    if (call.get("name") != config.JOURNAL_TOOL["name"] or not isinstance(arguments, str)
-            or not isinstance(call_id, str) or not call_id):
-        raise UpstreamError(config.BAD_STREAM)
-    return {
-        "type": "function_call_output", "call_id": call_id,
-        "output": json.dumps(journal_read(arguments), ensure_ascii=False),
-    }
+    try:
+        fields = _JournalCall.model_validate(call)
+    except ValidationError:
+        pass
+    else:
+        if fields.name == config.JOURNAL_TOOL["name"]:
+            return {
+                "type": "function_call_output", "call_id": fields.call_id,
+                "output": json.dumps(journal_read(fields.arguments), ensure_ascii=False),
+            }
+    raise UpstreamError(config.BAD_STREAM)
 
 
 def _respond(

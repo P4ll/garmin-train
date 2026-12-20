@@ -8,7 +8,7 @@ dependencies = [
     "garminconnect==0.3.21",
     "itsdangerous>=2.2",
     "jinja2>=3.1",
-    "pydantic>=2,<3",
+    "pydantic>=2.12,<3",
     "pyjwt[crypto]>=2.10.1",
     "python-multipart>=0.0.20",
     "rapidfuzz>=3.14",
@@ -25,11 +25,16 @@ dev = [
 ]
 
 [tool.mypy]
+plugins = ["pydantic.mypy"]
 python_version = "3.12"
 files = ["app.py", "garmin_train"]
 disallow_untyped_defs = true
 disallow_any_explicit = true
 disallow_any_generics = true
+
+[tool.pydantic-mypy]
+init_typed = true
+init_forbid_extra = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

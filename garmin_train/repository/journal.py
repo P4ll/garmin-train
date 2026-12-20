@@ -7,7 +7,9 @@ from datetime import date, datetime
 from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
-from typing import cast
+from typing import Annotated
+
+from pydantic import Field, FiniteFloat, TypeAdapter
 
 from garmin_train.domain.activity import ActivityState
 from garmin_train.domain.cycle import CoachPlan
@@ -15,6 +17,10 @@ from garmin_train.domain.workout import WorkoutLog
 from garmin_train.repository import files, workouts
 from garmin_train.repository.cycle import load_plan, save_plan
 from garmin_train.repository.database import read_transaction, write_transaction
+
+type _Steps = dict[str, Annotated[FiniteFloat, Field(gt=0)]]
+_STEPS = TypeAdapter(_Steps)
+_COACH_STEPS = TypeAdapter(dict[str, _Steps])
 
 
 def _fingerprint(value: object) -> str:
@@ -99,8 +105,7 @@ class Journal:
         return files.read_aliases(self.root)
 
     def _saved_steps(self) -> dict[str, dict[str, float]]:
-        path = self.root / "coach-steps.json"
-        return cast(dict[str, dict[str, float]], files.read_json(path)) if path.is_file() else {}
+        return files.read_settings(self.root / "coach-steps.json", _COACH_STEPS, {})
 
     def save_plan(self, program: str, plan: CoachPlan) -> None:
         save_plan(self.root, program, plan)
@@ -114,7 +119,7 @@ class Journal:
     def save_weight_steps(self, program: str, weights: dict[str, float]) -> None:
         with files.file_lock(self.root / ".coach-steps.lock"):
             stored = self._saved_steps()
-            stored[program] = weights
+            stored[program] = files.validate_settings(_STEPS, weights)
             files.write_json(self.root / "coach-steps.json", stored)
 
     def workout_summaries(self, start: date, end: date) -> list[tuple[int, str, str]]:

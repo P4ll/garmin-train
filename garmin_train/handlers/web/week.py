@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
-from math import isfinite
+from typing import Annotated
 
 from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
 from garmin_train.actions import plan, training
 from garmin_train.actions.history import highlight_weights, workout_summaries
@@ -13,6 +14,7 @@ from garmin_train.actions.week import Week, save_assignments, summarize_week, we
 from garmin_train.errors import ConflictError, InputError
 from garmin_train.handlers.web.common import (
     flash,
+    parse_activity,
     parse_day,
     render,
     render_error,
@@ -26,6 +28,12 @@ from garmin_train.handlers.web.dependencies import (
     LibraryDep,
     WorkspaceDep,
 )
+
+type _Integer = Annotated[int, BeforeValidator(int)]
+type _PositiveKg = Annotated[float, BeforeValidator(float), Field(gt=0, allow_inf_nan=False)]
+
+_GOAL: TypeAdapter[tuple[float, int]] = TypeAdapter(tuple[_PositiveKg, Annotated[_Integer, Field(gt=0)]])
+_WEIGHT_STEP: TypeAdapter[float] = TypeAdapter(_PositiveKg)
 
 
 @dataclass(frozen=True)
@@ -65,12 +73,9 @@ def _goals(form: Fields, exercises: training.Exercises) -> dict[str, tuple[float
         if number not in options:
             raise InputError("Нельзя задать цель для разминки или неоднозначного упражнения.")
         try:
-            kg, count = float(weight.replace(",", ".")), int(reps)
-            if not isfinite(kg) or kg <= 0 or count <= 0:
-                raise ValueError
-        except ValueError as exc:
-            raise InputError(f"{options[number]}: укажи положительный вес и целое число повторов.") from exc
-        goals[options[number]] = kg, count
+            goals[options[number]] = _GOAL.validate_python((weight.replace(",", "."), reps))
+        except ValidationError:
+            raise InputError(f"{options[number]}: укажи положительный вес и целое число повторов.") from None
     return goals
 
 
@@ -191,10 +196,7 @@ def save_week(request: Request, form: Fields, calendar: CalendarDep, library: Li
 
 def link_workout(request: Request, form: Fields, calendar: CalendarDep, journal: JournalDep) -> Response:
     planned = parse_day(form.get("day", ""))
-    try:
-        activity = int(form.get("activity", ""))
-    except ValueError as exc:
-        raise InputError("Выбери тренировку Garmin из списка.") from exc
+    activity = parse_activity(form.get("activity", ""), "Выбери тренировку Garmin из списка.")
     try:
         plan.link_activity(calendar, journal, planned, activity, version=form.get("link_version", ""))
     except ConflictError as exc:
@@ -219,8 +221,8 @@ def save_coach_plan(
     try:
         cycle_start = parse_day(start) if start else None
         deload_week = parse_day(deload) if deload else None
-    except ValueError as exc:
-        raise InputError("Выбери дату цикла или разгрузки с 2000 по 9998 год.") from exc
+    except InputError:
+        raise InputError("Выбери дату цикла или разгрузки с 2000 по 9998 год.") from None
     training.save_goals(journal, reference, goals, cycle_start, deload_week)
     flash(request, "Цели и цикл программы сохранены.", "success")
     return RedirectResponse(url_for(request, "index", week=week_start(day), day=day, _anchor="workout"), 303)
@@ -236,12 +238,9 @@ def save_steps(
         if not value:
             continue
         try:
-            weight = float(value.replace(",", "."))
-            if not isfinite(weight) or weight <= 0:
-                raise ValueError
-        except ValueError as exc:
-            raise InputError("Шаг веса должен быть положительным числом в килограммах.") from exc
-        weights[exercise.name] = weight
+            weights[exercise.name] = _WEIGHT_STEP.validate_python(value.replace(",", "."))
+        except ValidationError:
+            raise InputError("Шаг веса должен быть положительным числом в килограммах.") from None
     journal.save_weight_steps(reference, weights)
     flash(request, "Шаги веса сохранены для этой программы.", "success")
     return RedirectResponse(url_for(request, "index", week=week_start(day), day=day, _anchor="workout"), 303)

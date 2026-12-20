@@ -1,10 +1,18 @@
 from datetime import date
 from itertools import groupby
 from operator import itemgetter
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Annotated, Literal, NotRequired, TypedDict, cast
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+)
 
 from garmin_train.actions.history import (
     HistoryRow,
@@ -32,6 +40,20 @@ _EFFORT_RIR = {
     for scale, scores in _EFFORT_VALUES
     for score in scores
 }
+_DATE: TypeAdapter[date] = TypeAdapter(date)
+_PAGE: TypeAdapter[int] = TypeAdapter(Annotated[int, BeforeValidator(int), Field(ge=1, le=(2**63 - 1) // PAGE_SIZE + 1)])
+
+
+class _EffortForm(BaseModel):
+    effort: str
+    set_version: str = ""
+
+    @field_validator("effort")
+    @classmethod
+    def _known_score(cls, value: str) -> str:
+        if value and value not in _EFFORT_RIR:
+            raise ValueError("Unknown effort score.")
+        return value
 
 
 class _Chart(TypedDict):
@@ -47,9 +69,9 @@ class _Chart(TypedDict):
 
 def _dates(date_from: str, date_to: str) -> tuple[date, date]:
     try:
-        start = date.fromisoformat(date_from) if date_from else date.min
-        end = date.fromisoformat(date_to) if date_to else date.max
-        if (date_from and date_from != str(start)) or (date_to and date_to != str(end)):
+        start = _DATE.validate_python(date_from) if date_from else date.min
+        end = _DATE.validate_python(date_to) if date_to else date.max
+        if (date_from and date_from != start.isoformat()) or (date_to and date_to != end.isoformat()):
             raise ValueError
     except ValueError:
         raise ValueError("Укажи даты в формате ГГГГ-ММ-ДД.") from None
@@ -60,12 +82,9 @@ def _dates(date_from: str, date_to: str) -> tuple[date, date]:
 
 def _page(request: Request) -> int:
     try:
-        page = int(request.query_params.get("page", 1))
-        if 1 <= page <= (2**63 - 1) // PAGE_SIZE + 1:
-            return page
-    except ValueError:
-        pass
-    raise ValueError("Укажи положительный номер страницы.")
+        return _PAGE.validate_python(request.query_params.get("page", 1))
+    except ValidationError:
+        raise ValueError("Укажи положительный номер страницы.") from None
 
 
 def _chart(history: list[HistoryRow], metric: _Metric, label: str) -> _Chart:
@@ -149,13 +168,14 @@ def save_workout_effort(
 ) -> Response:
     require_activity(activity_id)
     back_url = url_for(request, "workout_detail", activity_id=activity_id, _anchor="workout-effort")
-    score = form.get("effort")
-    if score is None or (score and score not in _EFFORT_RIR):
+    try:
+        submitted = _EffortForm.model_validate(form)
+    except ValidationError:
         return render(
             request, "error.html", 400, message="Выбери оценку из списка или «Без оценки».", back_url=back_url,
         )
     if not store.save_effort(
-        activity_id, number, form.get("set_version", ""), _EFFORT_RIR.get(score),
+        activity_id, number, submitted.set_version, _EFFORT_RIR.get(submitted.effort),
     ):
         return render(
             request, "error.html", 409,

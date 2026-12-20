@@ -1,9 +1,11 @@
 from collections.abc import Iterator
 from datetime import date
 from functools import partial
-from json import dumps, loads
+from json import dumps
 from secrets import token_urlsafe
 from typing import NotRequired, TypedDict, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from garmin_train.actions.ports import Schedule, TrainingHistory
 from garmin_train.actions.training import (
@@ -72,28 +74,27 @@ def chat_plan(calendar: Schedule, library: Library, journal: TrainingHistory, to
     return dumps({"today": str(today), "next_workout": next_workout}, ensure_ascii=False)
 
 
+class _JournalArguments(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    date_from: date | None
+    date_to: date | None
+    limit: int = Field(ge=1, le=6)
+    offset: int = Field(ge=0, lt=2**63)
+
+
 def read_chat_journal(journal: TrainingHistory, today: date, arguments: str) -> dict[str, object]:
     error: dict[str, object] = {
         "error": "Use date_from and date_to (YYYY-MM-DD or null), limit (1–6), and offset (0 or next_offset)."
     }
     try:
-        raw_args: object = loads(arguments)
-        if not isinstance(raw_args, dict) or raw_args.keys() != {"date_from", "date_to", "limit", "offset"}:
-            return error
-        args = cast("dict[str, object]", raw_args)
-        start = date.min if args["date_from"] is None else date.fromisoformat(cast(str, args["date_from"]))
-        end = today if args["date_to"] is None else date.fromisoformat(cast(str, args["date_to"]))
-    except (TypeError, ValueError):
+        args = _JournalArguments.model_validate_json(arguments)
+    except (ValidationError, UnicodeError):
         return error
-    limit, offset = args["limit"], args["offset"]
-    if (
-        start > end
-        or type(limit) is not int
-        or not 1 <= limit <= 6
-        or type(offset) is not int
-        or not 0 <= offset < 2**63
-    ):
+    start, end = args.date_from or date.min, args.date_to or today
+    if start > end:
         return error
+    limit, offset = args.limit, args.offset
     workouts, has_more = journal.page(start, end, limit=limit, offset=offset)
     report: list[_JournalWorkout] = [
         {

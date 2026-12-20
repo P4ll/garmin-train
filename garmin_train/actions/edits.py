@@ -1,4 +1,4 @@
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Container, Iterable
 from datetime import date
 from pathlib import Path
 from typing import Protocol, cast
@@ -8,10 +8,8 @@ from garmin_train.actions.ports import ActivityEditor, EditJournal
 from garmin_train.domain.activity import (
     ActivityState,
     ExerciseSet,
-    SnapshotRow,
     kg,
     note_set_names,
-    number_or_none,
     recorded_name,
     set_label_key,
     snapshot_values,
@@ -75,30 +73,6 @@ def check_saved(saved: ActivityState, after: ActivityState) -> None:
         raise UpstreamError(error)
 
 
-def validated_set_values(state: ActivityState) -> list[SnapshotRow]:
-    rows = state["sets"]["exerciseSets"]
-    if not isinstance(rows, list):
-        raise ValueError("Invalid workout snapshot")
-    for row in rows:
-        fields: Mapping[str, object] = row
-        if not all(number_or_none(fields.get(field)) for field in ("repetitionCount", "weight")):
-            raise ValueError("Invalid recorded measurements")
-        exercises = row.get("exercises")
-        if exercises is not None and (
-            not isinstance(exercises, list)
-            or any(
-                any(
-                    ex.get(field) is not None and not isinstance(ex[field], str)
-                    for field in ("category", "name")
-                )
-                or not number_or_none(ex.get("probability"))
-                for ex in cast("list[Mapping[str, object]]", exercises)
-            )
-        ):
-            raise ValueError("Invalid recorded exercises")
-    return snapshot_values(state)
-
-
 def _recovery_status(actual: object, before: object, after: object) -> str:
     if actual == before:
         return tr("unchanged")
@@ -118,7 +92,7 @@ def _report_recovery(
     if isinstance(actual, dict):
         try:
             sets = _recovery_status(
-                validated_set_values(actual), validated_set_values(before), validated_set_values(after)
+                snapshot_values(actual), snapshot_values(before), snapshot_values(after)
             )
         except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
             pass

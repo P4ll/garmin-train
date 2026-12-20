@@ -8,17 +8,24 @@ from fastapi.responses import RedirectResponse
 
 from garmin_train.actions import plan
 from garmin_train.errors import ConflictError, InputError
-from garmin_train.handlers.web.common import flash, render, render_error, url_for
+from garmin_train.handlers.web.common import (
+    flash,
+    parse_activity,
+    parse_day,
+    render,
+    render_error,
+    url_for,
+)
 from garmin_train.handlers.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
 from garmin_train.handlers.web.dependencies import CalendarDep, Fields, JournalDep
 
 
 def _date(value: str) -> date:
     try:
-        day = date.fromisoformat(value)
-        if value == day.isoformat() and 2000 <= day.year <= 9998:
+        day = parse_day(value)
+        if value == day.isoformat():
             return day
-    except ValueError:
+    except InputError:
         pass
     raise InputError("Choose a date from 2000 to 9998.")
 
@@ -67,10 +74,7 @@ def move_workout(request: Request, form: Fields, calendar: CalendarDep) -> Respo
 
 def unlink_workout(request: Request, form: Fields, calendar: CalendarDep) -> Response:
     day = _date(form.get("day", ""))
-    try:
-        activity_id = int(form.get("activity", ""))
-    except ValueError:
-        raise InputError("Выбери существующую тренировку Garmin.") from None
+    activity_id = parse_activity(form.get("activity", ""), "Выбери существующую тренировку Garmin.")
     try:
         plan.unlink_activity(calendar, day, activity_id, form.get("version", ""))
     except ConflictError as exc:

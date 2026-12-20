@@ -3,7 +3,8 @@ from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import cast
+
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from garmin_train.domain.activity import valid_activity_id
 from garmin_train.domain.catalog import normalize
@@ -37,21 +38,31 @@ def week_bounds(monday: date) -> tuple[date, date]:
     return monday, monday + timedelta(days=6)
 
 
+class _ScheduleConfig(BaseModel):
+    weekdays: list[str] = Field(default=DEFAULT_DAYS, min_length=1)
+    programs: list[str] = Field(default=DEFAULT_PROGRAMS, min_length=1)
+
+    @field_validator("weekdays")
+    @classmethod
+    def _unique_weekdays(cls, days: list[str]) -> list[str]:
+        if any(day not in WEEKDAYS for day in days) or len(set(days)) != len(days):
+            raise ValueError("Expected unique weekdays.")
+        return days
+
+
 def schedule_defaults(config: Mapping[str, object]) -> tuple[list[int], list[str]]:
-    if unknown := config.keys() - {"weekdays", "programs"}:
+    if unknown := config.keys() - _ScheduleConfig.model_fields.keys():
         raise InputError("Unknown plan.toml fields: {fields}.", fields=", ".join(sorted(unknown)))
-    days = config.get("weekdays", DEFAULT_DAYS)
-    if (
-        not isinstance(days, list)
-        or not days
-        or any(day not in WEEKDAYS for day in days)
-        or len(set(days)) != len(days)
-    ):
-        raise InputError("plan.toml weekdays must be a non-empty list of unique days from mon to sun.")
-    programs = config.get("programs", DEFAULT_PROGRAMS)
-    if not isinstance(programs, list) or not programs:
-        raise InputError("plan.toml programs must be a non-empty list of program references.")
-    return sorted(WEEKDAYS.index(day) for day in cast(list[str], days)), cast(list[str], programs)
+    try:
+        settings = _ScheduleConfig.model_validate(config if isinstance(config, dict) else dict(config), strict=True)
+    except ValidationError as exc:
+        loc = exc.errors(include_input=False)[0]["loc"]
+        if loc[0] == "weekdays":
+            raise InputError("plan.toml weekdays must be a non-empty list of unique days from mon to sun.") from None
+        if len(loc) > 1:
+            raise InputError("A calendar program must be a saved name or a .txt/.toml path.") from None
+        raise InputError("plan.toml programs must be a non-empty list of program references.") from None
+    return sorted(WEEKDAYS.index(day) for day in settings.weekdays), settings.programs
 
 
 def proposed_slots(

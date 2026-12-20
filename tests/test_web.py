@@ -357,6 +357,11 @@ def test_mismatched_txt_program_requires_explicit_assignments(client, recorded_s
     preview = client.get(url)
     assert "Подходы не совпали однозначно" in preview.text
     fields = editor_form(preview)
+    invalid = client.post(url, data=fields | {"exercise-1": "1.0", "exercise-2": "0"})
+    assert invalid.status_code == 400
+    assert "Подход 1" in invalid.text
+    assert not repository.writes
+
     incomplete = client.post(url, data=fields | {"exercise-1": "0"})
     assert incomplete.status_code == 400
     assert "Подход 2" in incomplete.text

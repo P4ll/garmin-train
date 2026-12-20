@@ -1,7 +1,9 @@
 from datetime import date
+from typing import Annotated
 
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import Field, TypeAdapter, ValidationError
 
 from garmin_train.actions.chat import ask_coach
 from garmin_train.errors import ApplicationError, ConflictError, InputError
@@ -16,6 +18,8 @@ from garmin_train.handlers.web.dependencies import (
     StateDep,
     WorkspaceDep,
 )
+
+_MESSAGE: TypeAdapter[str] = TypeAdapter(Annotated[str, Field(min_length=1, max_length=CHAT_MESSAGE_LIMIT)])
 
 
 def chat_history(request: Request, assistant: AssistantDep) -> Response:
@@ -42,12 +46,14 @@ def coach_chat(request: Request, form: Fields, workspace: WorkspaceDep, state: S
     def invalid(error: ApplicationError) -> Response:
         return render(request, "coach_chat.html", error_status(error), **context, error=str(error))
 
-    if not 0 < len(draft) <= CHAT_MESSAGE_LIMIT:
+    try:
+        message = _MESSAGE.validate_python(draft, strict=True)
+    except ValidationError:
         return invalid(InputError("Введи вопрос до {limit} символов.", limit=CHAT_MESSAGE_LIMIT))
     if not state.chat_lock.acquire(blocking=False):
         return invalid(ConflictError("Тренер ещё отвечает в другой вкладке. Повтори после ответа."))
     try:
-        key = ask_coach(workspace, key, chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], draft, date.today())
+        key = ask_coach(workspace, key, chat_messages[-(CHAT_HISTORY_LIMIT - 2) :], message, date.today())
     except ApplicationError as exc:
         return invalid(exc)
     finally:

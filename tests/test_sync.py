@@ -44,6 +44,16 @@ def test_sync_filters_local_dates_and_pages_until_even_a_short_page_is_empty(tmp
     assert Journal(tmp_path).read(15)["sets"][0][3] is None
 
 
+def test_invalid_metadata_skips_only_that_workout(tmp_path):
+    bad = activity(11) | {"activityType": {"typeKey": ["private"]}}
+    api = GarminReads({12: {"exerciseSets": [active_set()]}}, pages={0: [bad, activity(12)], 2: []})
+    report = api.sync(tmp_path)
+    assert report.failures.keys() == {11}
+    assert "private" not in str(report.failures[11])
+    assert api.fetched == [12]
+    assert Journal(tmp_path).read(12)["sets"] == [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
+
+
 def test_sync_preserves_names_only_for_same_set_and_code_and_keeps_unchanged_revision(tmp_path):
     rows = [active_set(index) for index in range(3)]
     api = GarminReads({11: {"exerciseSets": rows}})
@@ -136,11 +146,16 @@ def test_sync_clears_prior_sets_when_no_active_sets_remain(tmp_path, previous_wo
 
 
 @pytest.mark.parametrize(("payload", "error"), [
-    pytest.param({"unexpected": []}, "ValueError:", id="missing-sets"),
-    pytest.param({"activityId": 12, "exerciseSets": [active_set()]}, "ValueError:", id="wrong-workout"),
-    pytest.param({"exerciseSets": [active_set(), active_set()]}, "ValueError:", id="duplicate-set-key"),
+    pytest.param({"exerciseSets": [active_set() | {"duration": True}]}, "Invalid Garmin exercise sets.", id="bool"),
+    pytest.param({"exerciseSets": [active_set() | {"weight": float("nan")}]},
+                 "Invalid Garmin exercise sets.", id="non-finite"),
+    pytest.param({"exerciseSets": [active_set() | {"exercises": [{"probability": "private"}]}]},
+                 "Invalid Garmin exercise sets.", id="nested-probability"),
+    pytest.param({"unexpected": []}, "Invalid Garmin exercise sets.", id="missing-sets"),
+    pytest.param({"activityId": 12, "exerciseSets": [active_set()]}, "Invalid Garmin exercise sets.", id="wrong-workout"),
+    pytest.param({"exerciseSets": [active_set(), active_set()]}, "Invalid Garmin exercise sets.", id="duplicate-set-key"),
     pytest.param({"exerciseSets": [active_set(), active_set(1) | {"weight": "bad"}]},
-                 "ValueError:", id="invalid-second-set"),
+                 "Invalid Garmin exercise sets.", id="invalid-second-set"),
     pytest.param(GarminConnectConnectionError("https://example.com/?token=private"),
                  "GarminConnectConnectionError:", id="connection-error"),
 ])

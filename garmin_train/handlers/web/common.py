@@ -1,10 +1,12 @@
 from datetime import date
 from functools import partial
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote, urlencode
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
+from pydantic import BeforeValidator, Field, TypeAdapter, ValidationError
 
 from garmin_train.actions.plan import valid_activity_id
 from garmin_train.errors import (
@@ -69,11 +71,23 @@ def require_activity(activity_id: int) -> None:
         raise HTTPException(404)
 
 
+_ACTIVITY: TypeAdapter[int] = TypeAdapter(Annotated[int, BeforeValidator(int)])
+_DAY: TypeAdapter[date] = TypeAdapter(
+    Annotated[date, Field(ge=date(2000, 1, 1), le=date(9998, 12, 31)), BeforeValidator(date.fromisoformat)]
+)
+
+
 def parse_day(value: str) -> date:
     try:
-        day = date.fromisoformat(value)
-    except ValueError:
+        return _DAY.validate_python(value, strict=True)
+    except ValidationError as error:
+        if error.errors(include_input=False)[0]["type"] in ("greater_than_equal", "less_than_equal"):
+            raise InputError("Choose a date from 2000 to 9998.") from None
         raise InputError("Enter a valid date.") from None
-    if not 2000 <= day.year <= 9998:
-        raise InputError("Choose a date from 2000 to 9998.")
-    return day
+
+
+def parse_activity(value: str, message: str) -> int:
+    try:
+        return _ACTIVITY.validate_python(value)
+    except ValidationError:
+        raise InputError(message) from None

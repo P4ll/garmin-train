@@ -7,7 +7,9 @@ from functools import cached_property
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Annotated, TypedDict, cast
+
+from pydantic import BeforeValidator, Field, TypeAdapter
 
 from garmin_train.actions.catalog import exercise_option
 from garmin_train.actions.edits import (
@@ -159,6 +161,9 @@ def preview_program(workspace: Workspace, path: Path, before: ActivitySets) -> P
     return ProgramPreview(path.name, name, exercises, assignments, measurements, skipped)
 
 
+_EXERCISE_INDEX: TypeAdapter[int] = TypeAdapter(Annotated[int, BeforeValidator(int), Field(ge=0)])
+
+
 def submit_program(
     before: ActivityState, rows: list[ExerciseSet], program: ProgramPreview, form: Mapping[str, str]
 ) -> tuple[ActivityState, list[str]]:
@@ -166,11 +171,11 @@ def submit_program(
     for number, (index, default) in enumerate(program.assignments.items(), 1):
         raw = form.get(f"exercise-{number}", _display(default))
         try:
-            choice = int(raw) if raw else None
-            if choice is not None and not 0 <= choice <= len(program.exercises):
+            choice = _EXERCISE_INDEX.validate_python(raw) if raw else None
+            if choice is not None and choice > len(program.exercises):
                 raise ValueError
-        except ValueError as exc:
-            raise ValueError(f"Подход {number}: выбери упражнение из программы.") from exc
+        except ValueError:
+            raise InvalidEdit(f"Подход {number}: выбери упражнение из программы.") from None
         assignments[index] = choice
     return apply_program(before, rows, assignments, program.exercises)
 

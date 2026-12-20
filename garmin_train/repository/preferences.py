@@ -1,26 +1,28 @@
 from pathlib import Path
-from typing import cast
+
+from pydantic import TypeAdapter
 
 from garmin_train.domain.preferences import Preferences, SyncStatus
 from garmin_train.repository import files
 
+_PREFERENCES: TypeAdapter[Preferences] = TypeAdapter(Preferences)
+_SYNC_STATUS: TypeAdapter[SyncStatus] = TypeAdapter(SyncStatus)
+
 
 def preferences(root: Path) -> Preferences:
-    path = root / "preferences.json"
-    return cast(Preferences, files.read_json(path)) if path.is_file() else {}
+    return files.read_settings(root / "preferences.json", _PREFERENCES, Preferences())
 
 
 def sync_status(root: Path) -> SyncStatus:
-    path = root / "sync-status.json"
-    return cast(SyncStatus, files.read_json(path)) if path.is_file() else {}
+    return files.read_settings(root / "sync-status.json", _SYNC_STATUS, SyncStatus())
 
 
 def save_preferences(root: Path, options: Preferences) -> None:
-    files.write_json(root / "preferences.json", options)
+    files.write_json(root / "preferences.json", files.validate_settings(_PREFERENCES, options))
 
 
 def save_sync_status(root: Path, status: SyncStatus) -> None:
-    files.write_json(root / "sync-status.json", status)
+    files.write_json(root / "sync-status.json", files.validate_settings(_SYNC_STATUS, status))
 
 
 def clear_sync_status(root: Path) -> None:
