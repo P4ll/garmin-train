@@ -4,8 +4,8 @@ import io
 import pytest
 from garminconnect.exercises import EXERCISES
 
-from garmin_train.repository import files
-from garmin_train.services.program_format import parse_text_program
+from garmin_train.repository.filesystem import files
+from garmin_train.services.programs.program_format import parse_text_program
 
 
 def _catalog_tsv(run_cli, *args):

@@ -30,9 +30,9 @@ from garmin_train.handlers.web.dependencies import (
     WebState,
     WorkspaceDep,
 )
-from garmin_train.services import calendar as planning
-from garmin_train.services.calendar import schedule_choices
 from garmin_train.services.constants.calendar import WEEKDAYS
+from garmin_train.services.planning import calendar as planning
+from garmin_train.services.planning.calendar import schedule_choices
 from garmin_train.services.workspace import GarminAccess
 
 

@@ -27,7 +27,12 @@ from garmin_train.handlers.web.constants.programs import MAX_EXERCISES, MAX_SETS
 from garmin_train.handlers.web.dependencies import Fields, JournalDep, LibraryDep
 from garmin_train.i18n import tr
 from garmin_train.models.program import DraftRow
-from garmin_train.services.programs import Library, draft, journal_draft, summaries
+from garmin_train.services.programs.programs import (
+    Library,
+    draft,
+    journal_draft,
+    summaries,
+)
 
 _Cell = Annotated[str, Field(max_length=40)]
 

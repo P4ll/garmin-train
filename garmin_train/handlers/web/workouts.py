@@ -28,9 +28,9 @@ from garmin_train.handlers.web.dependencies import (
 )
 from garmin_train.models.calendar import week_start
 from garmin_train.models.editor import RenamePreview
-from garmin_train.services import editor, rename
-from garmin_train.services.catalog import suggestions
-from garmin_train.services.restore import restore
+from garmin_train.services.programs.catalog import suggestions
+from garmin_train.services.workouts import editor, rename
+from garmin_train.services.workouts.restore import restore
 from garmin_train.services.workspace import Workspace
 
 

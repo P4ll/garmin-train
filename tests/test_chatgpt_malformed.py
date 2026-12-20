@@ -8,7 +8,7 @@ from openai_helpers import MODELS, RESPONSES, TOKEN, frame, journal_call, tokens
 
 from garmin_train.errors import AuthenticationError, StorageError, UpstreamError
 from garmin_train.repository import chatgpt
-from garmin_train.repository.journal import Journal
+from garmin_train.repository.sqlite.journal import Journal
 from garmin_train.services.chat import read_chat_journal
 
 PRIVATE = "private-response-value"

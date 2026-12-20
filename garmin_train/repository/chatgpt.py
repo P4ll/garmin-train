@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from garmin_train.errors import AuthenticationError, StorageError, UpstreamError
 from garmin_train.i18n import terminal_text
 from garmin_train.repository.constants import chatgpt as config
-from garmin_train.repository.files import file_lock, write_json
+from garmin_train.repository.filesystem.files import file_lock, write_json
 
 if TYPE_CHECKING:
     from requests._types import JsonType

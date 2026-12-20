@@ -17,7 +17,7 @@ from garmin_train.handlers.web.common import (
 )
 from garmin_train.handlers.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
 from garmin_train.handlers.web.dependencies import CalendarDep, Fields, JournalDep
-from garmin_train.services import calendar as planning
+from garmin_train.services.planning import calendar as planning
 
 
 def _date(value: str) -> date:

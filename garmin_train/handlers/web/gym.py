@@ -22,7 +22,7 @@ from garmin_train.handlers.web.dependencies import (
     JournalDep,
     LibraryDep,
 )
-from garmin_train.services.training import gym_workout, send_to_watch
+from garmin_train.services.training.training import gym_workout, send_to_watch
 
 
 class _SendForm(BaseModel):

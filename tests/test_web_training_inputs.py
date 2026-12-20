@@ -4,7 +4,7 @@ import pytest
 from web_helpers import field
 
 from garmin_train.models.calendar import week_start
-from garmin_train.services import calendar as planning
+from garmin_train.services.planning import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 

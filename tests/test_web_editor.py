@@ -3,9 +3,9 @@ from datetime import date
 import pytest
 
 from garmin_train.bootstrap import build_workspace
-from garmin_train.repository import files
-from garmin_train.repository.journal import Journal
-from garmin_train.services.editor import (
+from garmin_train.repository.filesystem import files
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.workouts.editor import (
     preview_program,
     remember_corrections,
     review_context,

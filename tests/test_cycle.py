@@ -5,8 +5,8 @@ from web_helpers import field, make_client
 
 from garmin_train.models.calendar import week_start
 from garmin_train.models.coach import CoachPlan
-from garmin_train.repository.cycle import load_plan, save_plan
-from garmin_train.services.calendar import save_week
+from garmin_train.repository.sqlite.cycle import load_plan, save_plan
+from garmin_train.services.planning.calendar import save_week
 
 
 @pytest.mark.parametrize(

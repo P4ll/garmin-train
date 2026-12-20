@@ -7,8 +7,8 @@ import pytest
 from web_helpers import field, make_client, submit
 
 from garmin_train.models.calendar import week_start
-from garmin_train.repository.garmin import GarminRepository
-from garmin_train.services import calendar as planning
+from garmin_train.repository.garmin.garmin import GarminRepository
+from garmin_train.services.planning import calendar as planning
 
 
 @pytest.fixture

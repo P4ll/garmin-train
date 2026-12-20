@@ -3,7 +3,7 @@ from json import dumps
 
 import pytest
 
-from garmin_train.repository.journal import Journal
+from garmin_train.repository.sqlite.journal import Journal
 from garmin_train.services.chat import read_chat_journal
 
 TODAY = date(2026, 12, 2)

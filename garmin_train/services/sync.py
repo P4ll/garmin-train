@@ -23,9 +23,9 @@ from garmin_train.models.activity import (
 )
 from garmin_train.models.sync import SyncReport, SyncResult
 from garmin_train.models.workout import StoredLabelKey, WorkoutLog, WorkoutSet
-from garmin_train.services.catalog import format_code
 from garmin_train.services.ports import ActivityHistory, WorkoutStore
-from garmin_train.services.workouts import (
+from garmin_train.services.programs.catalog import format_code
+from garmin_train.services.workouts.workouts import (
     kg,
     note_set_names,
     recorded_name,

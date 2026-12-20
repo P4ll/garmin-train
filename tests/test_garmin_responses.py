@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from garmin_train.errors import UpstreamError
-from garmin_train.repository.garmin import GarminRepository
+from garmin_train.repository.garmin.garmin import GarminRepository
 
 
 def test_measurement_edit_round_trips_garmin_extensions_without_inserting_defaults():

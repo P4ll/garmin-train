@@ -6,8 +6,8 @@ import click
 from garmin_train.errors import InputError
 from garmin_train.i18n import language, terminal_text, tr
 from garmin_train.models.calendar import Slot, week_start
-from garmin_train.services import calendar as planning
-from garmin_train.services.training import Prescription, prescription
+from garmin_train.services.planning import calendar as planning
+from garmin_train.services.training.training import Prescription, prescription
 from garmin_train.services.workspace import Workspace
 
 

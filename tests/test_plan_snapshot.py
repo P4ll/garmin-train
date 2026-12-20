@@ -8,7 +8,7 @@ import pytest
 from garmin_train.bootstrap import build_workspace
 from garmin_train.models.calendar import Slot, week_start
 from garmin_train.models.exercise import Exercise
-from garmin_train.services import calendar as planning
+from garmin_train.services.planning import calendar as planning
 from garmin_train.services.ports import Schedule
 
 MONDAY = date(2026, 12, 7)

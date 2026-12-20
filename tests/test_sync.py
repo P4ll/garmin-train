@@ -7,7 +7,7 @@ from garminconnect import (
 from requests import HTTPError, Response
 
 from garmin_train.models.sync import SyncReport
-from garmin_train.repository.journal import Journal
+from garmin_train.repository.sqlite.journal import Journal
 from garmin_train.services.sync import sync
 
 

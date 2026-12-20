@@ -7,9 +7,9 @@ import pytest
 from garmin_helpers import GarminReads
 from web_helpers import field
 
-from garmin_train.repository import files
-from garmin_train.repository.journal import Journal
-from garmin_train.services import calendar as planning
+from garmin_train.repository.filesystem import files
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.planning import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 

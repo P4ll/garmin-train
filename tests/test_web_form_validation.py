@@ -7,7 +7,7 @@ from web_helpers import field, submit
 
 from garmin_train.handlers.web.constants.chat import CHAT_MESSAGE_LIMIT
 from garmin_train.models.calendar import week_start
-from garmin_train.services import calendar as planning
+from garmin_train.services.planning import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
@@ -41,7 +41,7 @@ def test_schedule_preserves_repeated_values_and_rejects_empty_selection(client, 
 def test_garmin_validation_does_not_display_credentials_or_submit_blank_mfa(client, monkeypatch):
     api = Mock()
     api.client.login.return_value = ("needs_mfa", {"challenge": "private-state"})
-    monkeypatch.setattr("garmin_train.repository.garmin.Garmin", lambda: api)
+    monkeypatch.setattr("garmin_train.repository.garmin.garmin.Garmin", lambda: api)
     rejected = submit(client, "/settings/garmin", email=" ", password="private-password")
     assert rejected.status_code == 400
     assert "Введи почту и пароль Garmin." in rejected.text

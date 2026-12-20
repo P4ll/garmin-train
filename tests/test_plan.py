@@ -5,8 +5,8 @@ import pytest
 from garmin_train.bootstrap import build_workspace
 from garmin_train.errors import ConflictError
 from garmin_train.models.calendar import Slot, week_start, week_version
-from garmin_train.repository.journal import Journal
-from garmin_train.services import calendar as planning
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.planning import calendar as planning
 
 MONDAY = date(2026, 12, 7)
 TUESDAY = MONDAY + timedelta(days=1)

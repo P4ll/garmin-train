@@ -6,14 +6,14 @@ import pytest
 from garmin_train.models.calendar import week_start
 from garmin_train.models.coach import CoachPlan
 from garmin_train.models.exercise import Exercise
-from garmin_train.repository import files
-from garmin_train.repository.cycle import save_plan
-from garmin_train.repository.journal import Journal
-from garmin_train.repository.watch import watch_program
-from garmin_train.services.calendar import save_week
+from garmin_train.repository.filesystem import files
+from garmin_train.repository.garmin.watch import watch_program
+from garmin_train.repository.sqlite.cycle import save_plan
+from garmin_train.repository.sqlite.journal import Journal
 from garmin_train.services.chat import chat_plan
-from garmin_train.services.coach import recommend, set_targets
-from garmin_train.services.training import gym_workout
+from garmin_train.services.planning.calendar import save_week
+from garmin_train.services.training.coach import recommend, set_targets
+from garmin_train.services.training.training import gym_workout
 
 TODAY = date(2026, 12, 14)
 LIFT = Exercise("Жим", 2, None)

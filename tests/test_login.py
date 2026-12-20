@@ -4,7 +4,7 @@ from garminconnect import Garmin
 
 import app
 from garmin_train.handlers.cli import workouts
-from garmin_train.repository import garmin
+from garmin_train.repository.garmin import garmin
 
 
 def test_first_login_saves_and_next_launch_reuses_session(tmp_path, monkeypatch, run_cli, capsys):

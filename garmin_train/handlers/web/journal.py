@@ -23,14 +23,14 @@ from garmin_train.handlers.web.dependencies import (
     LibraryDep,
 )
 from garmin_train.models.progress import HistoryRow
-from garmin_train.services.calendar import review_plans_for
-from garmin_train.services.history import (
+from garmin_train.services.planning.calendar import review_plans_for
+from garmin_train.services.training.history import (
     exercise_choices,
     exercise_history,
     recent_exercise_names,
     workout_summaries,
 )
-from garmin_train.services.review import review_workout
+from garmin_train.services.workouts.review import review_workout
 
 type _Metric = Literal["weight", "reps", "volume"]
 

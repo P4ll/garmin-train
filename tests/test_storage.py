@@ -8,8 +8,10 @@ from threading import Barrier
 
 import pytest
 
-from garmin_train.repository import chats, database, files, garmin
-from garmin_train.repository.journal import Journal
+from garmin_train.repository.filesystem import files
+from garmin_train.repository.garmin import garmin
+from garmin_train.repository.sqlite import chats, database
+from garmin_train.repository.sqlite.journal import Journal
 
 
 def _log(activity_id, **changes):

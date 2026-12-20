@@ -7,7 +7,7 @@ from starlette.datastructures import ImmutableMultiDict
 
 from garmin_train.models.preferences import Preferences
 from garmin_train.services.ports import Journal, Schedule
-from garmin_train.services.programs import Library
+from garmin_train.services.programs.programs import Library
 from garmin_train.services.workspace import Assistant, GarminAccess, Settings, Workspace
 
 

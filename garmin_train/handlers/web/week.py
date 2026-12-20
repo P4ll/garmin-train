@@ -25,12 +25,17 @@ from garmin_train.handlers.web.dependencies import (
 )
 from garmin_train.models.calendar import week_start
 from garmin_train.models.program import Exercises
-from garmin_train.services import calendar as planning
-from garmin_train.services import training
-from garmin_train.services.calendar import schedule_programs
-from garmin_train.services.coach import goal_options
-from garmin_train.services.history import highlight_weights, workout_summaries
-from garmin_train.services.week import Week, save_assignments, summarize_week, week_days
+from garmin_train.services.planning import calendar as planning
+from garmin_train.services.planning.calendar import schedule_programs
+from garmin_train.services.planning.week import (
+    Week,
+    save_assignments,
+    summarize_week,
+    week_days,
+)
+from garmin_train.services.training import training
+from garmin_train.services.training.coach import goal_options
+from garmin_train.services.training.history import highlight_weights, workout_summaries
 
 type _Integer = Annotated[int, BeforeValidator(int)]
 type _PositiveKg = Annotated[float, BeforeValidator(float), Field(gt=0, allow_inf_nan=False)]

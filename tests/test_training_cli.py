@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from garmin_train.models.calendar import Slot
-from garmin_train.repository.journal import Journal
+from garmin_train.repository.sqlite.journal import Journal
 
 TODAY = date(2026, 12, 6)
 NEXT_MONDAY = date(2026, 12, 7)

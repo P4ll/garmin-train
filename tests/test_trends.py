@@ -7,8 +7,8 @@ import pytest
 from garmin_train.models.exercise import Exercise
 from garmin_train.models.progress import ExerciseSession
 from garmin_train.models.workout import WorkoutLog
-from garmin_train.repository.files import exercise_catalog
-from garmin_train.services.trends import trend, volume
+from garmin_train.repository.filesystem.files import exercise_catalog
+from garmin_train.services.training.trends import trend, volume
 
 TODAY = date(2026, 12, 14)
 BENCH = Exercise("Bench Press", 2, ("BENCH_PRESS", "BARBELL_BENCH_PRESS"))

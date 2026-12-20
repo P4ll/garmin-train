@@ -8,10 +8,14 @@ from typing import NotRequired, TypedDict, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from garmin_train.errors import ApplicationError, StorageError
-from garmin_train.services.coach import set_targets
 from garmin_train.services.ports import Schedule, TrainingHistory
-from garmin_train.services.programs import Library
-from garmin_train.services.training import Prescription, prescription, upcoming_workout
+from garmin_train.services.programs.programs import Library
+from garmin_train.services.training.coach import set_targets
+from garmin_train.services.training.training import (
+    Prescription,
+    prescription,
+    upcoming_workout,
+)
 from garmin_train.services.workspace import Message, Workspace
 
 

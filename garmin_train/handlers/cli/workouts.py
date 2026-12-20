@@ -15,11 +15,11 @@ from garmin_train.errors import AuthenticationError, InputError
 from garmin_train.handlers.cli import edit, review
 from garmin_train.i18n import terminal_text, tr
 from garmin_train.models.exercise import CatalogRow
-from garmin_train.services.catalog import search_catalog as catalog_search
 from garmin_train.services.export import export
-from garmin_train.services.history import exercise_progress
 from garmin_train.services.ports import Garmin
+from garmin_train.services.programs.catalog import search_catalog as catalog_search
 from garmin_train.services.sync import sync
+from garmin_train.services.training.history import exercise_progress
 from garmin_train.services.workspace import Workspace
 
 

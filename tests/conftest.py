@@ -11,7 +11,7 @@ from web_helpers import make_client
 import app
 from garmin_train.bootstrap import build_workspace
 from garmin_train.repository import chatgpt
-from garmin_train.repository.garmin import GarminRepository
+from garmin_train.repository.garmin.garmin import GarminRepository
 
 
 @pytest.fixture

@@ -14,9 +14,9 @@ from garmin_train.bootstrap import build_workspace
 from garmin_train.handlers.web.dependencies import get_workspace
 from garmin_train.models.calendar import week_start
 from garmin_train.repository.constants.garmin import TOKEN_FILE
-from garmin_train.repository.garmin import GarminRepository
-from garmin_train.repository.journal import Journal
-from garmin_train.services import calendar as planning
+from garmin_train.repository.garmin.garmin import GarminRepository
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.planning import calendar as planning
 
 
 def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path):
@@ -205,7 +205,7 @@ def login_api(monkeypatch):
     api = Mock()
     api.client.di_token = "new-token"
     api.client.dump.side_effect = lambda path: Path(path).write_text(api.client.di_token)
-    monkeypatch.setattr("garmin_train.repository.garmin.Garmin", lambda: api)
+    monkeypatch.setattr("garmin_train.repository.garmin.garmin.Garmin", lambda: api)
     return api
 
 

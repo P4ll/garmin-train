@@ -8,8 +8,8 @@ import pytest
 from web_helpers import field
 
 from garmin_train.models.calendar import Slot, week_start
-from garmin_train.repository.journal import Journal
-from garmin_train.services import calendar as planning
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.planning import calendar as planning
 
 
 def _record(root, day, activity, title):

@@ -9,10 +9,11 @@ import pytest
 from garminconnect import Garmin, GarminConnectConnectionError
 
 from garmin_train.models.exercise import Exercise
-from garmin_train.repository import files, garmin
 from garmin_train.repository.constants import storage
-from garmin_train.repository.journal import Journal
-from garmin_train.services.coach import recommend
+from garmin_train.repository.filesystem import files
+from garmin_train.repository.garmin import garmin
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.training.coach import recommend
 
 ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"

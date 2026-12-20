@@ -29,7 +29,7 @@ def test_cli_localizes_garmin_failure_without_revealing_response(run_cli, tmp_pa
     token.touch()
     sdk = Mock()
     sdk.login.side_effect = GarminConnectConnectionError("https://example.invalid/?token=private\x1b[31m")
-    monkeypatch.setattr("garmin_train.repository.garmin.Garmin", lambda: sdk)
+    monkeypatch.setattr("garmin_train.repository.garmin.garmin.Garmin", lambda: sdk)
 
     code, out, err = run_cli(*args, "activities")
 

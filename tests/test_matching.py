@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from garmin_train.models.activity import SetLabelKey
 from garmin_train.models.exercise import Catalog, Exercise
 from garmin_train.models.workout import WorkoutLog
-from garmin_train.services.matching import align, choose
+from garmin_train.services.planning.matching import align, choose
 
 BARBELL = ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
 DUMBBELL = ("BENCH_PRESS", "DUMBBELL_BENCH_PRESS")

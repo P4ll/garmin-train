@@ -1,21 +1,15 @@
 from functools import partial
 from pathlib import Path
 
-from garmin_train.repository import (
-    chatgpt,
-    chats,
-    database,
-    editor,
-    files,
-    preferences,
-    programs,
-)
-from garmin_train.repository.calendar import Calendar
-from garmin_train.repository.garmin import ExpiredSessionError, GarminRepository
-from garmin_train.repository.journal import Journal
-from garmin_train.repository.watch import WatchUploads, watch_program
-from garmin_train.services.program_format import format_toml
-from garmin_train.services.programs import Library
+from garmin_train.repository import chatgpt
+from garmin_train.repository.filesystem import files, preferences, programs
+from garmin_train.repository.garmin.garmin import ExpiredSessionError, GarminRepository
+from garmin_train.repository.garmin.watch import WatchUploads, watch_program
+from garmin_train.repository.sqlite import chats, database, editor
+from garmin_train.repository.sqlite.calendar import Calendar
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.programs.program_format import format_toml
+from garmin_train.services.programs.programs import Library
 from garmin_train.services.workspace import Assistant, GarminAccess, Settings, Workspace
 
 SERVICE_ERRORS = Journal.errors + GarminRepository.errors

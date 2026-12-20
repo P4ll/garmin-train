@@ -8,9 +8,9 @@ from html import unescape
 import pytest
 from web_helpers import field
 
-from garmin_train.repository import files
-from garmin_train.repository.journal import Journal
-from garmin_train.repository.programs import user_programs
+from garmin_train.repository.filesystem import files
+from garmin_train.repository.filesystem.programs import user_programs
+from garmin_train.repository.sqlite.journal import Journal
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 

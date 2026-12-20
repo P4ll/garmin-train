@@ -4,8 +4,8 @@ import pytest
 from garmin_helpers import GarminReads
 from web_helpers import field, submit
 
-from garmin_train.repository.journal import Journal
-from garmin_train.services import calendar as planning
+from garmin_train.repository.sqlite.journal import Journal
+from garmin_train.services.planning import calendar as planning
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 MONDAY = date(2026, 11, 30)

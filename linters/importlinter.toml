@@ -41,8 +41,8 @@ allowed_imports = [
     "garmin_train.api -> garmin_train.services.workspace",
     "garmin_train.api.** -> garmin_train.services.workspace",
     "garmin_train.bootstrap -> garmin_train.services.workspace",
-    "garmin_train.bootstrap -> garmin_train.services.programs",
-    "garmin_train.bootstrap -> garmin_train.services.program_format",
+    "garmin_train.bootstrap -> garmin_train.services.programs.programs",
+    "garmin_train.bootstrap -> garmin_train.services.programs.program_format",
 ]
 
 [[contracts]]

@@ -9,7 +9,7 @@ from garmin_train.models.preferences import Preferences, SyncStatus
 from garmin_train.models.workout import WorkoutLog
 from garmin_train.services.export import CsvRow
 from garmin_train.services.ports import Garmin, Journal, Schedule, WatchUploads
-from garmin_train.services.programs import Library
+from garmin_train.services.programs.programs import Library
 
 type Message = tuple[str, str]
 
