@@ -19,6 +19,12 @@ from openai_helpers import (
     tokens,
 )
 
+from garmin_train.errors import (
+    AuthenticationError,
+    ConflictError,
+    StorageError,
+    UpstreamError,
+)
 from garmin_train.repository import chatgpt
 
 SUMMARY = "Language: en\n1. Squat | sets: 3 | reps: 8–12 | weight: 52.5 kg | increase by 2.5 kg"
@@ -86,7 +92,7 @@ def test_register_then_reauthorize_same_account(tmp_path, openai, capsys):
 ])
 def test_reject_callbacks_without_token_exchange(tmp_path, openai, callback, message):
     openai.callbacks.append(callback)
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(AuthenticationError, match=message):
         chatgpt.login(tmp_path)
     assert set(state(tmp_path)) == {"ext_agent_host_id"}
 
@@ -102,7 +108,7 @@ def test_reject_callbacks_without_token_exchange(tmp_path, openai, callback, mes
 def test_unverified_id_does_not_replace_credentials(tmp_path, signed_in, claims, wrong_signature):
     before = state_path(tmp_path).read_bytes()
     signed_in.authorization(claims=claims, wrong_signature=wrong_signature)
-    with pytest.raises(ValueError, match="identity could not be verified"):
+    with pytest.raises(AuthenticationError, match="identity could not be verified"):
         chatgpt.login(tmp_path)
     assert state_path(tmp_path).read_bytes() == before
 
@@ -110,7 +116,7 @@ def test_unverified_id_does_not_replace_credentials(tmp_path, signed_in, claims,
 def test_returning_client_cannot_be_swapped(tmp_path, signed_in):
     before = state_path(tmp_path).read_bytes()
     signed_in.callbacks.append({"client_id": "oaiapp_another"})
-    with pytest.raises(ValueError, match="invalid sign-in callback"):
+    with pytest.raises(AuthenticationError, match="invalid sign-in callback"):
         chatgpt.login(tmp_path)
     assert state_path(tmp_path).read_bytes() == before
 
@@ -118,7 +124,7 @@ def test_returning_client_cannot_be_swapped(tmp_path, signed_in):
 def test_returning_account_cannot_be_swapped(tmp_path, signed_in):
     before = state_path(tmp_path).read_bytes()
     signed_in.authorization(claims={"sub": "another-user"})
-    with pytest.raises(ValueError, match="did not match the saved registration"):
+    with pytest.raises(AuthenticationError, match="did not match the saved registration"):
         chatgpt.login(tmp_path)
     assert state_path(tmp_path).read_bytes() == before
 
@@ -136,12 +142,12 @@ def test_invalid_code_restarts_with_issued_client(tmp_path, openai):
 
 def test_grant_comes_from_token_exchange_and_can_be_enabled(tmp_path, openai):
     openai.authorization(scope="openid profile email")
-    with pytest.raises(ValueError, match="plan usage was not granted"):
+    with pytest.raises(AuthenticationError, match="plan usage was not granted"):
         chatgpt.login(tmp_path)
     registration = state(tmp_path)
     assert registration["subject"] == "user"
     assert registration["refresh_token"] is None
-    with pytest.raises(ValueError, match="plan usage was not granted"):
+    with pytest.raises(AuthenticationError, match="plan usage was not granted"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
     openai.authorization()
     chatgpt.login(tmp_path)
@@ -152,11 +158,11 @@ def test_grant_comes_from_token_exchange_and_can_be_enabled(tmp_path, openai):
 
 def test_reset_allows_switch_from_ineligible_account(tmp_path, openai):
     openai.authorization(scope="openid profile email")
-    with pytest.raises(ValueError, match="plan usage was not granted"):
+    with pytest.raises(AuthenticationError, match="plan usage was not granted"):
         chatgpt.login(tmp_path)
     original = state(tmp_path)
     openai.authorization(claims={"sub": "eligible"})
-    with pytest.raises(ValueError, match="did not match the saved registration") as error:
+    with pytest.raises(AuthenticationError, match="did not match the saved registration") as error:
         chatgpt.login(tmp_path)
     assert str(state_path(tmp_path)) in str(error.value)
     assert state(tmp_path) == original
@@ -174,7 +180,7 @@ def test_refresh_rotates_before_usage_and_sends_only_summary(tmp_path, expired):
     (tmp_path / "private-history").write_text("PRIVATE DO NOT SEND")
 
     def refreshed():
-        with pytest.raises(ValueError, match="Another command is using the ChatGPT session"):
+        with pytest.raises(ConflictError, match="Another command is using the ChatGPT session"):
             chatgpt.login(tmp_path)
         return tokens("new-access", "new-refresh")
 
@@ -209,7 +215,7 @@ def refresh_during_key_outage(root, service, subject):
                        service.keys[0], "RS256", headers={"kid": "key"})
     service.exchange.append(("POST", TOKEN, 200, tokens("new-access", "new-refresh") | {"id_token": token}))
     service.exchange.append(("GET", JWKS, 503, {}))
-    with pytest.raises(ValueError, match="identity could not be verified"):
+    with pytest.raises(UpstreamError, match="identity could not be verified"):
         chatgpt.explain_plan(root, SUMMARY)
     assert state(root)["refresh_token"] == "new-refresh"
 
@@ -226,41 +232,41 @@ def test_rotated_token_can_be_used_once_signing_keys_return(tmp_path, expired):
 def test_rotated_token_for_another_account_stays_blocked_when_keys_return(tmp_path, expired):
     refresh_during_key_outage(tmp_path, expired, "other-user")
     expired.jwks()
-    with pytest.raises(ValueError, match="identity could not be verified"):
+    with pytest.raises(AuthenticationError, match="identity could not be verified"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
 
 
 def test_refresh_with_narrowed_grant_does_not_infer(tmp_path, expired):
     subset = SCOPES.replace(" chatgpt.tokens.use.direct", "")
     expired.exchange.append(("POST", TOKEN, 200, tokens("new-access", "new-refresh") | {"scope": subset}))
-    with pytest.raises(ValueError, match="plan usage was not granted"):
+    with pytest.raises(AuthenticationError, match="plan usage was not granted"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
     rotated = state(tmp_path)
     assert rotated["refresh_token"] == "new-refresh"
     assert rotated["scopes"] == subset.split()
 
 
-def check_refresh_error(root, service, status, message):
+def check_refresh_error(root, service, status, error_type, message):
     payload = {"error": "refresh_token_reused", "error_description": "first-refresh"}
     service.exchange.append(("POST", TOKEN, status, payload))
-    with pytest.raises(ValueError, match=message) as error:
+    with pytest.raises(error_type, match=message) as error:
         chatgpt.explain_plan(root, SUMMARY)
     assert "first-refresh" not in str(error.value)
 
 
 def test_revoked_refresh_clears_secrets_but_keeps_registration(tmp_path, expired):
-    check_refresh_error(tmp_path, expired, 400, "coach-login again")
+    check_refresh_error(tmp_path, expired, 400, AuthenticationError, "coach-login again")
     registration = state(tmp_path)
     assert registration["client_id"] == CLIENT
     assert registration["subject"] == "user"
     assert not {"access_token", "refresh_token", "id_token"} & registration.keys()
-    with pytest.raises(ValueError, match="coach-login again"):
+    with pytest.raises(AuthenticationError, match="coach-login again"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
 
 
 def test_temporary_refresh_failure_preserves_credentials(tmp_path, expired):
     before = state_path(tmp_path).read_bytes()
-    check_refresh_error(tmp_path, expired, 503, "temporarily unavailable")
+    check_refresh_error(tmp_path, expired, 503, UpstreamError, "temporarily unavailable")
     assert state_path(tmp_path).read_bytes() == before
 
 
@@ -276,13 +282,13 @@ def test_temporary_refresh_failure_preserves_credentials(tmp_path, expired):
 ])
 def test_partial_streams_never_return_rationale(tmp_path, signed_in, tail, message):
     signed_in.inference(DELTA + tail)
-    with pytest.raises(ValueError, match=message) as error:
+    with pytest.raises(UpstreamError, match=message) as error:
         chatgpt.explain_plan(tmp_path, SUMMARY)
     assert "prior performance" not in str(error.value)
 
 
 def test_missing_auth_does_not_infer_or_create_credentials(tmp_path, openai):
-    with pytest.raises(ValueError, match="coach-login first"):
+    with pytest.raises(AuthenticationError, match="coach-login first"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
     assert not (tmp_path / "chatgpt").exists()
 
@@ -290,14 +296,14 @@ def test_missing_auth_does_not_infer_or_create_credentials(tmp_path, openai):
 def test_insecure_storage_does_not_infer_or_replace_credentials(tmp_path, signed_in):
     original = state_path(tmp_path).read_bytes()
     state_path(tmp_path).chmod(0o644)
-    with pytest.raises(ValueError, match="owner-only file and directory"):
+    with pytest.raises(StorageError, match="owner-only file and directory"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
     assert state_path(tmp_path).read_bytes() == original
 
 
 def test_api_auth_rejection_requires_sign_in(tmp_path, signed_in):
     signed_in.inference(b"", model_status=401)
-    with pytest.raises(ValueError, match="coach-login again"):
+    with pytest.raises(AuthenticationError, match="coach-login again"):
         chatgpt.explain_plan(tmp_path, SUMMARY)
 
 
@@ -355,7 +361,7 @@ def test_coach_rejects_unavailable_tools_without_reading_journal(tmp_path, signe
     call = journal_call("call_1", name=tool)
     signed_in.inference(frame("response.completed", response={"output": [call]}))
 
-    with pytest.raises(ValueError, match="before providing a complete explanation"):
+    with pytest.raises(UpstreamError, match="before providing a complete explanation"):
         chatgpt.coach_reply(tmp_path, (("user", "Открой журнал"),), journal_read=journal_read)
     assert ("tools" in signed_in.calls[-1]["json"]) == (journal_read is not None)
 
@@ -382,7 +388,7 @@ def test_coach_bounds_journal_reads_and_still_allows_a_final_reply(tmp_path, sig
         return chatgpt.coach_reply(tmp_path, (("user", "Что было в журнале?"),), journal_read=journal_read)
 
     if extra_read:
-        with pytest.raises(ValueError, match="before providing a complete explanation"):
+        with pytest.raises(UpstreamError, match="before providing a complete explanation"):
             reply()
     else:
         assert reply() == "The prior performance supports this increase."

@@ -12,6 +12,7 @@ from garmin_train.domain.coach import recommend
 from garmin_train.domain.programs import Exercise
 from garmin_train.repository import files, garmin
 from garmin_train.repository.constants import storage
+from garmin_train.repository.journal import Journal
 
 ID = 42
 ACTIVITY = f"/activity-service/activity/{ID}"
@@ -134,13 +135,13 @@ class TestWorkflow:
             return list(csv.DictReader(file))
 
     def assert_restore_conflict(self, backup):
-        journal = files.read_workout(self.root, ID)
+        journal = Journal(self.root).read(ID)
         self.transport.writes.clear()
         code, _, err = self.cli("restore", backup, answers="restore\n")
         assert code == 1
         assert "Restoring could overwrite those changes" in err
         assert not self.transport.writes
-        assert files.read_workout(self.root, ID) == journal
+        assert Journal(self.root).read(ID) == journal
 
     def test_edit_browses_catalog_and_saves_only_selected_working_sets(self):
         original = deepcopy(self.transport.rows)
@@ -225,9 +226,9 @@ class TestWorkflow:
             code, _, err = self.cli("sync", day, day)
             assert code == 0, err
         expected_program = "Strength workout" if root != self.root else "Machine day"
-        assert files.read_workout(root, ID)["program"] == expected_program
+        assert Journal(root).read(ID)["program"] == expected_program
 
-        barbell, machine = recommend(list(files.workout_logs(root)), [
+        barbell, machine = recommend(Journal(root).logs(), [
             Exercise("Barbell Back Squat", 5, actual_code),
             Exercise("Hack squat", 5, None),
         ], catalog=files.exercise_catalog(), today=day)
@@ -250,9 +251,9 @@ class TestWorkflow:
         elif change == "identity":
             self.transport.rows[2]["startTime"] = "2026-12-01T21:00:03.0"
         else:
-            prior = files.read_workout(self.root, ID)
+            prior = Journal(self.root).read(ID)
             del prior["label_keys"], prior["revision"]
-            files.save_workout(self.root, ID, prior)
+            Journal(self.root).save(ID, prior)
         code, _, err = self.cli("edit", ID, answers="measure 1 12\nsave\n")
         assert code == 0, err
 
@@ -319,7 +320,7 @@ class TestWorkflow:
         assert "No changes to save." in out
         assert not self.transport.writes
         assert not self.backups()
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
 
     @pytest.mark.parametrize("lang", ["en", "ru"])
     @pytest.mark.parametrize("command", ["edit", "review"])
@@ -357,14 +358,14 @@ class TestWorkflow:
         assert "Set 5: UNKNOWN → Barbell Bench Press; reps 9 → 6, kg 50.0 → —" in out
         assert not self.transport.writes
         assert not self.backups()
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
 
         code, _, err = self.cli(*args, answers="1 0 8 20\nq\n")
         assert code == 0, err
         assert self.transport.rows == original
         assert not self.transport.writes
         assert not self.backups()
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
 
         code, _, err = self.cli(*args, answers="2 1 11 .\nsave\n")
         assert code == 0, err
@@ -414,7 +415,7 @@ class TestWorkflow:
         assert "Set 2: UNKNOWN → Goblet Squat" in out
         assert "Set 4: UNKNOWN → My machine exercise" in out
         assert "Garmin confirmed the update" in out
-        assert files.read_workout(self.root, ID) is not None
+        assert Journal(self.root).read(ID) is not None
         assert (self.root / "training.sqlite3").is_file()
         assert not (storage.PROGRAMS_DIR / "training.sqlite3").exists()
         assert self.transport.writes == [SETS, ACTIVITY]
@@ -445,7 +446,7 @@ class TestWorkflow:
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
         assert self.transport.rows == original
         assert self.transport.description == "My note\n"
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
         assert self.cli("export", "2026-12-02", "2026-12-02", self.root / "restored.csv")[0] == 1
 
     @pytest.mark.parametrize("legacy", [False, True])
@@ -461,16 +462,16 @@ class TestWorkflow:
         code, _, err = self.cli("restore", older, answers="restore\n")
         assert code == 1
         assert "local workout log does not match this backup" in err
-        assert files.read_workout(self.root, ID)["program"] == "Lower B"
+        assert Journal(self.root).read(ID)["program"] == "Lower B"
         assert self.cli("restore", newer, answers="restore\n")[0] == 0
-        assert files.read_workout(self.root, ID)["program"] == "Lower A"
+        assert Journal(self.root).read(ID)["program"] == "Lower A"
         assert not self.transport.writes
 
     @pytest.mark.parametrize("command", ["review", "edit", "restore"])
     def test_save_and_restore_refuse_to_write_while_another_command_holds_the_workout(self, command):
         backup = self.save_review()
         self.transport.writes.clear()
-        journal = files.read_workout(self.root, ID)
+        journal = Journal(self.root).read(ID)
         args, answers = {
             "review": ((ID, "--program", EXAMPLE), "save\n"),
             "edit": ((ID,), "measure 1 11\nsave\n"),
@@ -481,7 +482,7 @@ class TestWorkflow:
         assert code == 1 and "Another command is saving or restoring this workout" in err
         assert not self.transport.writes
         assert self.backups() == {backup}
-        assert files.read_workout(self.root, ID) == journal
+        assert Journal(self.root).read(ID) == journal
         assert self.cli("restore", backup, answers="restore\n")[0] == 0
 
     @pytest.mark.parametrize(("args", "edits"), [
@@ -504,7 +505,7 @@ class TestWorkflow:
         with patch("builtins.input", save_newer_before_confirming):
             code, _, err = self.cli(*args)
         assert code == 1 and "local workout log changed" in err
-        assert files.read_workout(self.root, ID)["program"] == "Lower B"
+        assert Journal(self.root).read(ID)["program"] == "Lower B"
         assert not self.transport.writes
         assert len(self.backups()) == 2
 
@@ -512,7 +513,7 @@ class TestWorkflow:
     def test_restore_rejects_corrupt_backup_without_touching_garmin_or_log(self, damage):
         self.save_review()
         path = self.save_review()
-        journal = files.read_workout(self.root, ID)
+        journal = Journal(self.root).read(ID)
         backup = files.read_json(path)
         if damage == "prior":
             backup["prior"] = []
@@ -528,7 +529,7 @@ class TestWorkflow:
         assert code == 1 and "Invalid workout data in the backup" in err
         assert "Type restore" not in out
         assert not self.transport.writes
-        assert files.read_workout(self.root, ID) == journal
+        assert Journal(self.root).read(ID) == journal
 
     def test_restore_refuses_new_probabilities_on_a_reassigned_set(self):
         backup = self.save_review()
@@ -543,7 +544,7 @@ class TestWorkflow:
         assert code == 0, err
         expected[6]["exercises"][0]["probability"] = 95
         assert self.transport.rows == expected
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
 
     def test_restore_refuses_when_only_the_most_likely_exercise_changed(self):
         self.transport.rows[6]["exercises"] = squat_candidates()
@@ -563,7 +564,7 @@ class TestWorkflow:
         assert r"Lower\x1b body" in out
         assert r"Goblet\t\x9b Squat" in out
         assert not any(control in out for control in ("\x1b", "\x9b", "\t"))
-        journal = files.read_workout(self.root, ID)
+        journal = Journal(self.root).read(ID)
         assert journal["program"] == "Lower\x1b body"
         assert journal["sets"][0][1] == "Goblet\t\x9b Squat"
 
@@ -608,7 +609,7 @@ class TestWorkflow:
         assert code == 1
         assert "did not confirm the changes" in err
         assert self.transport.writes == [SETS, ACTIVITY]
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
         assert len(self.backups()) == 1
 
     def test_partial_write_can_be_restored_but_new_edits_are_not_overwritten(self):
@@ -616,12 +617,12 @@ class TestWorkflow:
         self.transport.fail_note = True
         code, _, err = self.cli("review", ID, "--program", EXAMPLE, answers="save\n")
         assert code == 1
-        assert "Could not save the note" in err
+        assert "Could not save the changes in Garmin" in err
         assert self.transport.rows != original
         assert self.transport.description == "My note\n"
         backup, = self.backups()
         assert self.transport.writes == [SETS, ACTIVITY]
-        assert files.read_workout(self.root, ID) is None
+        assert Journal(self.root).read(ID) is None
         self.transport.description = "New note"
         self.assert_restore_conflict(backup)
         self.transport.description = "My note\n"
@@ -827,7 +828,7 @@ class TestWorkflow:
         code, _, err = self.cli("review", "latest", "--program", "pull", answers="save\n")
         assert code == 0, err
         assert self.transport.writes == [SETS]
-        data = files.read_workout(self.root, ID)
+        data = Journal(self.root).read(ID)
         assert data["program"] == "Pull"
         for row, log in zip(self.transport.rows[::2], data["sets"], strict=True):
             assert row["exercises"][0]["name"] == "WEIGHTED_ROW"

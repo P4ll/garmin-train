@@ -17,6 +17,14 @@ from garmin_train.domain.activity import (
 from garmin_train.domain.catalog import format_code
 from garmin_train.domain.constants.activity import ACTIVE_SET, REST_SET, STRENGTH
 from garmin_train.domain.workout import StoredLabelKey, WorkoutLog, WorkoutSet
+from garmin_train.errors import (
+    ApplicationError,
+    AuthenticationError,
+    ConflictError,
+    InputError,
+    StorageError,
+    UpstreamError,
+)
 from garmin_train.i18n import tr
 
 AUTO_SYNC_INTERVAL_SECONDS = 15 * 60
@@ -27,8 +35,8 @@ class SyncReport:
     total: int = 0
     with_sets: int = 0
     no_sets: int = 0
-    failures: dict[int, str] = field(default_factory=dict)
-    search_error: str | None = None
+    failures: dict[int, ApplicationError] = field(default_factory=dict)
+    search_error: ApplicationError | None = None
 
 
 def _activity_id(item: object) -> int:
@@ -103,9 +111,9 @@ def _active_sets(payload: object, activity_id: int) -> Iterator[tuple[ExerciseSe
         yield recorded, key
 
 
-def _failure(exc: Exception, message: str) -> str:
+def _failure(kind: type[ApplicationError], exc: Exception, message: str) -> ApplicationError:
     # Garmin exceptions can contain signed URLs, response bodies, or credentials.
-    return f"{type(exc).__name__}: {tr(message)}"
+    return kind("{kind}: {reason}", kind=type(exc.__cause__ or exc).__name__, reason=tr(message))
 
 
 def _merge_sets(
@@ -177,13 +185,14 @@ def _record(
     journal: WorkoutStore, repository: ActivityHistory, activity_id: int, metadata: tuple[date, str], report: SyncReport
 ) -> bool:
     report.total += 1
+    request_errors: tuple[type[Exception], ...] = (UpstreamError, *repository.errors)
     try:
         with journal.lock(activity_id):
             payload = repository.read_exercise_sets(activity_id)
             prior = journal.read(activity_id)
             log = _merge_workout_log(repository, activity_id, metadata, payload, prior)
             if log is None:
-                report.failures[activity_id] = tr(
+                report.failures[activity_id] = ConflictError(
                     "The garmin-train note block was edited manually. Fix it in Garmin before saving."
                 )
                 return False
@@ -191,11 +200,18 @@ def _record(
                 prior.pop("revision", None)
             if log != prior:
                 journal.save(activity_id, log)
-    except repository.errors as exc:
-        report.failures[activity_id] = _failure(exc, "Could not fetch Garmin exercise sets or notes.")
+    except AuthenticationError as exc:
+        report.failures[activity_id] = exc
+        return True
+    except request_errors as exc:
+        report.failures[activity_id] = _failure(UpstreamError, exc, "Could not fetch Garmin exercise sets or notes.")
         return repository.is_rate_limit(exc)
-    except (ArithmeticError, KeyError, OSError, TypeError, ValueError) as exc:
-        report.failures[activity_id] = _failure(exc, "Could not record Garmin exercise sets.")
+    except (ConflictError, StorageError) as exc:
+        report.failures[activity_id] = exc
+    except OSError as exc:
+        report.failures[activity_id] = _failure(StorageError, exc, "Could not record Garmin exercise sets.")
+    except (ArithmeticError, KeyError, TypeError, ValueError) as exc:
+        report.failures[activity_id] = _failure(UpstreamError, exc, "Could not record Garmin exercise sets.")
     else:
         if log["sets"]:
             report.with_sets += 1
@@ -211,35 +227,39 @@ def _search_activities(
     search_end = end + timedelta(days=1) if end < date.max else end
     seen: set[int] = set()
     offset = 0
+    request_errors: tuple[type[Exception], ...] = (UpstreamError, ValueError, *repository.errors)
     while True:
         try:
             page = repository.strength_activity_page(start, search_end, offset)
             if not isinstance(page, list):
                 raise ValueError(tr("Invalid Garmin activity page."))
             ids = [_activity_id(item) for item in page]
-        except repository.errors + (ValueError,) as exc:
-            report.search_error = _failure(exc, "Could not search Garmin activities.")
+        except AuthenticationError as exc:
+            report.search_error = exc
+            return
+        except request_errors as exc:
+            report.search_error = _failure(UpstreamError, exc, "Could not search Garmin activities.")
             return
         if not ids:
             return
         offset += len(ids)
         seen.update(ids)
         if len(seen) != offset:
-            report.search_error = tr("Garmin returned duplicate activities while paging.")
+            report.search_error = UpstreamError("Garmin returned duplicate activities while paging.")
             return
         yield from zip(page, ids, strict=True)
 
 
 def sync(journal: WorkoutStore, repository: ActivityHistory, start: date, end: date) -> SyncReport:
     if end < start:
-        raise ValueError(tr("The end date is before the start date."))
+        raise InputError("The end date is before the start date.")
     report = SyncReport()
     for item, activity_id in _search_activities(repository, start, end, report):
         try:
             metadata = _metadata(cast("Mapping[str, object]", item), activity_id, start, end)
         except ValueError as exc:
             report.total += 1
-            report.failures[activity_id] = _failure(exc, "Invalid Garmin activity metadata.")
+            report.failures[activity_id] = _failure(UpstreamError, exc, "Invalid Garmin activity metadata.")
             continue
         if metadata is not None and _record(journal, repository, activity_id, metadata, report):
             break
@@ -249,7 +269,7 @@ def sync(journal: WorkoutStore, repository: ActivityHistory, start: date, end: d
 @dataclass(frozen=True)
 class SyncResult:
     total: int = 0
-    error: str | None = None
+    error: ApplicationError | None = None
 
 
 def sync_with_status(
@@ -267,19 +287,32 @@ def sync_with_status(
         status["attempt"] = now
     try:
         repository = workspace.garmin.connect()
-    except ValueError as exc:
-        result = SyncResult(error=str(exc))
+    except (AuthenticationError, UpstreamError) as exc:
+        result = SyncResult(error=exc)
     else:
         report = sync(workspace.journal, repository, start, end)
         if report.failures or report.search_error:
-            result = SyncResult(error=(
-                f"Синхронизация неполная: в журнале обновлено {report.with_sets + report.no_sets}, "
-                f"ошибок загрузки — {len(report.failures) + bool(report.search_error)}. Повтори позже."
+            errors = (*report.failures.values(), report.search_error)
+            authentication = next((error for error in errors if isinstance(error, AuthenticationError)), None)
+            if authentication:
+                kind: type[ApplicationError] = AuthenticationError
+                next_step = str(authentication)
+            else:
+                kind = next(
+                    kind for kind in (UpstreamError, StorageError, ConflictError)
+                    if any(isinstance(error, kind) for error in errors)
+                )
+                next_step = "Try again later."
+            result = SyncResult(error=kind(
+                "Sync incomplete: {updated} workouts updated, {failed} errors. {next_step}",
+                updated=report.with_sets + report.no_sets,
+                failed=len(report.failures) + bool(report.search_error),
+                next_step=tr(next_step),
             ))
         else:
             result = SyncResult(total=report.total)
     if result.error is not None:
-        status["error"] = result.error
+        status["error"] = str(result.error)
     else:
         status.pop("error", None)
         status["success"] = datetime.now().strftime("%d.%m.%Y в %H:%M")

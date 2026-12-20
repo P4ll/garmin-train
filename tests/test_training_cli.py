@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from garmin_train.domain.plan import Slot
-from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 TODAY = date(2026, 12, 6)
 NEXT_MONDAY = date(2026, 12, 7)
@@ -73,7 +73,7 @@ def test_link_off_day_records_fact_without_shifting_remaining_plans(run_cli, tmp
     wednesday = monday + timedelta(days=2)
     thursday = monday + timedelta(days=3)
     friday = monday + timedelta(days=4)
-    files.save_workout(tmp_path, 44, {"date": thursday.isoformat(), "activity_id": 44, "program": "Ноги",
+    Journal(tmp_path).save(44, {"date": thursday.isoformat(), "activity_id": 44, "program": "Ноги",
                                      "sets": [[1, "Leg Press", 8, 50, 20]]})
     code, _, err = run_cli("plan", "set", f"{wednesday}=legs", f"{friday}=back")
     assert code == 0, err
@@ -88,7 +88,7 @@ def test_link_off_day_records_fact_without_shifting_remaining_plans(run_cli, tmp
 def test_chatgpt_explanation_is_opt_in_and_does_not_receive_activity_records(run_cli, tmp_path, signed_in):
     program = tmp_path / "push.txt"
     program.write_text("# Push\nBench press — 3 sets\n", encoding="utf-8")
-    files.save_workout(tmp_path, 987654321, {"date": TODAY.isoformat(), "activity_id": 987654321,
+    Journal(tmp_path).save(987654321, {"date": TODAY.isoformat(), "activity_id": 987654321,
                                             "program": "Private activity title", "sets": [[1, "Bench press", 8, 50, 20]]})
     signed_in.calls.clear()
     code, local, err = run_cli("coach", "--program", program)
@@ -111,7 +111,7 @@ def test_explicit_program_coach_applies_available_step_to_two_matching_sessions(
     program = tmp_path / "push.txt"
     program.write_text("# Push\nBench press — 3 [garmin=BENCH_PRESS/BARBELL_BENCH_PRESS]\n", encoding="utf-8")
     for activity in (1, 2):
-        files.save_workout(tmp_path, activity, {
+        Journal(tmp_path).save(activity, {
             "date": (TODAY - timedelta(days=activity)).isoformat(),
             "activity_id": activity,
             "program": "Push",

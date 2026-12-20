@@ -5,7 +5,7 @@ include_external_packages = true
 name = "All application layers follow the dependency direction"
 type = "layers"
 containers = ["garmin_train"]
-layers = ["api | bootstrap", "handlers", "actions | repository", "domain", "i18n"]
+layers = ["api | bootstrap", "handlers", "actions | repository", "domain", "errors", "i18n"]
 exhaustive = true
 
 [[contracts]]

@@ -20,11 +20,18 @@ from garmin_train.domain.activity import (
 from garmin_train.domain.catalog import Catalog
 from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.domain.workout import StoredLabelKey, WorkoutLog, WorkoutSet
+from garmin_train.errors import (
+    ApplicationError,
+    AuthenticationError,
+    ConflictError,
+    StorageError,
+    UpstreamError,
+)
 from garmin_train.i18n import terminal_text, tr
 
 
 class SaveReporter(Protocol):
-    def __call__(self, message: str, /, *, error: bool = False) -> None: ...
+    def __call__(self, message: str, /, *, error: bool = False, recovery: Path | None = None) -> None: ...
 
 
 def check_current(latest: ActivityState, before: ActivityState) -> None:
@@ -32,16 +39,28 @@ def check_current(latest: ActivityState, before: ActivityState) -> None:
         latest["sets"]["exerciseSets"] != before["sets"]["exerciseSets"]
         or latest["description"] != before["description"]
     ):
-        raise ValueError(tr("The workout changed during preview. Open it again."))
+        raise ConflictError("The workout changed during preview. Open it again.")
+
+
+def read_edit_activity(repository: ActivityEditor, activity_id: int) -> tuple[str, date, ActivityState]:
+    errors: tuple[type[Exception], ...] = (OSError, *repository.errors)
+    try:
+        return repository.read_activity(activity_id)
+    except errors as exc:
+        raise UpstreamError("Could not read workout sets from Garmin.") from exc
 
 
 def write_changes(
     repository: ActivityEditor, activity_id: int, before: ActivityState, after: ActivityState
 ) -> None:
-    if before["sets"]["exerciseSets"] != after["sets"]["exerciseSets"]:
-        repository.save_sets(activity_id, after["sets"])
-    if before["description"] != after["description"]:
-        repository.save_description(activity_id, after["description"])
+    errors: tuple[type[Exception], ...] = (AuthenticationError, UpstreamError, OSError, *repository.errors)
+    try:
+        if before["sets"]["exerciseSets"] != after["sets"]["exerciseSets"]:
+            repository.save_sets(activity_id, after["sets"])
+        if before["description"] != after["description"]:
+            repository.save_description(activity_id, after["description"])
+    except errors as exc:
+        raise UpstreamError("Could not save the changes in Garmin. Check the activity and the backup.") from exc
 
 
 def check_saved(saved: ActivityState, after: ActivityState) -> None:
@@ -51,9 +70,9 @@ def check_saved(saved: ActivityState, after: ActivityState) -> None:
             snapshot_values(saved) == snapshot_values(after) and saved["description"] == after["description"]
         )
     except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError) as exc:
-        raise ValueError(tr(error)) from exc
+        raise UpstreamError(error) from exc
     if not matches:
-        raise ValueError(tr(error))
+        raise UpstreamError(error)
 
 
 def validated_set_values(state: ActivityState) -> list[SnapshotRow]:
@@ -89,7 +108,6 @@ def _recovery_status(actual: object, before: object, after: object) -> str:
 
 
 def _report_recovery(
-    journal: EditJournal,
     backup: Path,
     actual: ActivityState | None,
     before: ActivityState,
@@ -105,8 +123,7 @@ def _report_recovery(
         except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
             pass
         note = _recovery_status(actual.get("description"), before["description"], after["description"])
-    report(tr("Garmin readback — sets: {sets}; note: {note}.", sets=sets, note=note), error=True)
-    report(tr("Restore with: {command}", command=journal.restore_command(backup)), error=True)
+    report(tr("Garmin readback — sets: {sets}; note: {note}.", sets=sets, note=note), error=True, recovery=backup)
 
 
 def _workout_log(
@@ -152,8 +169,8 @@ def _backup_current(
     before: ActivityState, after: ActivityState, prior: WorkoutLog | None,
 ) -> tuple[str, Path]:
     if journal.read(activity_id) != prior:
-        raise ValueError(tr("The local workout log changed during preview. Open the workout again."))
-    _, _, latest = repository.read_activity(activity_id)
+        raise ConflictError("The local workout log changed during preview. Open the workout again.")
+    _, _, latest = read_edit_activity(repository, activity_id)
     check_current(latest, before)
     revision = uuid4().hex
     return revision, journal.backup(activity_id, before, after, prior, revision)
@@ -175,9 +192,7 @@ def save_update(
     program_from_garmin: bool = False,
     retained_note_only: Container[int] = (),
 ) -> None:
-    errors: tuple[type[BaseException], ...] = (
-        ValueError, OSError, KeyError, KeyboardInterrupt, *journal.errors, *repository.errors,
-    )
+    storage_errors: tuple[type[Exception], ...] = (StorageError, OSError, *journal.errors)
     with journal.lock(activity_id):
         revision, backup = _backup_current(repository, journal, activity_id, before, after, prior)
         report(tr("Backup: {path}", path=terminal_text(backup)))
@@ -186,21 +201,24 @@ def save_update(
         try:
             write_changes(repository, activity_id, before, after)
             writing = False
-            _, _, actual = repository.read_activity(activity_id)
+            _, _, actual = read_edit_activity(repository, activity_id)
             check_saved(actual, after)
             log = _workout_log(
                 activity_id, actual, revision, day, program, names, program_from_garmin, retained_note_only
             )
-            journal.save(activity_id, log)
-            if alias_updates:
-                journal.save_aliases(alias_updates)
-        except errors:
+            try:
+                journal.save(activity_id, log)
+                if alias_updates:
+                    journal.save_aliases(alias_updates)
+            except storage_errors as exc:
+                raise StorageError("Garmin confirmed the changes, but local data could not be saved.") from exc
+        except (ApplicationError, ValueError, KeyError, KeyboardInterrupt):
             if writing:
                 try:
-                    _, _, actual = repository.read_activity(activity_id)
-                except errors:
+                    _, _, actual = read_edit_activity(repository, activity_id)
+                except (ApplicationError, ValueError, KeyError, KeyboardInterrupt):
                     pass
-            _report_recovery(journal, backup, actual, before, after, report)
+            _report_recovery(backup, actual, before, after, report)
             raise
     url = f"https://connect.garmin.com/modern/activity/{activity_id}"
     report(tr("Garmin confirmed the update: {url}", url=url))

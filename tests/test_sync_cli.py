@@ -1,8 +1,8 @@
 from garmin_helpers import GarminReads, activity
 from garminconnect import GarminConnectConnectionError
 
-from garmin_train.repository import files
 from garmin_train.repository.garmin import GarminRepository
+from garmin_train.repository.journal import Journal
 
 
 def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp_path, monkeypatch):
@@ -29,6 +29,6 @@ def test_sync_keeps_successful_workouts_and_reports_partial_failure(run_cli, tmp
     assert "42: ValueError: Не удалось сохранить подходы" in err
     assert "43: GarminConnectConnectionError:" in err
     assert "signed-url-secret" not in out + err
-    assert files.read_workout(tmp_path, 41)["sets"][0][2:4] == [8, 60]
-    assert files.read_workout(tmp_path, 42) is None
-    assert files.read_workout(tmp_path, 43) is None
+    assert Journal(tmp_path).read(41)["sets"][0][2:4] == [8, 60]
+    assert Journal(tmp_path).read(42) is None
+    assert Journal(tmp_path).read(43) is None

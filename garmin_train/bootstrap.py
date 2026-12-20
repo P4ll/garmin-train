@@ -11,7 +11,7 @@ from garmin_train.actions.workspace import (
 from garmin_train.repository import (
     chatgpt,
     chats,
-    cycle,
+    database,
     editor,
     files,
     preferences,
@@ -20,7 +20,7 @@ from garmin_train.repository import (
 from garmin_train.repository.calendar import Calendar
 from garmin_train.repository.garmin import ExpiredSessionError, GarminRepository
 from garmin_train.repository.journal import Journal
-from garmin_train.repository.watch import watch_program
+from garmin_train.repository.watch import WatchUploads, watch_program
 
 SERVICE_ERRORS = Journal.errors + GarminRepository.errors
 
@@ -31,6 +31,7 @@ def _library(root: Path) -> Library:
         builtins=files.program_template_paths,
         personal=partial(programs.user_programs, root),
         source=partial(programs.read_program_source, root),
+        reference=partial(programs.program_reference, root),
         load=partial(programs.load_counted_program, root),
         versioned=lambda path: programs.load_versioned_program(path, root),
         parse=lambda data: programs.parse_program(data, root),
@@ -49,6 +50,7 @@ def _garmin(root: Path) -> GarminAccess:
         begin_login=partial(GarminRepository.begin_login, root),
         finish_login=partial(GarminRepository.finish_login, root),
         watch_program=watch_program,
+        uploads=WatchUploads(root),
     )
 
 
@@ -59,7 +61,7 @@ def _settings(root: Path) -> Settings:
         sync_status=partial(preferences.sync_status, root),
         save_sync_status=partial(preferences.save_sync_status, root),
         clear_sync_status=partial(preferences.clear_sync_status, root),
-        database_backup=partial(files.database_backup, root),
+        database_backup=partial(database.database_backup, root),
     )
 
 
@@ -83,8 +85,6 @@ def build_workspace(root: Path) -> Workspace:
         garmin=_garmin(root),
         settings=_settings(root),
         assistant=_assistant(root),
-        save_plan=partial(cycle.save_plan, root),
-        logs=partial(files.workout_logs, root),
         write_csv=files.write_csv,
         editor_history=lambda prior, title, suggestions: editor.editor_history(root, prior, title, suggestions=suggestions),
         save_corrections=partial(editor.save_corrections, root),

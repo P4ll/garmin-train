@@ -14,16 +14,16 @@ from garmin_train.actions import plan
 from garmin_train.bootstrap import build_workspace
 from garmin_train.domain.plan import week_start
 from garmin_train.handlers.web.dependencies import get_workspace
-from garmin_train.repository import files
 from garmin_train.repository.constants.garmin import TOKEN_FILE
 from garmin_train.repository.garmin import GarminRepository
+from garmin_train.repository.journal import Journal
 
 
 def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path):
     today = date.today()
     for ident in range(1, 8):
         day = today if ident < 7 else today - timedelta(days=7)
-        files.save_workout(tmp_path, ident, {
+        Journal(tmp_path).save(ident, {
             "date": str(day), "activity_id": ident, "program": "<Жим>",
             "sets": [[1, "", 10, 40, 10], [2, "Тяга", None, None, None]],
         })
@@ -35,12 +35,12 @@ def test_home_limits_recent_workouts_but_counts_the_entire_week(client, tmp_path
     assert "Проверить: 2" in home  # Missing exercise and missing reps in separate sets.
 
 
-def test_home_switches_to_review_and_compares_daily_maxima(client, tmp_path, calendar, no_garmin):
+def test_home_switches_to_review_and_compares_daily_maxima(client, tmp_path, calendar, no_garmin, library):
     today = date.today()
-    plan.save_week(calendar, week_start(today), {today: "back"})
+    plan.save_week(calendar, library, week_start(today), {today: "back"})
     assert "Начать тренировку" in client.get("/").text
     for number, age, kg in [(1, 90, 100), (2, 6, 40), (3, 0, 45), (4, 0, 42)]:
-        files.save_workout(tmp_path, number, {
+        Journal(tmp_path).save(number, {
             "date": str(today - timedelta(days=age)), "activity_id": number,
             "program": "Силовая", "sets": [[1, "Тяга для теста", 8, kg, None]],
         })
@@ -53,7 +53,7 @@ def test_home_switches_to_review_and_compares_daily_maxima(client, tmp_path, cal
 
 def test_backup_download_restores_journal_without_garmin_token(client, tmp_path):
     workout = {"date": "2026-11-02", "activity_id": 71, "program": "Жим", "sets": [[1, "Жим", 10, 40, 10]]}
-    files.save_workout(tmp_path, 71, workout)
+    Journal(tmp_path).save(71, workout)
     token = tmp_path / TOKEN_FILE
     token.parent.mkdir()
     token.write_bytes(b"private-garmin-token")
@@ -68,11 +68,11 @@ def test_backup_download_restores_journal_without_garmin_token(client, tmp_path)
     database.write_bytes(response.content)
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("pragma integrity_check").fetchone() == ("ok",)
-    assert files.read_workout(restored, 71) == workout
+    assert Journal(restored).read(71) == workout
 
 
 def test_display_settings_apply_to_other_pages(client, tmp_path):
-    files.save_workout(tmp_path, 71, {
+    Journal(tmp_path).save(71, {
         "date": str(date.today()), "activity_id": 71, "program": "Жим", "sets": [[1, "Жим", 10, 40, 10]],
     })
     response = submit(client, "/settings", theme="dark", pounds="on")
@@ -96,15 +96,15 @@ def test_workspace_override_isolates_settings_and_journal(client, tmp_path):
     assert client.get("/workouts/71").status_code == 404
 
 
-def test_unknown_program_path_cannot_replace_saved_schedule(client, calendar):
+def test_unknown_program_path_cannot_replace_saved_schedule(client, calendar, library):
     response = submit(client, "/settings/schedule", weekday=["wed", "sat"], program=["back", "legs"])
     assert response.status_code == 200
-    saved = plan.calendar_defaults(calendar)
+    saved = plan.calendar_defaults(calendar, library)
     assert saved == ([2, 5], {"back": "Спина", "legs": "Ноги"})
 
     rejected = submit(client, "/settings/schedule", weekday="sun", program="/etc/private.toml")
     assert rejected.status_code == 400
-    assert plan.calendar_defaults(calendar) == saved
+    assert plan.calendar_defaults(calendar, library) == saved
 
 
 @pytest.fixture
@@ -116,7 +116,7 @@ def garmin(monkeypatch):
 
 def _rename_preview(client, tmp_path, garmin, current):
     url = "/workouts/71/rename"
-    files.save_workout(tmp_path, 71, {"date": "2026-12-02", "activity_id": 71, "program": "Зал", "sets": []})
+    Journal(tmp_path).save(71, {"date": "2026-12-02", "activity_id": 71, "program": "Зал", "sets": []})
     garmin.get_activity.return_value = {
         "activityTypeDTO": {"typeKey": "strength_training"}, "activityName": current,
     }
@@ -133,7 +133,7 @@ def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tm
     garmin.get_activity.return_value["activityName"] = "Изменено на часах"
     assert client.post(url, data=data).status_code == 409
     garmin.set_activity_name.assert_not_called()
-    assert files.read_workout(tmp_path, 71)["program"] == "Зал"
+    assert Journal(tmp_path).read(71)["program"] == "Зал"
 
     def rename(ident, name):
         garmin.get_activity.return_value["activityName"] = name
@@ -144,7 +144,7 @@ def test_garmin_rename_previews_checks_and_verifies_the_same_activity(client, tm
     garmin.set_activity_name.assert_called_once_with("71", "Ноги")
     assert response.status_code == 200 and response.url.path == "/workouts/71"
     assert re.search(r"<h1\b[^>]*>\s*Ноги\s*</h1>", response.text)
-    assert files.read_workout(tmp_path, 71)["program"] == "Ноги"
+    assert Journal(tmp_path).read(71)["program"] == "Ноги"
     assert client.post(url, data=data).status_code == 409
     garmin.set_activity_name.assert_called_once()
 
@@ -160,7 +160,7 @@ def test_unconfirmed_remote_rename_preserves_journal(client, tmp_path, garmin, f
     assert response.status_code == 502
     assert "Запись не подтверждена" in response.text
     assert "private" not in response.text
-    assert files.read_workout(tmp_path, 71)["program"] == "Зал"
+    assert Journal(tmp_path).read(71)["program"] == "Зал"
 
 
 def test_automatic_import_requests_two_weeks_and_throttles_repeated_visits(client, tmp_path, garmin):
@@ -194,6 +194,7 @@ def test_manual_import_preserves_last_successful_period_on_failure(client, garmi
 
     garmin.search_activities.side_effect = GarminConnectAuthenticationError("private")
     failed = submit(client, "/sync", start="2024-03-01", end="2024-03-02")
+    assert failed.status_code == 401
     assert "Синхронизация неполная" in failed.text
     assert "private" not in failed.text
     assert "29.02.2024 — 29.02.2024" in client.get("/settings").text
@@ -216,7 +217,7 @@ def test_failed_garmin_login_keeps_existing_token_and_hides_secrets(client, tmp_
 
     response = submit(client, "/settings/garmin", email="me@example.org", password="private-password")
 
-    assert response.status_code == 400
+    assert response.status_code == 401
     assert "private" not in response.text
     assert token.read_text() == "previous-token"
 
@@ -240,31 +241,33 @@ def test_mfa_challenge_is_single_use_and_bound_to_one_browser(client, tmp_path, 
 
 @pytest.mark.parametrize(("upload", "message", "pushed"), [
     pytest.param({}, "Загрузка не подтверждена", [], id="missing-workout-id"),
+    pytest.param({"workoutId": 2**63}, "Загрузка не подтверждена", [], id="out-of-range-workout-id"),
     pytest.param({"workoutId": 42}, "Программа 42 создана", [42], id="device-rejected"),
 ])
-def test_gym_never_pushes_an_unconfirmed_workout(client, calendar, garmin, upload, message, pushed):
+def test_gym_never_pushes_an_unconfirmed_workout(client, calendar, garmin, upload, message, pushed, library):
     today = date.today()
-    plan.save_week(calendar, week_start(today), {today: "back"})
+    plan.save_week(calendar, library, week_start(today), {today: "back"})
     garmin.upload_workout.return_value = upload
     garmin.push_workout_to_device.side_effect = GarminConnectAuthenticationError("private")
     version = field(client.get("/gym"), "version")
 
     response = submit(client, "/gym", version=version, confirm="yes")
 
-    assert response.status_code == 400
+    assert response.status_code == 502
     assert message in response.text
     assert "private" not in response.text
+    assert submit(client, "/gym", version=version, confirm="yes").status_code == 409
     garmin.upload_workout.assert_called_once()
     assert [call.args[0] for call in garmin.push_workout_to_device.call_args_list] == pushed
 
 
-def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp_path, calendar, garmin):
+def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp_path, calendar, garmin, library):
     today = date.today()
     path = tmp_path / "plan-a.toml"
     path.write_text('name="</script><script>alert(1)</script>"\n[[exercises]]\nname="Жим"\n'
                     'garmin="BENCH_PRESS/BARBELL_BENCH_PRESS"\nsets=2\nreps=[12,10]\n'
                     'weight_kg=[40,42.5]\nrest_seconds=60\n', encoding="utf-8")
-    plan.save_week(calendar, week_start(today), {today: str(path)})
+    plan.save_week(calendar, library, week_start(today), {today: str(path)})
     garmin.upload_workout.return_value = {"workoutId": 96}
     page = client.get("/gym")
     version = field(page, "version")
@@ -286,6 +289,6 @@ def test_gym_export_escapes_titles_and_sends_only_confirmed_snapshot(client, tmp
     steps = garmin.upload_workout.call_args.args[0]["workoutSegments"][0]["workoutSteps"]
     assert [s["endConditionValue"] for s in steps] == [12, 60, 10]
     assert steps[2]["weightValue"] == 42500
-    assert submit(client, "/gym", version=version, confirm="yes").status_code == 400
+    assert submit(client, "/gym", version=version, confirm="yes").status_code == 409
     garmin.upload_workout.assert_called_once()
     garmin.push_workout_to_device.assert_called_once_with(96)

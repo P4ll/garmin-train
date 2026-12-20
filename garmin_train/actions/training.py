@@ -1,10 +1,10 @@
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
 
 from garmin_train.actions import plan
-from garmin_train.actions.ports import Schedule, TrainingHistory
-from garmin_train.actions.workspace import GarminAccess, Workspace
+from garmin_train.actions.ports import Journal, Schedule, TrainingHistory
+from garmin_train.actions.workspace import GarminAccess, Library
 from garmin_train.domain import coach, trends
 from garmin_train.domain.catalog import Catalog
 from garmin_train.domain.coach import GymBlock, goal_options
@@ -13,6 +13,7 @@ from garmin_train.domain.plan import Slot
 from garmin_train.domain.programs import Exercise
 from garmin_train.domain.progress import exercise_sessions
 from garmin_train.domain.workout import WorkoutLog
+from garmin_train.errors import InputError, UpstreamError
 
 type Exercises = list[Exercise]
 
@@ -39,7 +40,7 @@ class Prescription:
 
 
 def prescription(
-    calendar: Schedule,
+    library: Library,
     journal: TrainingHistory,
     slot: Slot,
     today: date,
@@ -47,7 +48,7 @@ def prescription(
     logs: Sequence[WorkoutLog] | None = None,
     step_overrides: dict[int, float] | None = None,
 ) -> Prescription:
-    title, exercises = calendar.load_program(slot.program)
+    title, exercises = slot.snapshot or library.load(slot.program)
     weights = journal.weight_steps(slot.program)
     steps = {
         number: weights[exercise.name]
@@ -66,45 +67,48 @@ def prescription(
     return Prescription(title, exercises, recommendations, steps, settings)
 
 
-def upcoming_workout(calendar: Schedule, today: date) -> tuple[Slot | None, bool]:
+def upcoming_workout(
+    calendar: Schedule, library: Library, journal: TrainingHistory, today: date
+) -> tuple[Slot | None, bool]:
     upcoming = calendar.next_slot(today)
     if upcoming is not None:
         return upcoming, True
 
-    _, confirmed, slots = plan.calendar_view(calendar, None, today)
-    recorded_today = calendar.workout_summaries(today, today)
+    _, confirmed, slots = plan.calendar_view(calendar, library, None, today)
+    recorded_today = journal.workout_summaries(today, today)
     upcoming = next((slot for slot in slots if slot.day > today or not recorded_today), None)
     return upcoming, confirmed
 
 
 def gym_workout(
-    calendar: Schedule, journal: TrainingHistory, day: date, today: date
+    calendar: Schedule, library: Library, journal: TrainingHistory, day: date, today: date
 ) -> tuple[str, list[GymBlock], bool]:
-    _, confirmed, slots = plan.calendar_view(calendar, day, today)
+    _, confirmed, slots = plan.calendar_view(calendar, library, day, today)
     slot = next((slot for slot in slots if slot.day == day and slot.activity_id is None), None)
     if not slot or day < today:
-        raise ValueError("Нет предстоящей тренировки на эту дату. Выбери день в календаре.")
+        raise InputError("Нет предстоящей тренировки на эту дату. Выбери день в календаре.")
     logs = journal.logs()
-    workout = prescription(calendar, journal, slot, today, logs=logs)
+    workout = prescription(library, journal, slot, today, logs=logs)
     return workout.title, list(_gym_blocks(workout, logs, journal.catalog(), today)), confirmed
 
 
-def send_to_watch(access: GarminAccess, payload: dict[str, object], on_uploaded: Callable[[], None]) -> None:
-    upload_errors: tuple[type[Exception], ...] = (*access.errors, ValueError)
+def send_to_watch(access: GarminAccess, payload: dict[str, object], version: str, retry: str | None) -> None:
+    upload_errors: tuple[type[Exception], ...] = (*access.errors, ValueError, UpstreamError)
     push_errors: tuple[type[Exception], ...] = (*upload_errors, KeyError)
 
     watch = access.connect()
-    try:
-        workout_id = watch.upload_program(payload)
-    except upload_errors:
-        raise ValueError(
-            "Загрузка не подтверждена. Перед повтором проверь библиотеку Garmin Connect."
-        ) from None
-    on_uploaded()  # A failed push must not cause a second upload.
+    with access.uploads.reserve(version, retry) as uploaded:
+        try:
+            workout_id = watch.upload_program(payload)
+        except upload_errors:
+            raise UpstreamError(
+                "Загрузка не подтверждена. Перед повтором проверь библиотеку Garmin Connect."
+            ) from None
+        uploaded(workout_id)  # A failed push must not cause a second upload.
     try:
         watch.push_program(workout_id)
     except push_errors:
-        raise ValueError(
+        raise UpstreamError(
             f"Программа {workout_id} создана, отправка на часы не подтверждена. "
             "Отправь её из библиотеки Garmin Connect."
         ) from None
@@ -149,14 +153,16 @@ def weekly_volume(logs: Sequence[WorkoutLog]) -> float:
     return sum(trends.volume(log)[0] or 0 for log in logs)
 
 
-def planned_exercises(calendar: Schedule, day: date, reference: str, today: date) -> Exercises:
-    _, _, slots = plan.calendar_view(calendar, day, today)
-    if day < today or Slot(day, reference) not in slots:
-        raise ValueError("Эта тренировка больше не запланирована. Открой календарь заново.")
-    return calendar.load_program(reference)[1]
+def planned_exercises(calendar: Schedule, library: Library, day: date, reference: str, today: date) -> Exercises:
+    _, _, slots = plan.calendar_view(calendar, library, day, today)
+    target = Slot(day, reference)
+    slot = next((slot for slot in slots if slot == target), None)
+    if day < today or slot is None:
+        raise InputError("Эта тренировка больше не запланирована. Открой календарь заново.")
+    return (slot.snapshot or library.load(reference))[1]
 
 
 def save_goals(
-    workspace: Workspace, reference: str, goals: dict[str, tuple[float, int]], start: date | None, deload: date | None
+    journal: Journal, reference: str, goals: dict[str, tuple[float, int]], start: date | None, deload: date | None
 ) -> None:
-    workspace.save_plan(reference, CoachPlan(goals, start, deload))
+    journal.save_plan(reference, CoachPlan(goals, start, deload))

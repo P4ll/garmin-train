@@ -46,6 +46,7 @@
       <form id="week-form" method="post" action="{{ url_for('save_week') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="week" value="{{ monday }}">
+        <input type="hidden" name="week_version" value="{{ week_version }}">
         {% if not editing %}
           {% for day, slot in by_day.items() %}
             <input type="hidden" name="{{ day }}" value="{{ slot.program }}">
@@ -122,6 +123,7 @@
               <form method="post" action="{{ url_for('link_workout') }}" class="link-form">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <input type="hidden" name="day" value="{{ day }}">
+                <input type="hidden" name="link_version" value="{{ slot.version }}">
                 <div>
                   <label for="activity-{{ day }}">Тренировка из Garmin</label>
                   <select id="activity-{{ day }}" name="activity" required>

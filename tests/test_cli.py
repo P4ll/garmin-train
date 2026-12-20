@@ -4,6 +4,7 @@ import pytest
 
 import app
 from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 
 @pytest.mark.parametrize(("args", "command"), [
@@ -41,7 +42,7 @@ def test_export_reads_project_state_when_launched_from_another_directory(run_cli
     monkeypatch.setattr(app, "__file__", str(project / "app.py"))
     monkeypatch.delenv("GARMIN_TRAIN_HOME", raising=False)
     monkeypatch.chdir(tmp_path)
-    files.save_workout(project / "creds", 42, {
+    Journal(project / "creds").save(42, {
         "date": "2026-12-02", "activity_id": 42, "program": "Legs",
         "sets": [[1, "Squat", 8, 50, 20]],
     })
@@ -60,7 +61,7 @@ def test_export_keeps_spreadsheet_formulas_as_text_without_changing_the_journal(
         "date": "2026-12-02", "activity_id": 42, "program": " =1+1",
         "sets": [[1, "+12", 8, 50, 20], [2, "-2", 6, 55, 20], [3, "@SUM(1,2)", 4, 60, 20]],
     }
-    files.save_workout(tmp_path, 42, workout)
+    Journal(tmp_path).save(42, workout)
     path = tmp_path / "out.csv"
     code, _, err = run_cli("export", "2026-12-02", "2026-12-02", path)
 
@@ -69,15 +70,15 @@ def test_export_keeps_spreadsheet_formulas_as_text_without_changing_the_journal(
         assert [(row["program"], row["exercise"]) for row in csv.DictReader(output)] == [
             ("' =1+1", "'+12"), ("' =1+1", "'-2"), ("' =1+1", "'@SUM(1,2)"),
         ]
-    assert files.read_workout(tmp_path, 42) == workout
+    assert Journal(tmp_path).read(42) == workout
 
 
 def test_failed_export_leaves_no_partial_csv(run_cli, tmp_path):
-    files.save_workout(tmp_path, 41, {
+    Journal(tmp_path).save(41, {
         "date": "2026-12-01", "activity_id": 41, "program": "Legs",
         "sets": [[1, "Squat", 8, 50, 20]],
     })
-    files.save_workout(tmp_path, 42, {
+    Journal(tmp_path).save(42, {
         "date": "2026-12-02", "activity_id": 42, "program": "Legs", "sets": [[1, "Squat"]],
     })
     output_dir = tmp_path / "output"

@@ -9,6 +9,7 @@ import pytest
 from web_helpers import field
 
 from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 from garmin_train.repository.programs import (
     convert_program,
     load_program,
@@ -105,7 +106,8 @@ def test_library_previews_personal_exercises_and_schedules_by_filename(client, t
     program = unescape(selected[1])
     assert program == str(user_programs(tmp_path)[filename])
     saved = client.post("/week", data={
-        "csrf": field(preview, "csrf"), "week": field(preview, "week"), str(day): program,
+        "csrf": field(preview, "csrf"), "week": field(preview, "week"),
+        "week_version": field(preview, "week_version"), str(day): program,
     })
     assert saved.status_code == 303
     assert calendar.scheduled_workouts(day, day) == {day: ("Жим и тяга", False)}
@@ -160,7 +162,7 @@ def test_duplicate_builtin_and_personal_without_conflicting_filenames(client, tm
 
 
 def test_journal_import_uses_contiguous_runs_and_does_not_copy_active_duration_as_rest(client, tmp_path):
-    files.save_workout(tmp_path, 91, {
+    Journal(tmp_path).save(91, {
         "activity_id": 91, "date": "2026-11-03", "program": "Из зала",
         "sets": [[1, _BENCH, 8, 32.5, 19], [2, _BENCH, 7, 30, 20],
                  [3, "Своя разминка", None, 0, None], [4, _BENCH, 6, None, 21]],

@@ -8,6 +8,7 @@ from garmin_train.domain.progress import (
     exercise_sessions,
 )
 from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 DAY = date(2026, 12, 2)
 CODE = ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
@@ -66,8 +67,8 @@ def test_cli_displays_known_volume_without_guessing_missing_weights(run_cli, tmp
         ("Жим лёжа", 7, None, CODE),
         ("Bench press", 10, 30, OTHER_CODE),
     ]) | {"program": "Грудь"}
-    files.save_workout(tmp_path, 1, rec)
-    files.save_workout(tmp_path, 2, workout(2, "2026-12-01", [("Жим лёжа", 10, 70, CODE)]))
+    Journal(tmp_path).save(1, rec)
+    Journal(tmp_path).save(2, workout(2, "2026-12-01", [("Жим лёжа", 10, 70, CODE)]))
 
     code, out, err = run_cli("--lang", "ru", "progress", "/".join(CODE), "--days", 1)
 

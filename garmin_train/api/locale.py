@@ -2,7 +2,8 @@ from collections.abc import Iterable
 
 import click
 
-from garmin_train.i18n import language, tr
+from garmin_train.errors import ApplicationError
+from garmin_train.i18n import language, terminal_text, tr
 
 
 class _HelpFormatter(click.HelpFormatter):
@@ -40,6 +41,10 @@ class LocalizedGroup(click.Group):
 def select_language(ctx: click.Context, _param: click.Parameter, value: str) -> None:
     if not ctx.resilient_parsing:
         language.set(value)
+
+
+def show_application_error(error: ApplicationError) -> None:
+    click.echo(tr("Error: {message}", message=terminal_text(error)), err=True)
 
 
 def show_click_error(exc: click.ClickException) -> None:

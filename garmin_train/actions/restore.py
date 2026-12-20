@@ -6,6 +6,7 @@ from typing import cast
 from garmin_train.actions.edits import (
     check_current,
     check_saved,
+    read_edit_activity,
     validated_set_values,
     write_changes,
 )
@@ -22,7 +23,7 @@ from garmin_train.domain.activity import (
 )
 from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.domain.workout import WorkoutLog
-from garmin_train.i18n import tr
+from garmin_train.errors import ConflictError, InputError, StorageError
 
 
 def _validate_labels(prior: WorkoutLog) -> None:
@@ -81,7 +82,7 @@ def _validate_backup(
     data = cast("Mapping[str, object]", backup)
     activity_id = data.get("activity_id") if isinstance(backup, dict) else None
     if type(activity_id) is not int or activity_id < 1:
-        raise ValueError(tr("Invalid activity ID in the backup."))
+        raise InputError("Invalid activity ID in the backup.")
     try:
         before = cast("ActivityState", data["before"])
         after = cast("ActivityState", data["after"])
@@ -97,7 +98,7 @@ def _validate_backup(
             raise ValueError("Invalid recorded sets")
         _validate_prior(prior, activity_id)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise ValueError(tr("Invalid workout data in the backup.")) from exc
+        raise InputError("Invalid workout data in the backup.") from exc
     return activity_id, before, after, prior, revision, before_values, after_values
 
 
@@ -122,7 +123,7 @@ def _restore_set(row: ExerciseSet, original: ExerciseSet, changed: ExerciseSet, 
         if actual == old:
             continue
         if actual != new:
-            raise ValueError(tr(conflict))
+            raise ConflictError(conflict)
         if restored is row:
             restored = row.copy()
         original_fields: Mapping[str, object] = original
@@ -161,31 +162,38 @@ def restore(
     confirmed_activity_id: int | None = None,
     confirm: Callable[[str, date, int], bool] | None = None,
 ) -> bool:
-    backup = journal.read_backup(backup_path)
+    try:
+        backup = journal.read_backup(backup_path)
+    except ValueError as exc:
+        raise InputError("Invalid workout data in the backup.") from exc
     activity_id, before, after, prior, revision, before_values, after_values = _validate_backup(backup)
     if confirmed_activity_id is not None and activity_id != confirmed_activity_id:
-        raise ValueError(tr("Invalid activity ID in the backup."))
-    title, day, current = repository.read_activity(activity_id)
+        raise InputError("Invalid activity ID in the backup.")
+    title, day, current = read_edit_activity(repository, activity_id)
     conflict = "The workout changed after this update. Restoring could overwrite those changes."
     if snapshot_values(current) not in (before_values, after_values) or current["description"] not in (
         before["description"],
         after["description"],
     ):
-        raise ValueError(tr(conflict))
+        raise ConflictError(conflict)
     restored = _restore_state(current, before, after, conflict)
     log = journal.read(activity_id)
     log_error = "The local workout log does not match this backup. Restoring could overwrite newer changes."
     if log != prior and (revision is None or log is None or log.get("revision") != revision):
-        raise ValueError(tr(log_error))
+        raise ConflictError(log_error)
     if confirmed_activity_id is None and (confirm is None or not confirm(title, day, activity_id)):
         return False
     with journal.lock(activity_id):
         if journal.read(activity_id) != log:
-            raise ValueError(tr(log_error))
-        _, _, latest = repository.read_activity(activity_id)
+            raise ConflictError(log_error)
+        _, _, latest = read_edit_activity(repository, activity_id)
         check_current(latest, current)
         write_changes(repository, activity_id, current, restored)
-        _, _, saved = repository.read_activity(activity_id)
+        _, _, saved = read_edit_activity(repository, activity_id)
         check_saved(saved, restored)
-        journal.save(activity_id, prior)
+        storage_errors: tuple[type[Exception], ...] = (StorageError, OSError, *journal.errors)
+        try:
+            journal.save(activity_id, prior)
+        except storage_errors as exc:
+            raise StorageError("Garmin confirmed the restore, but the local journal could not be updated.") from exc
     return True

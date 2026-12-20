@@ -16,6 +16,7 @@ from garmin_train.domain.catalog import (
 )
 from garmin_train.domain.constants.activity import NOTE_END, NOTE_START
 from garmin_train.domain.constants.programs import SET_COUNT, SET_INDEX, TAGGED_SET
+from garmin_train.errors import InputError
 from garmin_train.i18n import tr
 
 
@@ -80,15 +81,13 @@ def _parse_text_line(line: str, number: int, catalog: Catalog) -> _TextLine:
         if index and (index["group"] or count is None):
             ref = index["group"] or index["single"]
         if not index and not match and re.match(r"^\d+\s", line):
-            raise ValueError(
-                tr("Line {number}: write a single set number as '1.' or add a set count.", number=number)
-            )
+            raise InputError("Line {number}: write a single set number as '1.' or add a set count.", number=number)
         name = line[: match.start()].strip() if match else line
         key, code = normalize(name), None
     if NOTE_START in name or NOTE_END in name or (key is not None and (not key or name.startswith("#"))):
-        raise ValueError(tr("Line {number}: an exercise name is required.", number=number))
+        raise InputError("Line {number}: an exercise name is required.", number=number)
     if count == 0:
-        raise ValueError(tr("Line {number}: the set count must be greater than zero.", number=number))
+        raise InputError("Line {number}: the set count must be greater than zero.", number=number)
     return _TextLine(name, count, code, key, ref)
 
 
@@ -96,9 +95,9 @@ def _numbered_sets(lines: Sequence[_TextLine]) -> list[list[tuple[int, int]]] | 
     if not any(line.ref for line in lines):
         return None
     if any(line.count is not None for line in lines):
-        raise ValueError(tr("Do not mix recorded set numbers with set counts in a TXT program."))
+        raise InputError("Do not mix recorded set numbers with set counts in a TXT program.")
     if not all(line.ref for line in lines):
-        raise ValueError(tr("Specify set numbers on every line of a numbered program."))
+        raise InputError("Specify set numbers on every line of a numbered program.")
 
     numbered = []
     for line in lines:
@@ -108,7 +107,7 @@ def _numbered_sets(lines: Sequence[_TextLine]) -> list[list[tuple[int, int]]] | 
             bounds = re.split(r"[-–—]", token)
             first, last = int(bounds[0]), int(bounds[-1])
             if len(bounds) > 2 or not 1 <= first <= last:
-                raise ValueError(tr("Invalid set number or range: {token}.", token=token.strip()))
+                raise InputError("Invalid set number or range: {token}.", token=token.strip())
             ranges.append((first, last))
         numbered.append(ranges)
     return numbered
@@ -121,7 +120,7 @@ def parse_text_program(
     if lines and re.match(r"^#+\s", lines[0]):
         title = lines.pop(0).lstrip("#").strip()
     if not lines:
-        raise ValueError(tr("The program is empty. Enter one exercise per line."))
+        raise InputError("The program is empty. Enter one exercise per line.")
 
     parsed = [_parse_text_line(line, number, catalog) for number, line in enumerate(lines, 1)]
     numbered = _numbered_sets(parsed)
@@ -135,7 +134,7 @@ def parse_text_program(
 
 def require_set_counts(exercises: Iterable[Exercise]) -> None:
     if any(exercise.count is None or exercise.count < 1 for exercise in exercises):
-        raise ValueError(tr("The coach needs a program with fixed set counts."))
+        raise InputError("The coach needs a program with fixed set counts.")
 
 
 def _planned_measurements(
@@ -146,9 +145,7 @@ def _planned_measurements(
         return None
     for field, values in (("reps", reps), ("weight_kg", weights)):
         if values is not None and (not isinstance(values, list) or len(values) != count):
-            raise ValueError(
-                tr("{exercise}: {field} must contain one value per set.", exercise=exercise, field=field)
-            )
+            raise InputError("{exercise}: {field} must contain one value per set.", exercise=exercise, field=field)
     rep_values = cast(list[object] | None, reps)
     weight_values = cast(list[object] | None, weights)
     changes = []
@@ -157,14 +154,12 @@ def _planned_measurements(
         weight = weight_values[index] if weight_values is not None else "."
         try:
             if type(rep) is not int and rep not in (".", "-"):
-                raise ValueError(tr("Reps must be an integer."))
+                raise InputError("Reps must be an integer.")
             if type(weight) not in (int, float, Decimal) and weight not in (".", "-"):
-                raise ValueError(tr("Weight must be a number in kg."))
+                raise InputError("Weight must be a number in kg.")
             changes.append(parse_measurements((str(rep), str(weight))))
         except (ValueError, ArithmeticError) as exc:
-            raise ValueError(
-                tr("{exercise}, set {number}: {error}", exercise=exercise, number=index + 1, error=exc)
-            ) from exc
+            raise InputError("{exercise}, set {number}: {error}", exercise=exercise, number=index + 1, error=exc) from exc
     return tuple(changes) if any(changes) else None
 
 
@@ -177,18 +172,18 @@ def _toml_exercise(entry: Mapping[str, object], number: int, catalog: Catalog) -
         or NOTE_START in label
         or NOTE_END in label
     ):
-        raise ValueError(tr("Exercise {number}: name must be a non-empty single line.", number=number))
+        raise InputError("Exercise {number}: name must be a non-empty single line.", number=number)
     if type(count) is not int or count < 1:
-        raise ValueError(tr("Exercise {number}: sets must be a positive integer.", number=number))
+        raise InputError("Exercise {number}: sets must be a positive integer.", number=number)
     exercise = tr("Exercise {number}", number=number)
     rest = entry.get("rest_seconds")
     if rest is not None and (type(rest) is not int or rest < 0):
-        raise ValueError(tr("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise))
+        raise InputError("{exercise}: rest_seconds must be a non-negative integer.", exercise=exercise)
 
     code = parse_code(raw, exercise, catalog) if raw not in (None, "-") else None
     if label is None:
         if code is None:
-            raise ValueError(tr("{exercise}: specify name or a Garmin code.", exercise=exercise))
+            raise InputError("{exercise}: specify name or a Garmin code.", exercise=exercise)
         identifier = format_code(code)
         label = catalog[identifier]["garmin_en"] or identifier
     label = label.strip()
@@ -200,20 +195,18 @@ def _toml_exercise(entry: Mapping[str, object], number: int, catalog: Catalog) -
 def parse_toml_program(data: Mapping[str, object], catalog: Catalog) -> tuple[str, list[Exercise], dict[int, str]]:
     name, entries = data.get("name"), data.get("exercises")
     if not isinstance(name, str) or not name.strip() or not isinstance(entries, list) or not entries:
-        raise ValueError(tr("The program requires a name and at least one [[exercises]] block."))
+        raise InputError("The program requires a name and at least one [[exercises]] block.")
     exercises: list[Exercise] = []
     keys: dict[int, str] = {}
     for number, item in enumerate(cast(list[object], entries), 1):
         if not isinstance(item, dict):
-            raise ValueError(tr("Exercise {number}: an [[exercises]] block is required.", number=number))
+            raise InputError("Exercise {number}: an [[exercises]] block is required.", number=number)
         entry = cast(dict[str, object], item)
         if unknown := entry.keys() - {"name", "sets", "garmin", "reps", "weight_kg", "rest_seconds"}:
-            raise ValueError(
-                tr(
-                    "Exercise {number}: unknown TOML fields: {fields}.",
-                    number=number,
-                    fields=", ".join(sorted(unknown)),
-                )
+            raise InputError(
+                "Exercise {number}: unknown TOML fields: {fields}.",
+                number=number,
+                fields=", ".join(sorted(unknown)),
             )
         exercise, key = _toml_exercise(entry, number, catalog)
         if key:
@@ -243,9 +236,7 @@ def ordered_exercises(exercises: list[Exercise], numbered: SetRanges | None) -> 
     if numbered is None:
         for exercise in exercises:
             if exercise.count is None:
-                raise ValueError(
-                    tr("Add a set count for {exercise!r} before converting to TOML.", exercise=exercise.name)
-                )
+                raise InputError("Add a set count for {exercise!r} before converting to TOML.", exercise=exercise.name)
         return exercises
 
     ordered = []
@@ -254,9 +245,7 @@ def ordered_exercises(exercises: list[Exercise], numbered: SetRanges | None) -> 
         (first, last, index) for index, ranges in enumerate(numbered) for first, last in ranges
     ):
         if first != next_set:
-            raise ValueError(
-                tr("To convert to TOML, set numbers must cover 1 through the last set exactly once.")
-            )
+            raise InputError("To convert to TOML, set numbers must cover 1 through the last set exactly once.")
         count = last - first + 1
         if index == previous:
             previous_count = ordered[-1].count
@@ -298,13 +287,11 @@ def format_toml(name: str, exercises: Iterable[Exercise]) -> str:
 
 def format_text(name: str, exercises: Sequence[Exercise]) -> str:
     if len(name.splitlines()) != 1:
-        raise ValueError(tr("The program name must be a single line for TXT output."))
+        raise InputError("The program name must be a single line for TXT output.")
     if any(exercise.measurements is not None for exercise in exercises):
-        raise ValueError(
-            tr("TXT cannot store per-set reps or weight. Remove those fields in a copy before converting.")
-        )
+        raise InputError("TXT cannot store per-set reps or weight. Remove those fields in a copy before converting.")
     if any(exercise.rest_seconds is not None for exercise in exercises):
-        raise ValueError(tr("TXT cannot store rest_seconds. Remove that field in a copy before converting."))
+        raise InputError("TXT cannot store rest_seconds. Remove that field in a copy before converting.")
     return f"# {name}\n" + "".join(
         f"{exercise.name} — {exercise.count} [garmin={format_code(exercise.code) if exercise.code else '-'}]\n"
         for exercise in exercises

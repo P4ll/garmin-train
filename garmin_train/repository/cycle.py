@@ -1,29 +1,14 @@
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from sqlite3 import Connection
 
 from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.plan import week_start
-from garmin_train.repository.files import training_database
-
-
-@contextmanager
-def _database(root: Path) -> Iterator[Connection]:
-    with training_database(root) as db:
-        db.execute("""create table if not exists coach_plans (
-            program text primary key not null,
-            goals text not null,
-            cycle_start text,
-            deload_week text
-        )""")
-        yield db
+from garmin_train.repository.database import read_transaction, write_transaction
 
 
 def load_plan(root: Path, program: str) -> CoachPlan:
-    with _database(root) as db:
+    with read_transaction(root) as db:
         row = db.execute(
             "select goals, cycle_start, deload_week from coach_plans where program = ?", (program,)
         ).fetchone()
@@ -38,7 +23,7 @@ def load_plan(root: Path, program: str) -> CoachPlan:
 
 
 def save_plan(root: Path, program: str, settings: CoachPlan) -> None:
-    with _database(root) as db:
+    with write_transaction(root) as db:
         db.execute(
             """insert into coach_plans (program, goals, cycle_start, deload_week) values (?, ?, ?, ?)
                on conflict(program) do update set goals=excluded.goals, cycle_start=excluded.cycle_start,

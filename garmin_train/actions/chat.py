@@ -11,8 +11,9 @@ from garmin_train.actions.training import (
     prescription,
     upcoming_workout,
 )
-from garmin_train.actions.workspace import Message, Workspace
+from garmin_train.actions.workspace import Library, Message, Workspace
 from garmin_train.domain.coach import set_targets
+from garmin_train.errors import ApplicationError, StorageError
 
 
 class _PlannedExercise(TypedDict):
@@ -56,14 +57,14 @@ def _planned_exercises(workout: Prescription) -> Iterator[_PlannedExercise]:
         yield item
 
 
-def chat_plan(calendar: Schedule, journal: TrainingHistory, today: date) -> str:
-    upcoming, confirmed = upcoming_workout(calendar, today)
+def chat_plan(calendar: Schedule, library: Library, journal: TrainingHistory, today: date) -> str:
+    upcoming, confirmed = upcoming_workout(calendar, library, journal, today)
     next_workout: _NextWorkout | None = None
     if upcoming:
         next_workout = {"date": str(upcoming.day), "confirmed": confirmed}
         try:
-            workout = prescription(calendar, journal, upcoming, today)
-        except (OSError, ValueError):
+            workout = prescription(library, journal, upcoming, today)
+        except (ApplicationError, OSError, ValueError):
             next_workout["error"] = "Нет доступного расчёта нагрузки."
         else:
             next_workout["program"] = workout.title
@@ -111,9 +112,13 @@ def read_chat_journal(journal: TrainingHistory, today: date, arguments: str) -> 
 def ask_coach(workspace: Workspace, key: str, history: list[Message], draft: str, today: date) -> str:
     reply = workspace.assistant.reply(
         (*history, ("user", draft)),
-        chat_plan(workspace.calendar, workspace.journal, today),
+        chat_plan(workspace.calendar, workspace.library, workspace.journal, today),
         partial(read_chat_journal, workspace.journal, today),
     )
     key = key or token_urlsafe(16)
-    workspace.assistant.save_turn(key, draft, reply)
+    storage_errors: tuple[type[Exception], ...] = (OSError, *workspace.journal.errors)
+    try:
+        workspace.assistant.save_turn(key, draft, reply)
+    except storage_errors as exc:
+        raise StorageError("Could not save the chat locally. Your message was not added to the chat.") from exc
     return key

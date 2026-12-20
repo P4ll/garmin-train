@@ -9,12 +9,13 @@ from web_helpers import field
 
 from garmin_train.actions import plan
 from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
 
 def _save(root, ident, day, title, sets=(), **extra):
-    files.save_workout(root, ident, {
+    Journal(root).save(ident, {
         "date": day, "activity_id": ident, "program": title, "sets": list(sets), **extra,
     })
 
@@ -28,15 +29,15 @@ def _svg(html, metric):
     return ElementTree.fromstring(match.group()) if match else None
 
 
-def test_local_rename_survives_sync_without_changing_sets_or_plan(client, tmp_path, calendar):
+def test_local_rename_survives_sync_without_changing_sets_or_plan(client, tmp_path, calendar, library, journal):
     day = date(2026, 12, 2)
     api = GarminReads({11: {"exerciseSets": [
         {"setType": "ACTIVE", "messageIndex": 0, "repetitionCount": 8, "weight": 45000},
     ]}})
     assert api.sync(tmp_path).with_sets == 1
-    plan.save_week(calendar, date(2026, 11, 30), {day: "back"})
-    plan.link_activity(calendar, day, 11)
-    before = files.read_workout(tmp_path, 11)
+    plan.save_week(calendar, library, date(2026, 11, 30), {day: "back"})
+    plan.link_activity(calendar, journal, day, 11)
+    before = Journal(tmp_path).read(11)
     page = client.get("/workouts/11")
     form = {"target": "journal", "name": "  Спина <вечер>  ", "original": field(page, "original")}
     url = "/workouts/11/rename"
@@ -48,7 +49,7 @@ def test_local_rename_survives_sync_without_changing_sets_or_plan(client, tmp_pa
     assert "Спина <вечер>" not in saved.text
     assert client.post(url, data=form | {"name": "Старая вкладка"}).status_code == 409
     assert api.sync(tmp_path).with_sets == 1
-    after = files.read_workout(tmp_path, 11)
+    after = Journal(tmp_path).read(11)
     assert after["sets"] == before["sets"] and after["program"] == "Спина <вечер>"
     assert _workout_links(client.get("/journal?q=вечер").text) == [11]
     assert calendar.scheduled_workouts(day, day)[day] == ("Спина", True)
@@ -61,7 +62,7 @@ def test_invalid_rename_keeps_title(client, tmp_path, name):
     page = client.get("/workouts/12")
     form = {"csrf": field(page, "csrf"), "target": "journal", "original": "До", "name": name}
     assert client.post("/workouts/12/rename", data=form).status_code == 400
-    assert files.read_workout(tmp_path, 12)["program"] == "До"
+    assert Journal(tmp_path).read(12)["program"] == "До"
 
 
 def test_empty_journal_and_unmatched_search_have_distinct_messages(client, tmp_path):
@@ -94,16 +95,16 @@ def test_journal_pagination_preserves_literal_casefolded_search_and_inclusive_da
     assert "На этой странице нет тренировок" in client.get("/journal", params=filters | {"page": 3}).text
 
 
-def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client, tmp_path, calendar):
+def test_journal_uses_prior_best_outside_filter_and_counts_unmatched_sets(client, tmp_path, calendar, library, journal):
     day = date(2026, 11, 2)
     template = tmp_path / "gym.txt"
     template.write_text("# Зал\nМоя тяга — 1 подход\n", encoding="utf-8")
-    plan.save_week(calendar, day, {day: str(template)})
+    plan.save_week(calendar, library, day, {day: str(template)})
     _save(tmp_path, 10, "2026-11-01", "Раньше", [[1, "Моя тяга", 8, 20, None]])
     _save(tmp_path, 11, str(day), "Зал", [
         [1, "Моя тяга", 7, 25, None], [2, "Другое", 4, 10, None], [3, "UNKNOWN", None, None, 30],
     ])
-    plan.link_activity(calendar, day, 11)
+    plan.link_activity(calendar, journal, day, 11)
     _save(tmp_path, 12, "2026-11-03", "Позже", [[1, "Моя тяга", 10, 50, None]])
 
     page = client.get("/journal?q=Зал").text

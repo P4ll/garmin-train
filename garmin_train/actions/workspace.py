@@ -2,14 +2,15 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from garmin_train.actions.export import CsvRow
-from garmin_train.actions.ports import Garmin, Journal, Schedule
+from garmin_train.actions.ports import Garmin, Journal, Schedule, WatchUploads
 from garmin_train.domain.coach import GymBlock
-from garmin_train.domain.cycle import CoachPlan
 from garmin_train.domain.preferences import Preferences, SyncStatus
 from garmin_train.domain.programs import Exercise
 from garmin_train.domain.workout import WorkoutLog
+from garmin_train.errors import AuthenticationError, UpstreamError
 
 type Program = tuple[str, list[Exercise]]
 type Message = tuple[str, str]
@@ -24,6 +25,7 @@ class GarminAccess:
     sign_in: Callable[[str, str, Callable[[], str]], tuple[Garmin, bool]]
     begin_login: Callable[[str, str], dict[str, object] | None]
     finish_login: Callable[[dict[str, object], str], None]
+    uploads: WatchUploads
     watch_program: Callable[[str, Iterable[GymBlock]], dict[str, object]]
 
     def connect(self) -> Garmin:
@@ -31,15 +33,22 @@ class GarminAccess:
             repository = self.resume()
         except self.expired:
             repository = None
-        except self.errors:
-            raise ValueError("Не удалось подключиться к Garmin. Проверь соединение и повтори.") from None
+        except AuthenticationError:
+            repository = None
+        except self.errors as exc:
+            raise UpstreamError("Could not connect to Garmin. Check your connection and try again.") from exc
         if repository is None:
-            raise ValueError("Войди в Garmin в разделе «Настройки».")
+            raise AuthenticationError("Sign in to Garmin in Settings.")
         return repository
+
+
+class ProgramReference(Protocol):
+    def __call__(self, reference: str, *, from_config: bool = False) -> str: ...
 
 
 @dataclass(frozen=True)
 class Library:
+    reference: ProgramReference
     list_programs: Callable[[], Iterator[str | Path]]
     builtins: Callable[[], dict[str, Path]]
     personal: Callable[[], dict[str, Path]]
@@ -83,8 +92,6 @@ class Workspace:
     garmin: GarminAccess
     settings: Settings
     assistant: Assistant
-    save_plan: Callable[[str, CoachPlan], None]
-    logs: Callable[[], Iterator[WorkoutLog]]
     write_csv: Callable[[Path, Iterable[CsvRow]], None]
     editor_history: Callable[[WorkoutLog, str, bool], tuple[WorkoutLog | None, dict[str, str]]]
     save_corrections: Callable[[Iterable[tuple[str, str]]], None]

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from garmin_train.domain import programs
-from garmin_train.i18n import tr
+from garmin_train.errors import ConflictError, InputError, StorageError
 from garmin_train.repository import files
 from garmin_train.repository.constants import storage
 
@@ -29,6 +29,17 @@ def load_versioned_program(path: Path, root: Path) -> tuple[str, list[programs.E
 def load_program(path: Path, root: Path) -> tuple[str, list[programs.Exercise]]:
     return parse_program(files.read_toml(path), root)
 
+
+def program_reference(root: Path, reference: str, *, from_config: bool = False) -> str:
+    if not isinstance(reference, str) or not reference.strip():
+        raise InputError("A calendar program must be a saved name or a .txt/.toml path.")
+    path = Path(reference)
+    if path.suffix.lower() in (".txt", ".toml"):
+        path = path.expanduser()
+        if not path.is_absolute() and (from_config or not path.is_file()):
+            path = root / path
+        return str(path.absolute())
+    return reference
 
 def read_program_source(root: Path, reference: str) -> str | tuple[str, list[programs.Exercise]]:
     path = Path(reference)
@@ -52,7 +63,7 @@ def load_counted_program(root: Path, reference: str) -> tuple[str, list[programs
         files.exercise_catalog(),
     )
     if numbered is not None:
-        raise ValueError(tr("The coach needs a program with set counts, not recorded set numbers."))
+        raise InputError("The coach needs a program with set counts, not recorded set numbers.")
     programs.require_set_counts(exercises)
     return name, exercises
 
@@ -71,8 +82,13 @@ def convert_program(root: Path, source: Path, destination: Path) -> None:
         case ".toml", ".txt":
             output = programs.format_text(*load_program(source, root))
         case _:
-            raise ValueError(tr("Use a .txt source and .toml destination, or vice versa."))
-    files.write_program(destination, output)
+            raise InputError("Use a .txt source and .toml destination, or vice versa.")
+    try:
+        files.write_program(destination, output)
+    except FileExistsError as exc:
+        raise ConflictError("The destination already exists: {path}", path=destination) from exc
+    except OSError as exc:
+        raise StorageError("Could not save {path}. Check free space and permissions.", path=destination) from exc
 
 
 def _directory(root: Path) -> Path | None:

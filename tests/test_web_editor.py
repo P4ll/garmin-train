@@ -10,6 +10,7 @@ from garmin_train.actions.editor import (
 )
 from garmin_train.bootstrap import build_workspace
 from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 GOBLET = "SQUAT/GOBLET_SQUAT"
 BACK_SQUAT = "SQUAT/BARBELL_BACK_SQUAT"
@@ -76,7 +77,7 @@ def test_review_matches_previous_workout_by_exercise_and_set_order(tmp_path):
     earlier["label_keys"] = [None, [1, None, "SQUAT", "GOBLET_SQUAT"], [2, None, "SQUAT", "GOBLET_SQUAT"]]
     for item in (earlier, log(41, "2025-07-06", "Грудь", [[1, GOBLET, 4, 5]]),
                  log(43, "2025-07-08", "Силовая", [[1, GOBLET, 99, 99]])):
-        files.save_workout(tmp_path, item["activity_id"], item)
+        Journal(tmp_path).save(item["activity_id"], item)
     rows = [active(0, GOBLET, confidence=43), active(1, BENCH), active(2, GOBLET), active(3, reps=None)]
 
     result = review(tmp_path, rows)

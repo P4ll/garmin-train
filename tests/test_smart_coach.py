@@ -103,11 +103,12 @@ def test_cycle_uses_training_date_and_does_not_compound_recovery():
 
 
 @pytest.mark.usefixtures("no_garmin")
-def test_mixed_targets_are_shared_by_week_gym_watch_chat_review_and_cli(tmp_path, calendar, client, run_cli):
+def test_mixed_targets_are_shared_by_week_gym_watch_chat_review_and_cli(tmp_path, calendar, client, run_cli, library):
     day = date.today()
     program = tmp_path / "bench.txt"
     program.write_text("# Верх\nЖим — 2 подхода\n", encoding="utf-8")
-    save_week(calendar, week_start(day), {day: str(program)})
+    save_week(calendar, library, week_start(day), {day: str(program)})
+    program.unlink()  # Every consumer must use the confirmed snapshot, not the current template.
     journal = Journal(tmp_path)
     journal.save_weight_steps(str(program), {LIFT.name: 2.5})
     save_plan(tmp_path, str(program), CoachPlan(goals={LIFT.name: (80, 12)}))
@@ -124,11 +125,11 @@ def test_mixed_targets_are_shared_by_week_gym_watch_chat_review_and_cli(tmp_path
         text = client.get(url).text
         assert "Цель: 80 кг × 12" in text
         assert text.index("62,5 × 8–12") < text.index("55 × 8–12")
-    title, blocks, _ = gym_workout(calendar, journal, day, day)
+    title, blocks, _ = gym_workout(calendar, library, journal, day, day)
     steps = watch_program(title, blocks)["workoutSegments"][0]["workoutSteps"]
     assert [step["weightValue"] for step in steps] == [62500, 55000]
     assert "8–12" in steps[0]["description"]
-    (planned,) = loads(chat_plan(calendar, journal, day))["next_workout"]["exercises"]
+    (planned,) = loads(chat_plan(calendar, library, journal, day))["next_workout"]["exercises"]
     assert planned["targets_reps_kg"] == [[None, 62.5], [None, 55]]
     code, out, err = run_cli("coach")
     assert code == 0, err

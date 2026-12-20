@@ -6,7 +6,14 @@ from fastapi import Depends, HTTPException, Request
 from starlette.datastructures import ImmutableMultiDict
 
 from garmin_train.actions.ports import Journal, Schedule
-from garmin_train.actions.workspace import Preferences, Workspace
+from garmin_train.actions.workspace import (
+    Assistant,
+    GarminAccess,
+    Library,
+    Preferences,
+    Settings,
+    Workspace,
+)
 
 
 class WebState:
@@ -37,8 +44,30 @@ async def get_journal(workspace: WorkspaceDep) -> Journal:
     return workspace.journal
 
 
-def get_preferences(workspace: WorkspaceDep) -> Preferences:
-    return workspace.settings.preferences()
+async def get_library(workspace: WorkspaceDep) -> Library:
+    return workspace.library
+
+
+async def get_garmin(workspace: WorkspaceDep) -> GarminAccess:
+    return workspace.garmin
+
+
+async def get_settings(workspace: WorkspaceDep) -> Settings:
+    return workspace.settings
+
+
+async def get_assistant(workspace: WorkspaceDep) -> Assistant:
+    return workspace.assistant
+
+
+LibraryDep = Annotated[Library, Depends(get_library)]
+GarminDep = Annotated[GarminAccess, Depends(get_garmin)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+AssistantDep = Annotated[Assistant, Depends(get_assistant)]
+
+
+def get_preferences(settings: SettingsDep) -> Preferences:
+    return settings.preferences()
 
 
 async def checked_form(request: Request) -> ImmutableMultiDict[str, str]:

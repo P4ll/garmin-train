@@ -7,7 +7,6 @@ from garminconnect import (
 from requests import HTTPError, Response
 
 from garmin_train.actions.sync import SyncReport, sync
-from garmin_train.repository import files
 from garmin_train.repository.journal import Journal
 
 
@@ -36,35 +35,35 @@ def test_sync_filters_local_dates_and_pages_until_even_a_short_page_is_empty(tmp
         for offset in (0, 4, 5)
     ]
     assert api.fetched == [11, 15]
-    assert files.read_workout(tmp_path, 11) == {
+    assert Journal(tmp_path).read(11) == {
         "date": "2026-12-03", "activity_id": 11, "program": "Strength 11",
         "program_from_garmin": True, "note_only": [],
         "sets": [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]],
         "label_keys": [[0, "2026-12-02T07:00:00", "SQUAT", "GOBLET_SQUAT"]],
     }
-    assert files.read_workout(tmp_path, 15)["sets"][0][3] is None
+    assert Journal(tmp_path).read(15)["sets"][0][3] is None
 
 
 def test_sync_preserves_names_only_for_same_set_and_code_and_keeps_unchanged_revision(tmp_path):
     rows = [active_set(index) for index in range(3)]
     api = GarminReads({11: {"exerciseSets": rows}})
     assert api.sync(tmp_path).with_sets == 1
-    prior = files.read_workout(tmp_path, 11) | {
+    prior = Journal(tmp_path).read(11) | {
         "revision": "backup-revision", "program": "My leg day", "note_only": [1, 2],
     }
     del prior["program_from_garmin"]
     for number, row in enumerate(prior["sets"], 1):
         row[1] = f"My squat {number}"
-    files.save_workout(tmp_path, 11, prior)
+    Journal(tmp_path).save(11, prior)
 
     assert api.sync(tmp_path).with_sets == 1
-    assert files.read_workout(tmp_path, 11) == prior
+    assert Journal(tmp_path).read(11) == prior
 
     rows[0]["repetitionCount"] = 9
     rows[1] = active_set(1, "LEG_PRESS")
     rows[2] = active_set(3)
     assert api.sync(tmp_path).with_sets == 1
-    latest = files.read_workout(tmp_path, 11)
+    latest = Journal(tmp_path).read(11)
     assert latest["program"] == "My leg day"
     assert latest["sets"] == [[1, "My squat 1", 9, 22.5, 28.5], [2, "SQUAT/LEG_PRESS", 8, 22.5, 28.5],
                               [3, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
@@ -76,16 +75,16 @@ def test_sync_refreshes_garmin_titles_without_renaming_reviewed_programs(tmp_pat
     workouts = [activity(11), activity(12)]
     api = GarminReads({11: {"exerciseSets": []}, 12: {"exerciseSets": []}}, pages={0: workouts, 2: []})
     assert api.sync(tmp_path).no_sets == 2
-    reviewed = files.read_workout(tmp_path, 12) | {"program": "My program"}
+    reviewed = Journal(tmp_path).read(12) | {"program": "My program"}
     del reviewed["program_from_garmin"]
-    files.save_workout(tmp_path, 12, reviewed)
+    Journal(tmp_path).save(12, reviewed)
 
     for workout in workouts:
         workout["activityName"] = "Renamed in Garmin"
 
     assert api.sync(tmp_path).no_sets == 2
-    assert files.read_workout(tmp_path, 11)["program"] == "Renamed in Garmin"
-    assert files.read_workout(tmp_path, 12)["program"] == "My program"
+    assert Journal(tmp_path).read(11)["program"] == "Renamed in Garmin"
+    assert Journal(tmp_path).read(12)["program"] == "My program"
 
 
 def test_sync_uses_stable_set_identity_when_note_positions_are_outdated(tmp_path):
@@ -96,12 +95,12 @@ def test_sync_uses_stable_set_identity_when_note_positions_are_outdated(tmp_path
 
     rows.reverse()
     assert api.sync(tmp_path).with_sets == 1
-    latest = files.read_workout(tmp_path, 11)
+    latest = Journal(tmp_path).read(11)
     assert latest["note_only"] == [2]
     assert [row[1] for row in latest["sets"]] == ["SQUAT/GOBLET_SQUAT", "Machine squat"]
 
     assert api.sync(tmp_path).with_sets == 1
-    assert files.read_workout(tmp_path, 11) == latest
+    assert Journal(tmp_path).read(11) == latest
 
 
 @pytest.mark.parametrize(("detail", "diagnostic"), [
@@ -115,16 +114,16 @@ def test_unreadable_notes_do_not_create_unlabelled_history(tmp_path, detail, dia
     api.details[11] = detail
     report = api.sync(tmp_path)
     assert report.failures.keys() == {11}
-    assert diagnostic in report.failures[11]
-    assert "private" not in report.failures[11]
-    assert files.read_workout(tmp_path, 11) is None
+    assert diagnostic in str(report.failures[11])
+    assert "private" not in str(report.failures[11])
+    assert Journal(tmp_path).read(11) is None
 
 
 @pytest.fixture
 def previous_workout(tmp_path):
     prior = {"activity_id": 11, "program": "Existing program", "date": "2026-12-02", "revision": "backup-revision",
              "sets": [[1, "A lift", 10, 5, 12]], "label_keys": [None]}
-    files.save_workout(tmp_path, 11, prior)
+    Journal(tmp_path).save(11, prior)
     return prior
 
 
@@ -132,7 +131,7 @@ def previous_workout(tmp_path):
 def test_sync_clears_prior_sets_when_no_active_sets_remain(tmp_path, previous_workout, rows):
     api = GarminReads({11: {"exerciseSets": rows}})
     assert api.sync(tmp_path) == SyncReport(total=1, no_sets=1)
-    assert files.read_workout(tmp_path, 11) == {"program": "Existing program", "date": "2026-12-02",
+    assert Journal(tmp_path).read(11) == {"program": "Existing program", "date": "2026-12-02",
                                                "activity_id": 11, "sets": [], "label_keys": []}
 
 
@@ -150,11 +149,11 @@ def test_failed_set_read_preserves_prior_and_sync_continues(tmp_path, previous_w
     report = api.sync(tmp_path)
     assert (report.total, report.with_sets, report.no_sets) == (3, 0, 1)
     assert report.failures.keys() == {11, 13}
-    assert report.failures[11].startswith(error)
-    assert "private" not in report.failures[11]
-    assert files.read_workout(tmp_path, 11) == previous_workout
-    assert files.read_workout(tmp_path, 12)["sets"] == []
-    assert files.read_workout(tmp_path, 13) is None
+    assert str(report.failures[11]).startswith(error)
+    assert "private" not in str(report.failures[11])
+    assert Journal(tmp_path).read(11) == previous_workout
+    assert Journal(tmp_path).read(12)["sets"] == []
+    assert Journal(tmp_path).read(13) is None
 
 
 @pytest.mark.parametrize(("second_page", "diagnostic"), [
@@ -167,11 +166,11 @@ def test_partial_search_keeps_only_completed_pages(tmp_path, second_page, diagno
     report = api.sync(tmp_path)
     assert (report.total, report.with_sets, report.no_sets) == (1, 1, 0)
     assert not report.failures
-    assert report.search_error.startswith(diagnostic)
-    assert "private" not in report.search_error
+    assert str(report.search_error).startswith(diagnostic)
+    assert "private" not in str(report.search_error)
     assert api.fetched == [11]
-    assert files.read_workout(tmp_path, 11)["sets"] == [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
-    assert files.read_workout(tmp_path, 12) is None
+    assert Journal(tmp_path).read(11)["sets"] == [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
+    assert Journal(tmp_path).read(12) is None
 
 
 def http_rate_limit():
@@ -190,12 +189,12 @@ def test_rate_limit_stops_set_reads_and_paging(tmp_path, error):
     report = api.sync(tmp_path)
     assert (report.total, report.with_sets, report.no_sets) == (2, 1, 0)
     assert report.failures.keys() == {12}
-    assert "private" not in report.failures[12]
+    assert "private" not in str(report.failures[12])
     assert api.fetched == [11, 12]
     assert len(api.searches) == 1
-    assert files.read_workout(tmp_path, 11)["sets"] == [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
-    assert files.read_workout(tmp_path, 12) is None
-    assert files.read_workout(tmp_path, 13) is None
+    assert Journal(tmp_path).read(11)["sets"] == [[1, "SQUAT/GOBLET_SQUAT", 8, 22.5, 28.5]]
+    assert Journal(tmp_path).read(12) is None
+    assert Journal(tmp_path).read(13) is None
 
 
 def test_invalid_live_date_range_never_searches(tmp_path):

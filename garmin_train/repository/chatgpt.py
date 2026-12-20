@@ -19,7 +19,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import jwt
 import requests
 
-from garmin_train.i18n import terminal_text, tr
+from garmin_train.errors import AuthenticationError, StorageError, UpstreamError
+from garmin_train.i18n import terminal_text
 from garmin_train.repository.constants import chatgpt as config
 from garmin_train.repository.files import file_lock, write_json
 
@@ -31,22 +32,25 @@ def _private(path: Path, *, directory: bool = False) -> None:
     entry = path.lstat()
     expected_type = stat.S_ISDIR if directory else stat.S_ISREG
     if not expected_type(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:  # type: ignore[attr-defined]
-        raise ValueError(tr("ChatGPT credentials must be in an owner-only file and directory."))
+        raise StorageError("ChatGPT credentials must be in an owner-only file and directory.")
 
 
 @contextmanager
 def _state_file(root: Path, *, create: bool = False) -> Iterator[Path]:
     if not hasattr(os, "getuid"):
-        raise ValueError(tr("This platform does not support the ChatGPT credential store."))
+        raise StorageError("This platform does not support the ChatGPT credential store.")
     directory = root / "chatgpt"
     try:
         if create:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _private(directory, directory=True)
-    except FileNotFoundError:
-        raise ValueError(tr(config.NO_AUTH)) from None
-    with file_lock(directory / ".lock", "Another command is using the ChatGPT session. Try again when it finishes."):
-        yield directory / "state.json"
+        try:
+            _private(directory, directory=True)
+        except FileNotFoundError:
+            raise AuthenticationError(config.NO_AUTH) from None
+        with file_lock(directory / ".lock", "Another command is using the ChatGPT session. Try again when it finishes."):
+            yield directory / "state.json"
+    except OSError as exc:
+        raise StorageError("Could not access the local ChatGPT credentials.") from exc
 
 
 def _client_id(value: object) -> bool:
@@ -79,12 +83,12 @@ def _read_state(path: Path) -> _State:
     except FileNotFoundError:
         return {}
     except (json.JSONDecodeError, UnicodeError):
-        raise ValueError(tr("The local ChatGPT credential file is invalid.")) from None
+        raise StorageError("The local ChatGPT credential file is invalid.") from None
     if (not isinstance(state, dict) or not isinstance(state.get("ext_agent_host_id"), str)
             or ("client_id" in state and (not _client_id(state["client_id"]) or not state.get("subject")))
             or ("scopes" in state and (not isinstance(state["scopes"], list)
                                        or not all(isinstance(scope, str) for scope in state["scopes"])))):
-        raise ValueError(tr("The local ChatGPT credential file is invalid."))
+        raise StorageError("The local ChatGPT credential file is invalid.")
     # Keep the existing on-disk validation; other fields are consumed only when needed.
     return cast("_State", state)
 
@@ -93,7 +97,7 @@ def connected(root: Path) -> bool:
     path = root / "chatgpt" / "state.json"
     try:
         return path.is_file() and bool(_read_state(path).get("client_id"))
-    except ValueError:
+    except (OSError, StorageError):
         return False
 
 
@@ -129,8 +133,8 @@ def _request(
     try:
         with session.request(method, url, allow_redirects=False, timeout=(10, 90), **kwargs) as response:
             yield response
-    except requests.RequestException:
-        raise ValueError(tr("Could not complete the connection to ChatGPT. Try again later.")) from None
+    except requests.RequestException as exc:
+        raise UpstreamError("Could not complete the connection to ChatGPT. Try again later.") from exc
 
 
 def _object(response: requests.Response) -> dict[str, object]:
@@ -149,21 +153,21 @@ def _callback(query: str, state: str, client: str) -> tuple[str, str]:
     try:
         fields = parse_qs(query, keep_blank_values=True, max_num_fields=32)
     except ValueError:
-        raise ValueError(tr(config.BAD_CALLBACK)) from None
+        raise AuthenticationError(config.BAD_CALLBACK) from None
     for name in ("state", "error", "code", "client_id"):
         if len(fields.get(name, [])) > 1:
-            raise ValueError(tr(config.BAD_CALLBACK))
+            raise AuthenticationError(config.BAD_CALLBACK)
     states = fields.get("state")
     if not _same_secret(state, states[0] if states else None):
-        raise ValueError(tr(config.BAD_CALLBACK))
+        raise AuthenticationError(config.BAD_CALLBACK)
     if "error" in fields:
         if fields["error"] == ["access_denied"]:
-            raise ValueError(tr("ChatGPT sign-in was declined. No credentials were changed."))
-        raise ValueError(tr("ChatGPT sign-in was not completed."))
+            raise AuthenticationError("ChatGPT sign-in was declined. No credentials were changed.")
+        raise AuthenticationError("ChatGPT sign-in was not completed.")
     code = fields.get("code", [""])[0]
     issued = fields.get("client_id", [client])[0]
     if not code or not _client_id(issued) or (client != config.DYNAMIC_CLIENT and issued != client):
-        raise ValueError(tr(config.BAD_CALLBACK))
+        raise AuthenticationError(config.BAD_CALLBACK)
     return code, issued
 
 
@@ -171,7 +175,7 @@ class _CallbackServer(HTTPServer):
     def __init__(self, state: str, client: str) -> None:
         self.state = state
         self.client = client
-        self.result: tuple[str, str] | ValueError | None = None
+        self.result: tuple[str, str] | AuthenticationError | None = None
         super().__init__(("127.0.0.1", 0), _CallbackHandler)
 
     def handle_error(self, _request: socket | tuple[bytes, socket], _address: tuple[str, int]) -> None:
@@ -184,8 +188,8 @@ class _CallbackServer(HTTPServer):
             self.timeout = remaining
             self.handle_request()
         if self.result is None:
-            raise ValueError(tr("ChatGPT sign-in timed out. Run coach-login to try again."))
-        if isinstance(self.result, ValueError):
+            raise AuthenticationError("ChatGPT sign-in timed out. Run coach-login to try again.")
+        if isinstance(self.result, AuthenticationError):
             raise self.result
         return self.result
 
@@ -209,9 +213,9 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             return
         try:
             self.server.result = _callback(target.query, self.server.state, self.server.client)
-        except ValueError as exc:
+        except AuthenticationError as exc:
             self.server.result = exc
-        self.send_response(400 if isinstance(self.server.result, ValueError) else 200)
+        self.send_response(400 if isinstance(self.server.result, AuthenticationError) else 200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -241,7 +245,7 @@ def _browser_grant(record: _State, client: str) -> tuple[str, str, str, str, str
         except (webbrowser.Error, OSError):
             opened = False
         if not opened:
-            raise ValueError(tr("Could not open a browser for ChatGPT sign-in."))
+            raise AuthenticationError("Could not open a browser for ChatGPT sign-in.")
         code, issued = server.wait_for_grant()
     return code, issued, redirect, verifier, nonce
 
@@ -255,7 +259,7 @@ def _verify_id(
     session: requests.Session, raw_token: object, client: str, nonce: str, *, refresh: bool = False,
 ) -> dict[str, object]:
     if not isinstance(raw_token, str) or not raw_token:
-        raise ValueError(tr(config.BAD_ID))
+        raise AuthenticationError(config.BAD_ID)
     try:
         header: dict[str, object] = jwt.get_unverified_header(raw_token)
         kid = header.get("kid")
@@ -263,7 +267,7 @@ def _verify_id(
             raise ValueError
         with _request(session, "GET", config.JWKS) as response:
             if response.status_code != 200:
-                raise ValueError
+                raise UpstreamError(config.BAD_ID)
             keys = _object(response).get("keys")
         if not isinstance(keys, list):
             raise ValueError
@@ -281,7 +285,7 @@ def _verify_id(
         if (not refresh or "nonce" in claims) and not _same_secret(nonce, claims.get("nonce")):
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError):
-        raise ValueError(tr(config.BAD_ID)) from None
+        raise AuthenticationError(config.BAD_ID) from None
     return claims
 
 
@@ -291,12 +295,12 @@ def _credentials(payload: dict[str, object]) -> _Credentials:
     if (not isinstance(scope, str) or not isinstance(access, str)
             or not re.fullmatch(r"[A-Za-z0-9._~+/\-]+=*", access)
             or not isinstance(kind, str) or kind.lower() != "bearer" or type(duration) is not int or duration <= 0):
-        raise ValueError(tr(config.BAD_TOKENS))
+        raise UpstreamError(config.BAD_TOKENS)
     scopes = scope.split()
     if "offline_access" not in scopes:
         refresh = None
     elif not isinstance(refresh, str) or not refresh:
-        raise ValueError(tr(config.BAD_TOKENS))
+        raise UpstreamError(config.BAD_TOKENS)
     earliest = payload.get("earliest_refresh_at")
     return {
         "access_token": access, "refresh_token": refresh,
@@ -307,12 +311,12 @@ def _credentials(payload: dict[str, object]) -> _Credentials:
 
 def _token_error(status: int, code: object) -> Never:
     if status == 429:
-        raise ValueError(tr(config.USAGE_LIMIT))
+        raise UpstreamError(config.USAGE_LIMIT)
     if status >= 500:
-        raise ValueError(tr(config.UNAVAILABLE))
+        raise UpstreamError(config.UNAVAILABLE)
     if code == "invalid_client":
-        raise ValueError(tr("OpenAI rejected the registered ChatGPT client."))
-    raise ValueError(tr("ChatGPT token exchange failed (HTTP {status}). Run coach-login to try again.", status=status))
+        raise AuthenticationError("OpenAI rejected the registered ChatGPT client.")
+    raise AuthenticationError("ChatGPT token exchange failed (HTTP {status}). Run coach-login to try again.", status=status)
 
 
 def login(root: Path) -> None:
@@ -333,11 +337,11 @@ def login(root: Path) -> None:
                 _token_error(status, payload.get("error"))
         claims = _verify_id(session, payload.get("id_token"), client, nonce)
         if previous.get("subject", claims["sub"]) != claims["sub"]:
-            raise ValueError(tr(
+            raise AuthenticationError(
                 "The ChatGPT account did not match the saved registration. To switch accounts, close all coach "
                 "commands, remove only {path}, then run coach-login.",
                 path=terminal_text(path.absolute()),
-            ))
+            )
         record: _State = {
             "ext_agent_host_id": previous["ext_agent_host_id"], "client_id": client,
             "issuer": claims["iss"], "subject": claims["sub"], "email": claims.get("email"),
@@ -345,27 +349,27 @@ def login(root: Path) -> None:
         }
         write_json(path, record)
         if not config.PLAN_SCOPES.issubset(record["scopes"]):
-            raise ValueError(tr(config.NO_GRANT))
+            raise AuthenticationError(config.NO_GRANT)
 
 
 def _confirm_refresh(session: requests.Session, path: Path, record: _State) -> None:
     token = record["pending_id_token"]
     claims = _verify_id(session, token, record["client_id"], record["nonce"], refresh=True)
     if claims["sub"] != record["subject"]:
-        raise ValueError(tr(config.BAD_ID))
+        raise AuthenticationError(config.BAD_ID)
     record["id_token"] = record.pop("pending_id_token")
     write_json(path, record)
 
 
 def _access_token(session: requests.Session, path: Path, record: _State) -> str:
     if not record.get("client_id"):
-        raise ValueError(tr(config.NO_AUTH))
+        raise AuthenticationError(config.NO_AUTH)
     if not record.get("access_token"):
-        raise ValueError(tr(config.REAUTH))
+        raise AuthenticationError(config.REAUTH)
     if "pending_id_token" in record:
         _confirm_refresh(session, path, record)
     if not config.PLAN_SCOPES.issubset(record.get("scopes", [])):
-        raise ValueError(tr(config.NO_GRANT))
+        raise AuthenticationError(config.NO_GRANT)
     now = time.time()
     expiry = record["expires_at"]
     if now < expiry and (now + 60 < expiry or now < record.get("earliest_refresh_at", 0)):
@@ -376,7 +380,7 @@ def _access_token(session: requests.Session, path: Path, record: _State) -> str:
         code = payload.get("error")
         if status in (400, 401) and isinstance(code, str) and code in config.REVOKED:
             write_json(path, {key: record[key] for key in ("ext_agent_host_id", "client_id", "issuer", "subject", "email")})
-            raise ValueError(tr(config.REAUTH))
+            raise AuthenticationError(config.REAUTH)
         _token_error(status, code)
     record.update(_credentials(payload))
     if "id_token" in payload:
@@ -386,25 +390,28 @@ def _access_token(session: requests.Session, path: Path, record: _State) -> str:
     if "pending_id_token" in record:
         _confirm_refresh(session, path, record)
     if not config.PLAN_SCOPES.issubset(record["scopes"]):
-        raise ValueError(tr(config.NO_GRANT))
+        raise AuthenticationError(config.NO_GRANT)
     return record["access_token"]
 
 
 def _api_error(status: int | None = None, error: object = None) -> Never:
     code: object = error.get("code") if isinstance(error, dict) else None
     if isinstance(code, str) and code in config.INFERENCE_ERRORS:
-        raise ValueError(tr(config.INFERENCE_ERRORS[code]))
+        message = config.INFERENCE_ERRORS[code]
+        if message in (config.REAUTH, config.NO_GRANT):
+            raise AuthenticationError(message)
+        raise UpstreamError(message)
     if status == 401:
-        raise ValueError(tr(config.REAUTH))
+        raise AuthenticationError(config.REAUTH)
     if status == 403:
-        raise ValueError(tr("ChatGPT plan usage is not allowed for this request."))
+        raise AuthenticationError("ChatGPT plan usage is not allowed for this request.")
     if status == 429:
-        raise ValueError(tr(config.USAGE_LIMIT))
+        raise UpstreamError(config.USAGE_LIMIT)
     if status == 503:
-        raise ValueError(tr(config.UNAVAILABLE))
+        raise UpstreamError(config.UNAVAILABLE)
     if status is not None:
-        raise ValueError(tr("The ChatGPT request failed (HTTP {status}).", status=status))
-    raise ValueError(tr("ChatGPT could not generate an explanation."))
+        raise UpstreamError("The ChatGPT request failed (HTTP {status}).", status=status)
+    raise UpstreamError("ChatGPT could not generate an explanation.")
 
 
 def _stream_events(lines: Iterable[bytes]) -> Iterator[dict[str, object]]:
@@ -421,9 +428,9 @@ def _stream_events(lines: Iterable[bytes]) -> Iterator[dict[str, object]]:
         try:
             event: object = json.loads(frame)
         except ValueError:
-            raise ValueError(tr(config.BAD_STREAM)) from None
+            raise UpstreamError(config.BAD_STREAM) from None
         if not isinstance(event, dict):
-            raise ValueError(tr(config.BAD_STREAM))
+            raise UpstreamError(config.BAD_STREAM)
         yield cast("dict[str, object]", event)
 
 
@@ -434,20 +441,20 @@ def _stream_result(lines: Iterable[bytes]) -> tuple[str, list[dict[str, object]]
         if kind == "response.output_text.delta":
             delta = event.get("delta")
             if not isinstance(delta, str):
-                raise ValueError(tr(config.BAD_STREAM))
+                raise UpstreamError(config.BAD_STREAM)
             text.append(delta)
         elif kind == "response.completed":
             response = event.get("response", {})
             output: object = response.get("output", []) if isinstance(response, dict) else None
             if not isinstance(output, list) or not all(isinstance(item, dict) for item in output):
-                raise ValueError(tr(config.BAD_STREAM))
+                raise UpstreamError(config.BAD_STREAM)
             return "".join(text).strip(), cast("list[dict[str, object]]", output)
         elif kind in ("response.failed", "error"):
             response = event.get("response")
             _api_error(error=response.get("error") if isinstance(response, dict) else event.get("error", event))
         elif kind == "response.incomplete":
-            raise ValueError(tr("ChatGPT returned an incomplete explanation."))
-    raise ValueError(tr(config.BAD_STREAM))
+            raise UpstreamError("ChatGPT returned an incomplete explanation.")
+    raise UpstreamError(config.BAD_STREAM)
 
 
 def explain_plan(root: Path, summary: str) -> str:
@@ -478,7 +485,7 @@ def _select_model(session: requests.Session, headers: dict[str, str]) -> str:
         model: object = item.get("slug")
         if isinstance(model, str) and model:
             return model
-    raise ValueError(tr("No models are available for this ChatGPT account."))
+    raise UpstreamError("No models are available for this ChatGPT account.")
 
 
 def _response_turn(
@@ -495,7 +502,7 @@ def _journal_result(call: dict[str, object], journal_read: Callable[[str], dict[
     arguments, call_id = call.get("arguments"), call.get("call_id")
     if (call.get("name") != config.JOURNAL_TOOL["name"] or not isinstance(arguments, str)
             or not isinstance(call_id, str) or not call_id):
-        raise ValueError(tr(config.BAD_STREAM))
+        raise UpstreamError(config.BAD_STREAM)
     return {
         "type": "function_call_output", "call_id": call_id,
         "output": json.dumps(journal_read(arguments), ensure_ascii=False),
@@ -527,10 +534,10 @@ def _respond(
             calls = [item for item in output if item.get("type") == "function_call"]
             if not calls:
                 if not text:
-                    raise ValueError(tr("ChatGPT did not return a coaching explanation."))
+                    raise UpstreamError("ChatGPT did not return a coaching explanation.")
                 return text
             if journal_read is None or at_limit or len(calls) != 1:
-                raise ValueError(tr(config.BAD_STREAM))
+                raise UpstreamError(config.BAD_STREAM)
             result = _journal_result(calls[0], journal_read)
             body = {**body, "input": [*body["input"], *output, result]}
             reads_left -= 1

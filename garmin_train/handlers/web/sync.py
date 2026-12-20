@@ -5,7 +5,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from garmin_train.actions.plan import week_start
 from garmin_train.actions.sync import sync_with_status
-from garmin_train.handlers.web.common import flash, parse_day, url_for
+from garmin_train.errors import InputError
+from garmin_train.handlers.web.common import flash, parse_day, render_error, url_for
 from garmin_train.handlers.web.constants.sync import DEFAULT_LOOKBACK
 from garmin_train.handlers.web.dependencies import (
     Fields,
@@ -26,7 +27,7 @@ def _period(request: Request, form: Fields, today: date) -> tuple[date, date, st
     if "start" in form or "end" in form:
         start, end = parse_day(form.get("start", "")), parse_day(form.get("end", ""))
         if not start <= end <= today:
-            raise ValueError("Выбери период от первой даты до последней, не позже сегодняшнего дня.")
+            raise InputError("Выбери период от первой даты до последней, не позже сегодняшнего дня.")
     else:
         start = end - DEFAULT_LOOKBACK
     return start, end, target
@@ -56,9 +57,8 @@ def sync_garmin(
         if auto:
             return JSONResponse({"refresh": True})
         if result.error is not None:
-            flash(request, result.error, "error")
-        else:
-            flash(request, f"Тренировок сверено с Garmin: {result.total}.", "success")
+            return render_error(request, result.error)
+        flash(request, f"Тренировок сверено с Garmin: {result.total}.", "success")
         return RedirectResponse(target, 303)
     finally:
         state.sync_lock.release()

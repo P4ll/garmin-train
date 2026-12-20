@@ -3,8 +3,9 @@ from datetime import date
 from pathlib import Path
 from typing import cast
 
+from garmin_train.actions.ports import TrainingHistory
 from garmin_train.domain.workout import WorkoutLog
-from garmin_train.i18n import tr
+from garmin_train.errors import InputError
 
 type CsvRow = tuple[str | int | float | None, ...]
 
@@ -30,17 +31,17 @@ def _csv_rows(workouts: Iterable[WorkoutLog]) -> Iterator[CsvRow]:
 
 
 def export(
-    logs: Iterable[WorkoutLog],
+    journal: TrainingHistory,
     start: date,
     end: date,
     path: Path,
     write_csv: Callable[[Path, Iterable[CsvRow]], None],
 ) -> int:
     if end < start:
-        raise ValueError(tr("The end date is before the start date."))
-    workouts = [log for log in logs if start <= date.fromisoformat(log["date"]) <= end]
+        raise InputError("The end date is before the start date.")
+    workouts = journal.workouts(start, end)
     if not workouts:
-        raise ValueError(tr("No saved workouts in this date range."))
+        raise InputError("No saved workouts in this date range.")
     workouts.sort(key=lambda log: (log["date"], log["activity_id"]))
     write_csv(path, _csv_rows(workouts))
     return len(workouts)

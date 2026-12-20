@@ -7,9 +7,10 @@ from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 
 from garmin_train.actions import plan
-from garmin_train.handlers.web.common import flash, render, url_for
+from garmin_train.errors import ConflictError, InputError
+from garmin_train.handlers.web.common import flash, render, render_error, url_for
 from garmin_train.handlers.web.constants.calendar import MONTHS, SHORT_DAY_NAMES
-from garmin_train.handlers.web.dependencies import CalendarDep, Fields
+from garmin_train.handlers.web.dependencies import CalendarDep, Fields, JournalDep
 
 
 def _date(value: str) -> date:
@@ -19,21 +20,21 @@ def _date(value: str) -> date:
             return day
     except ValueError:
         pass
-    raise ValueError("Выбери дату с 2000 по 9998 год.")
+    raise InputError("Choose a date from 2000 to 9998.")
 
 
 def _week_url(request: Request, day: date) -> str:
     return url_for(request, "index", week=day, day=day, _anchor=f"day-{day}")
 
 
-def month(request: Request, calendar: CalendarDep) -> Response:
+def month(request: Request, calendar: CalendarDep, journal: JournalDep) -> Response:
     today = date.today()
     selected = request.query_params.get("month")
     first = _date(f"{selected}-01") if selected is not None else today.replace(day=1)
     last = first.replace(day=monthrange(first.year, first.month)[1])
     scheduled = calendar.scheduled_workouts(first, last)
     recorded: defaultdict[date, list[tuple[int, str]]] = defaultdict(list)
-    for activity_id, day, name in calendar.workout_summaries(first, last):
+    for activity_id, day, name in journal.workout_summaries(first, last):
         recorded[date.fromisoformat(day)].append((activity_id, name))
     weeks = [
         tuple(first.replace(day=day) if day else None for day in week)
@@ -58,8 +59,8 @@ def move_workout(request: Request, form: Fields, calendar: CalendarDep) -> Respo
     target = _date(form.get("target", ""))
     try:
         plan.move_slot(calendar, source, target, form.get("version", ""))
-    except plan.ScheduleConflict as exc:
-        return render(request, "error.html", 409, message=str(exc), back_url=_week_url(request, source))
+    except ConflictError as exc:
+        return render_error(request, exc, calendar_url=_week_url(request, source))
     flash(request, f"Тренировка перенесена на {target:%d.%m.%Y}.", "success")
     return RedirectResponse(_week_url(request, target), 303)
 
@@ -69,10 +70,10 @@ def unlink_workout(request: Request, form: Fields, calendar: CalendarDep) -> Res
     try:
         activity_id = int(form.get("activity", ""))
     except ValueError:
-        raise ValueError("Выбери существующую тренировку Garmin.") from None
+        raise InputError("Выбери существующую тренировку Garmin.") from None
     try:
         plan.unlink_activity(calendar, day, activity_id, form.get("version", ""))
-    except plan.ScheduleConflict as exc:
-        return render(request, "error.html", 409, message=str(exc), back_url=_week_url(request, day))
+    except ConflictError as exc:
+        return render_error(request, exc, calendar_url=_week_url(request, day))
     flash(request, "Отметка снята. Запись Garmin осталась в журнале.", "success")
     return RedirectResponse(_week_url(request, day), 303)

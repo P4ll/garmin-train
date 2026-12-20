@@ -14,7 +14,7 @@ from garmin_train.domain.catalog import (
     parse_code,
 )
 from garmin_train.domain.workout import StoredLabelKey, WorkoutLog
-from garmin_train.i18n import tr
+from garmin_train.errors import InputError
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,7 @@ def resolve_exercise(
     """Resolve only exact catalog names, codes, and aliases; never group fuzzy results."""
     query = normalize(name)
     if not query:
-        raise ValueError(tr("Enter an exercise name or Garmin code."))
+        raise InputError("Enter an exercise name or Garmin code.")
     if (code := name.strip().upper()) in catalog:
         return parse_code(code, name, catalog)
     if (alias_code := read_aliases().get(query)) is not None:
@@ -47,9 +47,7 @@ def resolve_exercise(
         code for code, row in catalog.items() if any(query == normalize(label) for label in catalog_names(row))
     ]
     if len(matches) > 1:
-        raise ValueError(
-            tr("Exercise name is ambiguous. Use a Garmin code: {codes}.", codes=", ".join(sorted(matches)))
-        )
+        raise InputError("Exercise name is ambiguous. Use a Garmin code: {codes}.", codes=", ".join(sorted(matches)))
     return parse_code(matches[0], name, catalog) if matches else None
 
 
@@ -146,18 +144,14 @@ class _SessionCollector:
 
     def check_ambiguity(self) -> None:
         if len(self.category_names) > 1:
-            raise ValueError(
-                tr(
-                    "Garmin code covers several recorded names. Use one of these names: {names}.",
-                    names=", ".join(sorted(self.category_names.values())),
-                )
+            raise InputError(
+                "Garmin code covers several recorded names. Use one of these names: {names}.",
+                names=", ".join(sorted(self.category_names.values())),
             )
         if len(self.codes) > 1:
-            raise ValueError(
-                tr(
-                    "Exercise name is ambiguous. Use a Garmin code: {codes}.",
-                    codes=", ".join(sorted(self.codes)),
-                )
+            raise InputError(
+                "Exercise name is ambiguous. Use a Garmin code: {codes}.",
+                codes=", ".join(sorted(self.codes)),
             )
 
 

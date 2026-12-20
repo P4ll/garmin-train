@@ -7,10 +7,15 @@ from functools import cached_property
 from hashlib import sha256
 from itertools import groupby
 from pathlib import Path
-from typing import cast
+from typing import TypedDict, cast
 
 from garmin_train.actions.catalog import exercise_option
-from garmin_train.actions.edits import SaveReporter, save_recorded_edits, save_update
+from garmin_train.actions.edits import (
+    SaveReporter,
+    read_edit_activity,
+    save_recorded_edits,
+    save_update,
+)
 from garmin_train.actions.ports import ActivityEditor, Journal
 from garmin_train.actions.workspace import Workspace
 from garmin_train.domain.activity import (
@@ -31,6 +36,7 @@ from garmin_train.domain.constants.activity import ACTIVE_SET
 from garmin_train.domain.programs import Exercise, parse_text_program
 from garmin_train.domain.progress import resolve_exercise
 from garmin_train.domain.workout import WorkoutLog
+from garmin_train.errors import InputError, StorageError
 
 
 @dataclass(frozen=True)
@@ -43,8 +49,30 @@ class ProgramPreview:
     skipped: list[tuple[int, int, int]]
 
 
-class InvalidEdit(ValueError):
+class InvalidEdit(InputError):
     pass
+
+
+class ReviewedSet(TypedDict):
+    number: int
+    index: int
+    fields: dict[str, str]
+    issues: list[str]
+    suggestion: str | None
+    previous: tuple[str, str] | None
+    before: dict[str, str]
+
+
+class ReviewGroup(TypedDict):
+    name: str
+    rows: list[ReviewedSet]
+
+
+class EditReview(TypedDict):
+    review_activity_id: int
+    review_groups: list[ReviewGroup]
+    previous_day: date | None
+    suggested_program: dict[str, str] | None
 
 
 @dataclass(frozen=True)
@@ -70,7 +98,7 @@ class WorkoutEdit:
     def fields(self) -> list[tuple[int, dict[str, str]]]:
         return working_fields(self.before["sets"]["exerciseSets"], self.workspace.journal.catalog(), self.program)
 
-    def review(self) -> dict[str, object]:
+    def review(self) -> EditReview:
         return review_context(
             self.workspace, self.prior, self.before["sets"]["exerciseSets"], self.fields, self.program, self.templates
         )
@@ -78,7 +106,7 @@ class WorkoutEdit:
     def save(self, form: Mapping[str, str], report: SaveReporter) -> ActivitySets:
         rows = self.before["sets"]["exerciseSets"]
         try:
-            edited = edited_sets(self.workspace, rows, self.fields, form, program=self.program)
+            edited = edited_sets(self.workspace.journal, rows, self.fields, form, program=self.program)
             if self.program:
                 after, names = submit_program(self.before, edited, self.program, form)
         except ValueError as exc:
@@ -103,9 +131,9 @@ def open_workout(workspace: Workspace, activity_id: int, filename: str | None) -
         return None
     templates = workspace.library.templates()
     if filename and filename not in templates:
-        raise ValueError("Выбери программу из папки programs/.")
+        raise InputError("Выбери программу из папки programs/.")
     repository = workspace.garmin.connect()
-    workout = repository.read_activity(activity_id)
+    workout = read_edit_activity(repository, activity_id)
     before = workout[2]
     program = preview_program(workspace, templates[filename], before) if filename else None
     version = editor_version(before, prior, program)
@@ -189,14 +217,13 @@ def _assign_selected(row: ExerciseSet, exercise: str, journal: Journal) -> Exerc
 
 
 def edited_sets(
-    workspace: Workspace,
+    journal: Journal,
     rows: list[ExerciseSet],
     fields: list[tuple[int, dict[str, str]]],
     form: Mapping[str, str],
     *,
     program: ProgramPreview | None = None,
 ) -> list[ExerciseSet]:
-    journal = workspace.journal
     draft = rows.copy()
     for number, (index, displayed) in enumerate(fields, 1):
         row = rows[index]
@@ -251,7 +278,7 @@ def _program_suggestion(
     for filename, path in templates.items():
         try:
             preview = preview_program(workspace, path, {"sets": {"exerciseSets": rows}})
-        except (ValueError, OSError):
+        except (ValueError, OSError, StorageError):
             continue
         score = _program_score(preview, title, codes, catalog)
         if score is None:
@@ -366,7 +393,7 @@ class _Comparison:
     def review_set(
         self, number: int, index: int, displayed: dict[str, str], exercise: Exercise | None,
         previous: tuple[str, str] | None,
-    ) -> dict[str, object]:
+    ) -> ReviewedSet:
         row, code = self.rows[index], self.codes[index]
         unassigned = self.program is not None and self.program.assignments[index] is None
         issues = _issues(row, code, self.catalog, exercise, unassigned)
@@ -390,8 +417,8 @@ class _Comparison:
             },
         }
 
-    def groups(self, fields: list[tuple[int, dict[str, str]]]) -> list[dict[str, object]]:
-        groups: list[dict[str, object]] = []
+    def groups(self, fields: list[tuple[int, dict[str, str]]]) -> list[ReviewGroup]:
+        groups: list[ReviewGroup] = []
         occurrences: Counter[_Match] = Counter()
         number = 0
         for key, group in groupby(fields, self.group_key):
@@ -415,7 +442,7 @@ def review_context(
     fields: list[tuple[int, dict[str, str]]],
     program: ProgramPreview | None,
     templates: dict[str, Path],
-) -> dict[str, object]:
+) -> EditReview:
     catalog = workspace.journal.catalog()
     codes = {index: recorded_name(rows[index]) for index, _ in fields}
     title = program.name if program else prior.get("program", "")

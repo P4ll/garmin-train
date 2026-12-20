@@ -10,11 +10,17 @@ from fastapi.responses import FileResponse, RedirectResponse
 
 from garmin_train.actions import plan
 from garmin_train.actions.programs import schedule_choices
-from garmin_train.actions.workspace import Workspace
+from garmin_train.actions.workspace import GarminAccess
+from garmin_train.errors import ConflictError, InputError
 from garmin_train.handlers.web.common import flash, render, url_for
 from garmin_train.handlers.web.constants.sync import DEFAULT_LOOKBACK
 from garmin_train.handlers.web.dependencies import (
+    AssistantDep,
+    CalendarDep,
     Fields,
+    GarminDep,
+    LibraryDep,
+    SettingsDep,
     StateDep,
     WebState,
     WorkspaceDep,
@@ -22,7 +28,7 @@ from garmin_train.handlers.web.dependencies import (
 
 
 def settings(request: Request, workspace: WorkspaceDep, state: StateDep) -> Response:
-    days, selected, choices = schedule_choices(workspace)
+    days, selected, choices = schedule_choices(workspace.calendar, workspace.library)
     today = date.today()
     return render(
         request, "settings.html",
@@ -39,70 +45,70 @@ def settings(request: Request, workspace: WorkspaceDep, state: StateDep) -> Resp
     )
 
 
-def save_settings(request: Request, form: Fields, workspace: WorkspaceDep) -> Response:
+def save_settings(request: Request, form: Fields, settings: SettingsDep) -> Response:
     theme = form.get("theme", "")
     if theme not in ("auto", "light", "dark"):
-        raise ValueError("Выбери оформление из списка.")
-    workspace.settings.save_preferences(
+        raise InputError("Выбери оформление из списка.")
+    settings.save_preferences(
         {"auto": "auto" in form, "pounds": "pounds" in form, "theme": theme}
     )
     flash(request, "Настройки сохранены.", "success")
     return RedirectResponse(url_for(request, "settings"), 303)
 
 
-def save_schedule(request: Request, form: Fields, workspace: WorkspaceDep) -> Response:
-    _, _, choices = schedule_choices(workspace)
+def save_schedule(request: Request, form: Fields, calendar: CalendarDep, library: LibraryDep) -> Response:
+    _, _, choices = schedule_choices(calendar, library)
     days = list(dict.fromkeys(form.getlist("weekday")))
     programs = list(dict.fromkeys(form.getlist("program")))
-    plan.save_schedule(workspace.calendar, days, programs, choices)
+    plan.save_schedule(calendar, days, programs, choices)
     flash(request, "Новое расписание действует для неподтверждённых недель.", "success")
     return RedirectResponse(url_for(request, "settings"), 303)
 
 
-def login_garmin(request: Request, form: Fields, workspace: WorkspaceDep, state: StateDep) -> Response:
+def login_garmin(
+    request: Request, form: Fields, garmin: GarminDep, settings: SettingsDep, state: StateDep
+) -> Response:
     if not state.login_lock.acquire(blocking=False):
-        raise ValueError("Вход уже выполняется.")
+        raise ConflictError("Вход уже выполняется.")
     try:
         if "code" in form:
-            _finish_login(request, workspace, state, form["code"])
+            _finish_login(request, garmin, state, form["code"])
         else:
             email, password = form.get("email", "").strip(), form.get("password", "")
             if not email or not password:
-                raise ValueError("Введи почту и пароль Garmin.")
-            mfa_state = workspace.garmin.begin_login(email, password)
+                raise InputError("Введи почту и пароль Garmin.")
+            mfa_state = garmin.begin_login(email, password)
             state.pending = None
             if mfa_state is not None:
                 challenge = request.session["challenge"] = token_urlsafe(24)
                 state.pending = challenge, time.monotonic() + 300, mfa_state
                 return RedirectResponse(url_for(request, "settings", _anchor="garmin"), 303)
-        workspace.settings.clear_sync_status()
+        settings.clear_sync_status()
         flash(request, "Вход в Garmin выполнен.", "success")
         return RedirectResponse(url_for(request, "home"), 303)
-    except workspace.garmin.errors:
-        raise ValueError("Не удалось войти в Garmin. Проверь данные входа и соединение.") from None
     finally:
         state.login_lock.release()
 
 
-def login_chatgpt(request: Request, workspace: WorkspaceDep) -> Response:
-    workspace.assistant.login()
+def login_chatgpt(request: Request, assistant: AssistantDep) -> Response:
+    assistant.login()
     flash(request, "Вход в ChatGPT выполнен.", "success")
     return RedirectResponse(url_for(request, "settings"), 303)
 
 
-def _finish_login(request: Request, workspace: Workspace, state: WebState, code: str) -> None:
+def _finish_login(request: Request, garmin: GarminAccess, state: WebState, code: str) -> None:
     if (
         not state.pending
         or state.pending[0] != request.session.pop("challenge", None)
         or state.pending[1] <= time.monotonic()
     ):
-        raise ValueError("Время для ввода кода истекло. Войди заново.")
+        raise InputError("Время для ввода кода истекло. Войди заново.")
     challenge, state.pending = state.pending[2], None
-    workspace.garmin.finish_login(challenge, code.strip())
+    garmin.finish_login(challenge, code.strip())
 
 
-def _backup_path(workspace: WorkspaceDep) -> Iterator[Path]:
-    with workspace.settings.database_backup() as path:
+def _backup_path(settings: SettingsDep) -> Iterator[Path]:
+    with settings.database_backup() as path:
         yield path
 
 

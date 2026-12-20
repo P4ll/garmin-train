@@ -7,9 +7,15 @@ from pathlib import Path
 import click
 
 from garmin_train.api.cli import COMMANDS
-from garmin_train.api.locale import LocalizedGroup, select_language, show_click_error
+from garmin_train.api.locale import (
+    LocalizedGroup,
+    select_language,
+    show_application_error,
+    show_click_error,
+)
 from garmin_train.bootstrap import SERVICE_ERRORS, build_workspace
-from garmin_train.i18n import language, terminal_text, tr
+from garmin_train.errors import ApplicationError, InputError, StorageError
+from garmin_train.i18n import language, tr
 
 
 @click.group(
@@ -43,8 +49,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return exc.exit_code
     except click.Abort:
         click.echo(tr("Command interrupted."), err=True)
-    except (ValueError, OSError, KeyError, *SERVICE_ERRORS) as exc:
-        click.echo(tr("Error: {message}", message=terminal_text(exc)), err=True)
+    except ApplicationError as exc:
+        show_application_error(exc)
+    except ValueError:
+        show_application_error(InputError())
+    except OSError:
+        show_application_error(StorageError())
+    except (KeyError, *SERVICE_ERRORS):
+        show_application_error(ApplicationError())
     finally:
         language.reset(active_language)
     return 1

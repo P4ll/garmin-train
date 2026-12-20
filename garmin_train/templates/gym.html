@@ -22,12 +22,20 @@
       <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="5"/><path d="m8 5 1-4h6l1 4m0 14-1 4H9l-1-4m4-10v3l2 1"/></svg>
       Отправить на часы Garmin
     </summary>
+    {% if receipt and receipt.workout_id %}
+    <p>Программа {{ receipt.workout_id }} уже создана. Чтобы отправить её ещё раз, открой библиотеку Garmin Connect.</p>
+    {% else %}
     <p>Создаст новую тренировку «{{ title }}» в Garmin Connect и отправит на последнее синхронизированное устройство. Временные замены не попадут на часы. Если точное число повторов не задано, заверши подход кнопкой Lap. Упражнения без кода передаются как описание.</p>
     <form method="post" data-loading="Отправка…">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="version" value="{{ version }}">
+      {% if receipt %}
+      <p role="alert">Предыдущая загрузка не подтверждена. Проверь библиотеку Garmin Connect, чтобы не создать копию.</p>
+      <label><input type="checkbox" name="retry" value="{{ receipt.attempt }}" required> Проверил библиотеку: этой программы нет</label>
+      {% endif %}
       <label><input type="checkbox" name="confirm" value="yes" required> Создать и отправить программу</label>
       <button type="submit" class="button primary"><span>Отправить на часы</span></button>
     </form>
+    {% endif %}
   </details>
 </section>
 {% endblock %}

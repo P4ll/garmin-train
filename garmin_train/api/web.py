@@ -12,6 +12,12 @@ from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from garmin_train.actions.workspace import Workspace
+from garmin_train.errors import (
+    ApplicationError,
+    InputError,
+    StorageError,
+    UpstreamError,
+)
 from garmin_train.handlers.web import (
     calendar,
     chat,
@@ -23,7 +29,7 @@ from garmin_train.handlers.web import (
     week,
     workouts,
 )
-from garmin_train.handlers.web.common import STATIC, render
+from garmin_train.handlers.web.common import STATIC, render_error
 from garmin_train.handlers.web.constants.calendar import DAY_NAMES
 from garmin_train.handlers.web.dependencies import (
     WebState,
@@ -97,16 +103,27 @@ def create_app(workspace: Workspace) -> FastAPI:
     app.state.csrf = csrf.encode()
     app.state.templates = templates
 
+    @app.exception_handler(ApplicationError)
+    def application_error(request: Request, error: ApplicationError) -> Response:
+        return render_error(request, error)
+
     @app.exception_handler(ValueError)
-    def invalid(request: Request, error: ValueError) -> Response:
-        return render(request, "error.html", 400, message=str(error))
+    def invalid(request: Request, _error: ValueError) -> Response:
+        return render_error(request, InputError())
 
-    def storage_error(request: Request, error: Exception) -> Response:
-        return render(request, "error.html", 503, message=f"Не удалось открыть локальные данные: {error}")
+    def storage_error(request: Request, _error: Exception) -> Response:
+        return render_error(request, StorageError())
 
-    app.add_exception_handler(OSError, storage_error)
-    for error in workspace.journal.errors:
-        app.add_exception_handler(error, storage_error)
+    def upstream_error(request: Request, _error: Exception) -> Response:
+        return render_error(request, UpstreamError())
+
+    for error in workspace.garmin.errors:
+        if not issubclass(error, ApplicationError):
+            app.add_exception_handler(error, upstream_error)
+    storage_errors: tuple[type[Exception], ...] = (OSError, *workspace.journal.errors)
+    for error in storage_errors:
+        if not issubclass(error, ApplicationError):
+            app.add_exception_handler(error, storage_error)
 
     _register_routes(app)
     app.state.path_keys = {

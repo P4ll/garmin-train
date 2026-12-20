@@ -7,7 +7,7 @@ from web_helpers import field, make_client, submit
 
 from garmin_train.actions import plan
 from garmin_train.domain.plan import Slot, week_start
-from garmin_train.repository import files
+from garmin_train.repository.journal import Journal
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
 
@@ -22,13 +22,12 @@ def test_chatgpt_login_requires_csrf_and_survives_restart(client, tmp_path, open
     assert "Не подключён" not in settings.text
 
 
-def test_trainer_receives_the_plan_and_only_requested_journal_fields(client, tmp_path, calendar, signed_in):
+def test_trainer_receives_the_plan_and_only_requested_journal_fields(client, tmp_path, calendar, signed_in, library):
     day = date.today() - timedelta(days=3)
     upcoming = day + timedelta(days=10)
     monday = week_start(upcoming)
-    plan.save_week(calendar, monday, {upcoming: "chest-arm"})
-    files.save_workout(
-        tmp_path,
+    plan.save_week(calendar, library, monday, {upcoming: "chest-arm"})
+    Journal(tmp_path).save(
         987654321,
         {
             "activity_id": 987654321,
@@ -113,12 +112,16 @@ def test_trainer_rejects_invalid_messages_before_sending(client, signed_in, mess
     assert not any("json" in request for request in signed_in.calls)
 
 
-def test_trainer_chat_keeps_unsent_draft_on_failure(client, signed_in):
-    signed_in.inference(b"", model_status=401)
+@pytest.mark.parametrize(("upstream_status", "status", "message"), [
+    pytest.param(401, 401, "Повтори coach-login.", id="expired-session"),
+    pytest.param(503, 502, "временно недоступна", id="upstream-unavailable"),
+])
+def test_trainer_chat_keeps_unsent_draft_on_failure(client, signed_in, upstream_status, status, message):
+    signed_in.inference(b"", model_status=upstream_status)
     route = "/coach/chat"
     failure = submit(client, route, message="Можно ли перенести тренировку?")
-    assert failure.status_code == 502
-    assert "Повтори coach-login." in failure.text
+    assert failure.status_code == status
+    assert message in failure.text
     assert re.search(r"<textarea[^>]*>Можно ли перенести тренировку[?]</textarea>", failure.text)
     for path in (route, "/coach/history"):
         page = client.get(path)

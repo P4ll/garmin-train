@@ -3,11 +3,13 @@ import os
 import sqlite3
 import stat
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from threading import Barrier
 
 import pytest
 
-from garmin_train.repository import files, garmin
+from garmin_train.repository import chats, database, files, garmin
+from garmin_train.repository.journal import Journal
 
 
 def _log(activity_id, **changes):
@@ -31,17 +33,67 @@ def test_migration_preserves_optional_fields_order_and_source_without_resurrecti
     del empty["program"]
     _legacy_log(tmp_path, empty)
 
-    assert files.read_workout(tmp_path, 42) == legacy
-    assert {log["activity_id"]: log for log in files.workout_logs(tmp_path)} == {42: legacy, 43: empty}
+    assert Journal(tmp_path).read(42) == legacy
+    assert {log["activity_id"]: log for log in Journal(tmp_path).logs()} == {42: legacy, 43: empty}
 
-    files.save_workout(tmp_path, 42, None)
-    files.save_workout(tmp_path, 43, None)
+    Journal(tmp_path).save(42, None)
+    Journal(tmp_path).save(43, None)
     _legacy_log(tmp_path, _log(44))
-    assert files.read_workout(tmp_path, 42) is None
-    assert not list(files.workout_logs(tmp_path))
+    assert Journal(tmp_path).read(42) is None
+    assert not Journal(tmp_path).logs()
     assert source.read_bytes() == source_bytes
-    with files.training_database(tmp_path) as db:
+    with database.read_transaction(tmp_path) as db:
         assert not db.execute("pragma foreign_key_check").fetchall()
+
+
+def test_unversioned_database_keeps_sqlite_values_instead_of_reimporting_json(tmp_path):
+    legacy = _legacy_log(tmp_path, _log(42, program="Stale JSON"))
+    _legacy_log(tmp_path, _log(41))
+    legacy_bytes = legacy.read_bytes()
+    path = tmp_path / "training.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            create table storage_migrations (name text primary key);
+            insert into storage_migrations values ('workout-json-v1');
+            create table workouts (activity_id integer primary key, date text not null, details text not null);
+            insert into workouts values (42, '2026-12-02', '{"program":"Updated in SQLite","revision":"saved"}');
+            create table workout_sets (
+                activity_id integer not null references workouts(activity_id) on delete cascade,
+                position integer not null,
+                payload text not null,
+                primary key (activity_id, position)
+            );
+            insert into workout_sets values (42, 0, '[4,"Squat",8,50,null]');
+            create table coach_turns (
+                id integer primary key, chat text not null, question text not null, answer text not null,
+                created text not null default (datetime('now', 'localtime'))
+            );
+            insert into coach_turns values (10, 'training', 'Question', 'Answer', '2026-12-02 20:10:00');
+        """)
+
+    journal = Journal(tmp_path)
+    assert journal.logs() == [_log(42, program="Updated in SQLite", revision="saved", sets=[[4, "Squat", 8, 50, None]])]
+    assert chats.conversations(tmp_path) == [("training", "Question", "2026-12-02 20:10:00")]
+    assert chats.messages(tmp_path, "training") == [("user", "Question"), ("assistant", "Answer")]
+    assert legacy.read_bytes() == legacy_bytes
+    journal.save(42, None)
+    with database.read_transaction(tmp_path) as db:
+        assert db.execute("pragma user_version").fetchone()[0] > 0
+        assert db.execute("select activity_id from workout_sets").fetchall() == []
+    assert journal.logs() == []
+
+
+@pytest.mark.parametrize("connect", [database.read_transaction, database.write_transaction, database.database_backup])
+def test_future_database_version_is_refused_without_modifying_contents(tmp_path, connect):
+    path = tmp_path / "training.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("pragma user_version = 999")
+    original = path.read_bytes()
+
+    with pytest.raises(sqlite3.DatabaseError, match="schema version: 999"), connect(tmp_path):
+        pytest.fail("Opened an unsupported database")
+
+    assert path.read_bytes() == original
 
 
 def test_failed_migration_rolls_back_and_can_retry(tmp_path):
@@ -50,12 +102,16 @@ def test_failed_migration_rolls_back_and_can_retry(tmp_path):
     bad_source.write_text("{", encoding="utf-8")
 
     with pytest.raises(json.JSONDecodeError):
-        files.read_workout(tmp_path, 41)
+        Journal(tmp_path).read(41)
+
+    with closing(sqlite3.connect(tmp_path / "training.sqlite3")) as db:
+        assert db.execute("pragma user_version").fetchone() == (0,)
+        assert db.execute("select name from sqlite_master where type = 'table'").fetchall() == []
 
     old_source.rename(old_source.with_suffix(".preserved"))
     repaired = _log(42, sets=[], label_keys=[])
     _legacy_log(tmp_path, repaired)
-    assert list(files.workout_logs(tmp_path)) == [repaired]
+    assert Journal(tmp_path).logs() == [repaired]
 
 
 @pytest.mark.parametrize(("current", "metadata"), [
@@ -92,48 +148,60 @@ def test_preexisting_json_backup_restores_prior_after_migration(tmp_path, monkey
 
     assert code == 0, err
     assert notes == {42: ["After", "Before"]}
-    assert files.read_workout(tmp_path, 42) == prior
+    assert Journal(tmp_path).read(42) == prior
     assert files.read_json(legacy) == current
     assert backup.read_bytes() == backup_bytes
 
 
 def test_failed_replacement_keeps_the_previous_workout(tmp_path):
     original = _log(42, revision="before")
-    files.save_workout(tmp_path, 42, original)
+    Journal(tmp_path).save(42, original)
     invalid = _log(42, program="After", sets=[[1, "Squat", 8, 20, None], [2, "Press", 8, float("nan"), None]])
 
     with pytest.raises(ValueError, match="Out of range float"):
-        files.save_workout(tmp_path, 42, invalid)
+        Journal(tmp_path).save(42, invalid)
 
-    assert files.read_workout(tmp_path, 42) == original
+    assert Journal(tmp_path).read(42) == original
     replacement = _log(42, sets=[], label_keys=[])
-    files.save_workout(tmp_path, 42, replacement)
-    assert files.read_workout(tmp_path, 42) == replacement
+    Journal(tmp_path).save(42, replacement)
+    assert Journal(tmp_path).read(42) == replacement
     assert not (tmp_path / "workouts").exists()
 
 
 def test_database_context_commits_rolls_back_enforces_foreign_keys_and_closes(tmp_path):
-    with files.training_database(tmp_path) as db:
+    with database.write_transaction(tmp_path) as db:
         db.execute("create table calendar (activity_id integer references workouts(activity_id))")
     with pytest.raises(sqlite3.ProgrammingError, match="closed"):
         db.execute("select 1")
 
-    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), files.training_database(tmp_path) as db:
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"), database.write_transaction(tmp_path) as db:
         db.execute("create table rolled_back (id integer)")
         db.execute("insert into calendar values (42)")
 
-    with files.training_database(tmp_path) as db:
+    with database.read_transaction(tmp_path) as db:
         assert db.execute("select * from calendar").fetchall() == []
         assert db.execute("select name from sqlite_master where name = 'rolled_back'").fetchone() is None
+
+
+def test_readers_see_committed_workout_while_a_writer_is_active(tmp_path):
+    journal = Journal(tmp_path)
+    original = _log(42)
+    journal.save(42, original)
+
+    with ThreadPoolExecutor(max_workers=1) as pool, database.write_transaction(tmp_path) as writer:
+        writer.execute("update workout_sets set payload = '[4,\"Squat\",8,80,null]' where position = 0")
+        assert pool.submit(journal.read, 42).result(timeout=2) == original
+
+    assert journal.read(42) == original | {"sets": [[4, "Squat", 8, 80, None], original["sets"][1]]}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_database_uses_private_permissions_on_create_and_reopen(tmp_path):
     database = tmp_path / "training.sqlite3"
-    assert files.read_workout(tmp_path, 42) is None
+    assert Journal(tmp_path).read(42) is None
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
     database.chmod(0o666)
-    assert files.read_workout(tmp_path, 42) is None
+    assert Journal(tmp_path).read(42) is None
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
 
 
@@ -146,12 +214,12 @@ def test_concurrent_first_launches_import_and_keep_independent_writes(tmp_path):
     def save(log):
         start.wait(timeout=5)
         with files.lock_workout(tmp_path, log["activity_id"]):
-            files.save_workout(tmp_path, log["activity_id"], log)
+            Journal(tmp_path).save(log["activity_id"], log)
 
     with ThreadPoolExecutor(max_workers=len(logs)) as pool:
         list(pool.map(save, logs))
 
-    assert {log["activity_id"]: log for log in files.workout_logs(tmp_path)} == {
+    assert {log["activity_id"]: log for log in Journal(tmp_path).logs()} == {
         log["activity_id"]: log for log in [legacy, *logs]
     }
 

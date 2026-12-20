@@ -8,6 +8,7 @@ from sqlite3 import OperationalError
 import pytest
 
 from garmin_train.domain.programs import Exercise
+from garmin_train.errors import StorageError, UpstreamError
 from garmin_train.handlers.cli.edit import edit_workout
 from garmin_train.handlers.cli.review import review
 from garmin_train.repository import files
@@ -139,7 +140,7 @@ def test_failed_preflight_creates_no_backup(tmp_path, monkeypatch, capsys):
     repository = Repository("preflight")
     enter(monkeypatch, "measure 1 10", "save")
 
-    with pytest.raises(OSError, match="Read failed"):
+    with pytest.raises(UpstreamError, match="Could not read workout sets from Garmin"):
         edit_workout(repository, Journal(tmp_path), 42)
 
     assert not repository.writes
@@ -148,15 +149,15 @@ def test_failed_preflight_creates_no_backup(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(("failure", "writes", "status", "error"), [
-    ("sets", ["sets"], "unchanged/unchanged", "Sets write failed"),
-    ("sets applied", ["sets"], "confirmed/unchanged", "Sets write failed"),
-    ("note", ["sets", "note"], "confirmed/unchanged", "Note write failed"),
-    ("note applied", ["sets", "note"], "confirmed/confirmed", "Note write failed"),
-    ("note and readback", ["sets", "note"], "unknown/unknown", "Note write failed"),
-    ("readback", ["sets", "note"], "unknown/unknown", "Read failed"),
+    ("sets", ["sets"], "unchanged/unchanged", "Could not save the changes in Garmin"),
+    ("sets applied", ["sets"], "confirmed/unchanged", "Could not save the changes in Garmin"),
+    ("note", ["sets", "note"], "confirmed/unchanged", "Could not save the changes in Garmin"),
+    ("note applied", ["sets", "note"], "confirmed/confirmed", "Could not save the changes in Garmin"),
+    ("note and readback", ["sets", "note"], "unknown/unknown", "Could not save the changes in Garmin"),
+    ("readback", ["sets", "note"], "unknown/unknown", "Could not read workout sets from Garmin"),
     ("mismatch", ["sets", "note"], "unknown/confirmed", "did not confirm the changes"),
-    ("journal", ["sets", "note"], "confirmed/confirmed", "Local save failed"),
-    ("aliases", ["sets", "note"], "confirmed/confirmed", "Local save failed"),
+    ("journal", ["sets", "note"], "confirmed/confirmed", "local data could not be saved"),
+    ("aliases", ["sets", "note"], "confirmed/confirmed", "local data could not be saved"),
 ])
 def test_save_failure_reports_only_readback_state(failure, writes, status, error, tmp_path, monkeypatch, capsys):
     repository = Repository(failure)
@@ -166,14 +167,14 @@ def test_save_failure_reports_only_readback_state(failure, writes, status, error
         def fail_journal(*args):
             raise OperationalError("Local save failed")
 
-        monkeypatch.setattr(files, "save_workout", fail_journal)
+        monkeypatch.setattr(Journal, "save", fail_journal)
     elif failure == "aliases":
         def fail_aliases(*args):
             raise OSError("Local save failed")
 
         monkeypatch.setattr(files, "save_aliases", fail_aliases)
     enter(monkeypatch, "code 1 SQUAT/GOBLET_SQUAT", "save")
-    exception = {"journal": OperationalError, "mismatch": ValueError}.get(failure, OSError)
+    exception = StorageError if failure in ("journal", "aliases") else UpstreamError
     with pytest.raises(exception, match=error):
         review(repository, Journal(tmp_path), 42, ("Legs", exercises), preview=False)
     out, err = capsys.readouterr()
@@ -191,7 +192,7 @@ def test_save_failure_reports_only_readback_state(failure, writes, status, error
     assert f"Garmin readback — sets: {sets}; note: {note}." in err
     assert "uv run app.py restore" in err and str(backup) in err
     assert not files.read_aliases(tmp_path)
-    journal = files.read_workout(tmp_path, 42)
+    journal = Journal(tmp_path).read(42)
     if failure == "aliases":
         assert journal["revision"] == recovery["revision"]
         assert journal["sets"][0] == [1, "My squat", 8, 15, 15]
@@ -205,7 +206,7 @@ def test_restore_command_copies_the_exact_backup_and_home(directory, tmp_path, m
     root = tmp_path / directory
     repository = Repository("sets")
     enter(monkeypatch, "measure 1 10", "save")
-    with pytest.raises(OSError, match="Sets write failed"):
+    with pytest.raises(UpstreamError, match="Could not save the changes in Garmin"):
         edit_workout(repository, Journal(root), 42)
     out, err = capsys.readouterr()
     command, = [line.removeprefix("Restore with: ") for line in err.splitlines() if line.startswith("Restore with: ")]

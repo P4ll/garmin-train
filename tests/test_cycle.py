@@ -60,11 +60,11 @@ def test_repository_stores_mondays_and_keeps_programs_independent(tmp_path):
 
 
 @pytest.fixture
-def coach_form(client, calendar, tmp_path, no_garmin):
+def coach_form(client, calendar, tmp_path, no_garmin, library):
     day = date.today() + timedelta(days=7)
     program = tmp_path / "upper.txt"
     program.write_text("# Верх\nЖим — 2 подхода\nРазминка — 1 подход\nТяга — 3 подхода\n", encoding="utf-8")
-    save_week(calendar, week_start(day), {day: str(program)})
+    save_week(calendar, library, week_start(day), {day: str(program)})
     page = client.get("/calendar", params={"week": day, "day": day})
     assert page.status_code == 200
     assert 'action="/coach/plan"' in page.text

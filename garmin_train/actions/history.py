@@ -3,20 +3,20 @@ from collections.abc import Sequence
 from datetime import date
 from typing import TypedDict, cast
 
+from garmin_train.actions.plan import review_plans_for
 from garmin_train.actions.ports import Journal, Schedule
 from garmin_train.actions.review import WorkoutSummary, summarize_workouts
-from garmin_train.actions.workspace import Workspace
+from garmin_train.actions.workspace import Library
 from garmin_train.domain import progress
 from garmin_train.domain.catalog import Catalog, format_code
 from garmin_train.domain.workout import WorkoutLog
 
 
-def exercise_progress(workspace: Workspace, exercise: str, start: date, end: date) -> list[progress.DayProgress]:
-    journal = workspace.journal
+def exercise_progress(journal: Journal, exercise: str, start: date, end: date) -> list[progress.DayProgress]:
     catalog = journal.catalog()
     code = progress.resolve_exercise(exercise, catalog, journal.read_aliases)
     sessions = progress.exercise_sessions(
-        workspace.logs(), exercise, catalog=catalog, start=start, end=end, code=code
+        journal.workouts(start, end), exercise, catalog=catalog, start=start, end=end, code=code
     )
     return progress.exercise_progress(sessions)
 
@@ -33,14 +33,15 @@ class HistoryRow(TypedDict):
 def workout_summaries(
     logs: Sequence[WorkoutLog],
     calendar: Schedule,
+    library: Library,
     journal: Journal,
     *,
     history: Sequence[WorkoutLog] | None = None,
 ) -> dict[int, WorkoutSummary]:
     days = {log["activity_id"]: date.fromisoformat(log["date"]) for log in logs if log["sets"]}
     if history is None:
-        history = calendar.workouts(date.min, max(days.values())) if days else []
-    return summarize_workouts(logs, history, calendar.review_plans_for(days), journal.catalog())
+        history = journal.workouts(date.min, max(days.values())) if days else []
+    return summarize_workouts(logs, history, review_plans_for(calendar, library, days), journal.catalog())
 
 
 def recent_exercise_names(log: WorkoutLog, catalog: Catalog, limit: int) -> list[str]:

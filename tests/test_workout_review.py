@@ -2,10 +2,9 @@ from datetime import date
 
 import pytest
 from garmin_helpers import GarminReads
-from web_helpers import submit
+from web_helpers import field, submit
 
 from garmin_train.actions import plan
-from garmin_train.repository import files
 from garmin_train.repository.journal import Journal
 
 pytestmark = pytest.mark.usefixtures("no_garmin")
@@ -13,7 +12,7 @@ MONDAY = date(2026, 11, 30)
 DAY = date(2026, 12, 2)
 
 
-def test_import_suggests_reordered_plan_without_writing_or_replacing_targets(tmp_path, client, calendar):
+def test_import_suggests_reordered_plan_without_writing_or_replacing_targets(tmp_path, client, calendar, library):
     path = tmp_path / "full.toml"
     path.write_text(
         """name = "Силовая А"
@@ -30,7 +29,7 @@ sets = 2
 """,
         encoding="utf-8",
     )
-    plan.save_week(calendar, MONDAY, {MONDAY: str(path), DAY: "back"})
+    plan.save_week(calendar, library, MONDAY, {MONDAY: str(path), DAY: "back"})
     path.write_text(path.read_text().replace("22.5", "50"), encoding="utf-8")
     rows = [
         {
@@ -50,9 +49,10 @@ sets = 2
         )
     ]
     assert GarminReads({72: {"exerciseSets": rows}}).sync(tmp_path).with_sets == 1
-    before = files.read_workout(tmp_path, 72)
+    before = Journal(tmp_path).read(72)
     assert 'href="/workouts/72"' in client.get("/journal").text
-    assert 'value="72" selected' in client.get(f"/calendar?week={MONDAY}").text
+    page = client.get(f"/calendar?week={MONDAY}")
+    assert 'value="72" selected' in page.text
     text = client.get("/workouts/72").text
     assert "Похожая тренировка" in text and "Силовая А" in text and "4 из 4" in text
     assert "Порядок упражнений изменился" in text
@@ -60,22 +60,21 @@ sets = 2
     assert "10 × 50" not in text
     assert "Подтвердить в календаре" in text
     assert not calendar.linked_activity_ids()
-    submit(client, "/link", day=MONDAY, activity=72)
+    submit(client, "/link", day=MONDAY, activity=72, link_version=field(page, "link_version"))
     assert calendar.linked_activity_ids() == {72}
     linked = client.get("/workouts/72").text
     assert "Силовая А" in linked and "4 из 4" in linked and "10 × 22,5" in linked
     assert "Подтвердить в календаре" not in linked
-    assert files.read_workout(tmp_path, 72) == before
+    assert Journal(tmp_path).read(72) == before
 
 
-def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp_path, calendar):
+def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp_path, calendar, library, journal):
     path = tmp_path / "gym.txt"
     path.write_text("# Зал\nЖим — 2 подхода\nТяга — 1 подход\n", encoding="utf-8")
-    plan.save_week(calendar, MONDAY, {DAY: str(path)})
+    plan.save_week(calendar, library, MONDAY, {DAY: str(path)})
     Journal(tmp_path).save_weight_steps(str(path), {"Жим": 2.5})
     for ident, weight in [(1, 30), (2, 35), (3, 100)]:
-        files.save_workout(
-            tmp_path,
+        Journal(tmp_path).save(
             ident,
             {
                 "activity_id": ident,
@@ -84,14 +83,14 @@ def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp
                 "sets": [[1, "Жим", 12, 60, 30], [2, "Жим", 12, 60, 32], [3, "Тяга", 10, weight, 30]],
             },
         )
-    plan.link_activity(calendar, DAY, 2)
+    plan.link_activity(calendar, journal, DAY, 2)
     text = client.get("/workouts/2").text
     assert "1790 кг" in text and "+2,9%" in text
     assert "Личный рекорд" in text and "10 × 30" in text and "10 × 100" not in text
     assert "Следующий раз · 62,5 кг" in text
-    log = files.read_workout(tmp_path, 2)
+    log = Journal(tmp_path).read(2)
     log["sets"][-1] = [3, "UNKNOWN", None, None, 30]
-    files.save_workout(tmp_path, 2, log)
+    Journal(tmp_path).save(2, log)
     text = client.get("/workouts/2").text
     assert "2 из 3" in text and "Не выполнено" in text
     assert "Неполные данные" in text and "% к прошлой" not in text
@@ -100,14 +99,13 @@ def test_local_review_compares_with_past_only_and_marks_missing_data(client, tmp
     assert 'href="/workouts/2/edit"' in text
 
 
-def test_ambiguous_match_keeps_unplanned_session_local(client, tmp_path, calendar):
+def test_ambiguous_match_keeps_unplanned_session_local(client, tmp_path, calendar, library):
     for name in ("a", "b"):
         (tmp_path / f"{name}.txt").write_text(
             f"# {name}\nТяга — 1 подход\nЖим — 1 подход\n", encoding="utf-8"
         )
-    plan.save_week(calendar, MONDAY, {MONDAY: "a.txt", DAY: "b.txt"})
-    files.save_workout(
-        tmp_path,
+    plan.save_week(calendar, library, MONDAY, {MONDAY: "a.txt", DAY: "b.txt"})
+    Journal(tmp_path).save(
         42,
         {
             "date": str(DAY),

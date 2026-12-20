@@ -1,8 +1,15 @@
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from secrets import token_urlsafe
 from typing import cast
 
-from garmin_train.domain.coach import GymBlock
+from garmin_train.domain.coach import GymBlock, UploadReceipt
 from garmin_train.domain.constants.activity import STRENGTH
+from garmin_train.errors import ConflictError
+from garmin_train.repository.database import read_transaction, write_transaction
+from garmin_train.repository.files import file_lock
 
 
 def _step(order: int, kind: tuple[int, str], condition: tuple[int, str], value: int | None) -> dict[str, object]:
@@ -60,3 +67,36 @@ def watch_program(title: str, blocks: Iterable[GymBlock]) -> dict[str, object]:
         "estimatedDurationInSecs": 0,
         "workoutSegments": [{"segmentOrder": 1, "sportType": sport, "workoutSteps": steps}],
     }
+
+
+@dataclass(frozen=True)
+class WatchUploads:
+    root: Path
+
+    def receipt(self, version: str) -> UploadReceipt | None:
+        with read_transaction(self.root) as db:
+            row = db.execute("select attempt, workout_id from watch_uploads where version = ?", (version,)).fetchone()
+        return UploadReceipt(*row) if row else None
+
+    @contextmanager
+    def reserve(self, version: str, retry: str | None) -> Iterator[Callable[[int], None]]:
+        # The file lock spans the network call; SQLite transactions never do.
+        with file_lock(self.root / ".watch-upload.lock", "Отправка на часы уже выполняется."):
+            receipt = self.receipt(version)
+            if receipt and receipt.workout_id is not None:
+                raise ConflictError(f"Программа {receipt.workout_id} уже создана в Garmin Connect.")
+            if receipt and retry != receipt.attempt:
+                raise ConflictError("Проверь библиотеку Garmin Connect и открой тренировку заново.")
+            attempt = token_urlsafe(24)
+            with write_transaction(self.root) as db:
+                db.execute(
+                    """insert into watch_uploads(version, attempt) values (?, ?)
+                       on conflict(version) do update set attempt = excluded.attempt""",
+                    (version, attempt),
+                )
+
+            def uploaded(workout_id: int) -> None:
+                with write_transaction(self.root) as db:
+                    db.execute("update watch_uploads set workout_id = ? where version = ?", (workout_id, version))
+
+            yield uploaded

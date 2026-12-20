@@ -2,8 +2,15 @@ from dataclasses import dataclass
 from hashlib import sha256
 from json import dumps
 
-from garmin_train.actions.workspace import GarminAccess, Workspace
+from garmin_train.actions.ports import Journal
+from garmin_train.actions.workspace import GarminAccess
 from garmin_train.domain.workout import WorkoutLog
+from garmin_train.errors import (
+    ApplicationError,
+    ConflictError,
+    StorageError,
+    UpstreamError,
+)
 
 
 @dataclass(frozen=True)
@@ -13,15 +20,15 @@ class RenamePreview:
     version: str
 
 
-class RenameConflict(ValueError):
+class RenameConflict(ConflictError):
     pass
 
 
-class RenameFailed(ValueError):
+class RenameFailed(UpstreamError):
     pass
 
 
-class JournalUpdateFailed(ValueError):
+class JournalUpdateFailed(StorageError):
     pass
 
 
@@ -29,10 +36,11 @@ def _rename_in_garmin(
     access: GarminAccess, log: WorkoutLog, activity_id: int, name: str, target: str, version: str | None
 ) -> RenamePreview | None:
     original = log.get("program", "")
+    garmin = access.connect()
+    read_errors: tuple[type[Exception], ...] = (UpstreamError, *access.errors)
     try:
-        garmin = access.connect()
         current = garmin.activity_name(activity_id)
-    except access.errors:
+    except read_errors:
         raise RenameFailed("Не удалось прочитать название в Garmin. Журнал не изменён.") from None
     fingerprint = sha256(dumps([activity_id, original, current, name]).encode()).hexdigest()
     if target == "garmin":
@@ -40,7 +48,7 @@ def _rename_in_garmin(
     if fingerprint != version:
         raise RenameConflict("Название изменилось после предпросмотра. Проверь тренировку заново.")
     if current != name:
-        write_errors: tuple[type[Exception], ...] = (*access.errors, ValueError)
+        write_errors: tuple[type[Exception], ...] = (ApplicationError, *access.errors, ValueError)
         try:
             garmin.save_activity_name(activity_id, name)
             confirmed = garmin.activity_name(activity_id) == name
@@ -52,9 +60,9 @@ def _rename_in_garmin(
 
 
 def rename_workout(
-    workspace: Workspace, activity_id: int, name: str, target: str, original_name: str | None, version: str | None
+    journal: Journal, access: GarminAccess, activity_id: int, name: str, target: str,
+    original_name: str | None, version: str | None,
 ) -> RenamePreview | bool | None:
-    journal, access = workspace.journal, workspace.garmin
     with journal.lock(activity_id):
         log = journal.read(activity_id)
         if log is None:
@@ -68,7 +76,7 @@ def rename_workout(
             if preview is not None:
                 return preview
         if original != name:
-            storage_errors: tuple[type[Exception], ...] = (OSError, *journal.errors)
+            storage_errors: tuple[type[Exception], ...] = (StorageError, OSError, *journal.errors)
             try:
                 journal.rename(activity_id, name, from_garmin=remote)
             except storage_errors:

@@ -7,6 +7,7 @@ from garmin_train.actions import plan
 from garmin_train.actions.plan import Slot, week_start
 from garmin_train.actions.training import Prescription, prescription
 from garmin_train.actions.workspace import Workspace
+from garmin_train.errors import InputError
 from garmin_train.i18n import language, terminal_text, tr
 
 
@@ -15,12 +16,13 @@ def workout_plan(ctx: click.Context, week: date | None) -> None:
         return
     today = date.today()
     calendar = ctx.obj.calendar
-    monday, confirmed, slots = plan.calendar_view(calendar, week, today)
+    monday, confirmed, slots = plan.calendar_view(calendar, ctx.obj.library, week, today)
     if not confirmed:
         _print_week(slots, today, proposed=True)
         click.echo(tr("Proposal only. Run plan set to confirm it."))
     else:
-        _print_week(slots, today, suggested=plan.completion_suggestions(calendar, monday, ctx.obj.journal.catalog()))
+        suggested = plan.completion_suggestions(calendar, ctx.obj.library, ctx.obj.journal, monday)
+        _print_week(slots, today, suggested=suggested)
 
 
 def _print_week(
@@ -45,7 +47,7 @@ def save_week(ctx: click.Context, assignments: tuple[str, ...], week: date | Non
     assert ctx.parent is not None
     group_week = ctx.parent.params["week"]
     if week is not None and group_week is not None and week_start(week) != week_start(group_week):
-        raise ValueError(tr("The two --week options select different weeks."))
+        raise InputError("The two --week options select different weeks.")
     week = week or group_week
     try:
         schedule = {}
@@ -56,14 +58,14 @@ def save_week(ctx: click.Context, assignments: tuple[str, ...], week: date | Non
                 raise ValueError
             schedule[day] = program
     except ValueError as exc:
-        raise ValueError(tr("Use unique assignments in YYYY-MM-DD=PROGRAM format.")) from exc
+        raise InputError("Use unique assignments in YYYY-MM-DD=PROGRAM format.") from exc
     today = date.today()
-    slots = plan.confirm_week(calendar, schedule, week, today)
+    slots = plan.confirm_week(calendar, ctx.obj.library, schedule, week, today)
     _print_week(slots, today)
 
 
 def link_workout(workspace: Workspace, day: date, activity: int) -> None:
-    plan.link_activity(workspace.calendar, day, activity)
+    plan.link_activity(workspace.calendar, workspace.journal, day, activity)
     click.echo(tr("Linked {day} to Garmin workout {activity}.", day=day, activity=activity))
 
 
@@ -78,11 +80,11 @@ def coach_workout(workspace: Workspace, program: str | None, increments: tuple[s
     if program is None:
         slot = calendar.next_slot(today)
         if slot is None:
-            raise ValueError(tr("No confirmed upcoming workout. Run plan or specify --program."))
+            raise InputError("No confirmed upcoming workout. Run plan or specify --program.")
         click.echo(tr("Planned workout: {day}", day=slot.day))
     else:
-        slot = Slot(today, calendar.reference(program))
-    workout = prescription(calendar, workspace.journal, slot, today, step_overrides=_weight_steps(increments))
+        slot = Slot(today, workspace.library.reference(program))
+    workout = prescription(workspace.library, workspace.journal, slot, today, step_overrides=_weight_steps(increments))
     click.echo(terminal_text(workout.title))
     lines: list[str] | None = [] if explain else None
     for line in _recommendation_lines(workout):
@@ -126,4 +128,4 @@ def _weight_steps(increments: Iterable[str]) -> dict[int, float]:
             steps[number] = weight
         return steps
     except ValueError as exc:
-        raise ValueError(tr("Use one positive kg increment per exercise, e.g. --step-kg 2=2.5.")) from exc
+        raise InputError("Use one positive kg increment per exercise, e.g. --step-kg 2=2.5.") from exc

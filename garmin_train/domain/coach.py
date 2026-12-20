@@ -21,6 +21,7 @@ from garmin_train.domain.programs import Exercise, is_warmup, require_set_counts
 from garmin_train.domain.progress import ExerciseSession, exercise_sessions
 from garmin_train.domain.trends import plateau
 from garmin_train.domain.workout import WorkoutLog
+from garmin_train.errors import InputError
 from garmin_train.i18n import tr
 
 
@@ -32,6 +33,12 @@ class Recommendation:
     weight_kg: float | None
     reason: str
     set_weights: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True)
+class UploadReceipt:
+    attempt: str
+    workout_id: int | None
 
 
 class GymBlock(TypedDict):
@@ -61,7 +68,7 @@ def _validate_targets(
         or any(type(reps) is not int for reps in rep_range)
         or not 0 < rep_range[0] <= rep_range[1]
     ):
-        raise ValueError(tr("The rep range must contain two positive integers in ascending order."))
+        raise InputError("The rep range must contain two positive integers in ascending order.")
     if any(
         type(number) is not int
         or not 1 <= number <= len(exercises)
@@ -70,7 +77,7 @@ def _validate_targets(
         or step <= 0
         for number, step in steps.items()
     ):
-        raise ValueError(tr("Use one positive kg increment per exercise, e.g. --step-kg 2=2.5."))
+        raise InputError("Use one positive kg increment per exercise, e.g. --step-kg 2=2.5.")
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ from itertools import chain
 from rapidfuzz.distance import DamerauLevenshtein
 
 from garmin_train.domain.constants.catalog import MUSCLES
+from garmin_train.errors import InputError
 from garmin_train.i18n import language, tr
 
 type ExerciseCode = tuple[str, str | None]
@@ -29,11 +30,11 @@ def format_code(code: Sequence[str | None]) -> str:
 
 def parse_code(raw: object, where: str, catalog: Catalog) -> ExerciseCode:
     if not isinstance(raw, str):
-        raise ValueError(tr("{where}: the Garmin code must be a string.", where=where))
+        raise InputError("{where}: the Garmin code must be a string.", where=where)
     category, _, variant = raw.partition("/")
     code = category if variant in ("", category) else raw
     if code not in catalog:
-        raise ValueError(tr("{where}: unknown Garmin code {code!r}; see catalog.", where=where, code=raw))
+        raise InputError("{where}: unknown Garmin code {code!r}; see catalog.", where=where, code=raw)
     return category, variant if "/" in code else None
 
 
@@ -68,7 +69,7 @@ def _muscle_code(muscle: str, labels: Mapping[str, str]) -> str:
     for code, label in MUSCLES.items():
         if key in (normalize(code), normalize(label), normalize(tr(label, locale="ru"))):
             return code
-    raise ValueError(tr("Unknown muscle group. Available: {groups}", groups=", ".join(sorted(labels.values()))))
+    raise InputError("Unknown muscle group. Available: {groups}", groups=", ".join(sorted(labels.values())))
 
 
 def _catalog_matches(

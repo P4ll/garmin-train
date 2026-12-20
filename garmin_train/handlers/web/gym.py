@@ -6,6 +6,7 @@ from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 
 from garmin_train.actions.training import gym_workout, send_to_watch
+from garmin_train.errors import InputError
 from garmin_train.handlers.web.common import (
     STATIC,
     flash,
@@ -13,25 +14,27 @@ from garmin_train.handlers.web.common import (
     render,
     url_for,
 )
-from garmin_train.handlers.web.dependencies import Fields, WorkspaceDep
+from garmin_train.handlers.web.dependencies import (
+    CalendarDep,
+    Fields,
+    GarminDep,
+    JournalDep,
+    LibraryDep,
+)
 
 
-def gym(request: Request, form: Fields, workspace: WorkspaceDep) -> Response:
+def gym(
+    request: Request, form: Fields, calendar: CalendarDep, journal: JournalDep, library: LibraryDep, garmin: GarminDep
+) -> Response:
     today = date.today()
     day = parse_day(request.query_params.get("day", str(today)))
-    title, blocks, confirmed = gym_workout(workspace.calendar, workspace.journal, day, today)
-    payload = workspace.garmin.watch_program(title, blocks)
+    title, blocks, confirmed = gym_workout(calendar, library, journal, day, today)
+    payload = garmin.watch_program(title, blocks)
     version = sha256(dumps([str(day), payload], sort_keys=True).encode()).hexdigest()
     if request.method == "POST":
         if form.get("version") != version or form.get("confirm") != "yes":
-            raise ValueError("Проверь актуальный план и подтверди отправку.")
-        if request.session.get("pushed") == version:
-            raise ValueError("Эта тренировка уже отправлена с этого браузера.")
-
-        def mark_uploaded() -> None:
-            request.session["pushed"] = version
-
-        send_to_watch(workspace.garmin, payload, mark_uploaded)
+            raise InputError("Проверь актуальный план и подтверди отправку.")
+        send_to_watch(garmin, payload, version, form.get("retry"))
         flash(request, "Garmin принял запрос отправки. Синхронизируй часы с Garmin Connect.", "success")
         return RedirectResponse(url_for(request, "gym", day=day), 303)
     context = {"title": title, "blocks": blocks, "day": day, "confirmed": confirmed, "version": version}
@@ -45,4 +48,4 @@ def gym(request: Request, form: Fields, workspace: WorkspaceDep) -> Response:
         )
         response.headers["Content-Disposition"] = f'attachment; filename="gym-{day}.html"'
         return response
-    return render(request, "gym.html", **context)
+    return render(request, "gym.html", **context, receipt=garmin.uploads.receipt(version))

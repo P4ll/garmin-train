@@ -13,10 +13,16 @@ from garmin_train.actions.history import (
     recent_exercise_names,
     workout_summaries,
 )
+from garmin_train.actions.plan import review_plans_for
 from garmin_train.actions.review import review_workout
 from garmin_train.handlers.web.common import render, require_activity, url_for
 from garmin_train.handlers.web.constants.journal import METRICS, PAGE_SIZE
-from garmin_train.handlers.web.dependencies import CalendarDep, Fields, JournalDep
+from garmin_train.handlers.web.dependencies import (
+    CalendarDep,
+    Fields,
+    JournalDep,
+    LibraryDep,
+)
 
 type _Metric = Literal["weight", "reps", "volume"]
 
@@ -95,7 +101,7 @@ def _chart(history: list[HistoryRow], metric: _Metric, label: str) -> _Chart:
     }
 
 
-def journal(request: Request, store: JournalDep, calendar: CalendarDep) -> Response:
+def journal(request: Request, store: JournalDep, calendar: CalendarDep, library: LibraryDep) -> Response:
     filters = {key: request.query_params.get(key, "").strip() for key in ("q", "date_from", "date_to")}
     try:
         start, end = _dates(filters["date_from"], filters["date_to"])
@@ -105,7 +111,7 @@ def journal(request: Request, store: JournalDep, calendar: CalendarDep) -> Respo
     logs, has_more = store.page(
         start, end, search=filters["q"], limit=PAGE_SIZE, offset=(page - 1) * PAGE_SIZE
     )
-    summaries = workout_summaries(logs, calendar, store)
+    summaries = workout_summaries(logs, calendar, library, store)
     catalog = store.catalog()
     entries = [
         (log, recent_exercise_names(log, catalog, limit=3), summaries[log["activity_id"]]) for log in logs
@@ -113,7 +119,9 @@ def journal(request: Request, store: JournalDep, calendar: CalendarDep) -> Respo
     return render(request, "journal.html", filters=filters, entries=entries, page=page, has_more=has_more)
 
 
-def workout_detail(request: Request, store: JournalDep, calendar: CalendarDep, activity_id: int) -> Response:
+def workout_detail(
+    request: Request, store: JournalDep, calendar: CalendarDep, library: LibraryDep, activity_id: int
+) -> Response:
     require_activity(activity_id)
     if (log := store.read(activity_id)) is None:
         raise HTTPException(404)
@@ -122,8 +130,8 @@ def workout_detail(request: Request, store: JournalDep, calendar: CalendarDep, a
     efforts = {}
     if groups:
         day = date.fromisoformat(log["date"])
-        plans = calendar.review_plans(activity_id, day)
-        history = calendar.workouts(date.min, day)
+        plans = review_plans_for(calendar, library, {activity_id: day})[activity_id]
+        history = store.workouts(date.min, day)
         efforts = store.efforts(history)
         review = review_workout(log, history, plans, store, efforts)
     return render(
@@ -156,9 +164,9 @@ def save_workout_effort(
     return RedirectResponse(url_for(request, "workout_detail", activity_id=activity_id, _anchor=f"effort-set-{number}"), 303)
 
 
-def progress_view(request: Request, store: JournalDep, calendar: CalendarDep) -> Response:
+def progress_view(request: Request, store: JournalDep) -> Response:
     filters = {key: request.query_params.get(key, "").strip() for key in ("exercise", "date_from", "date_to")}
-    workouts = calendar.workouts(date.min, date.max)
+    workouts = store.workouts(date.min, date.max)
     choices = exercise_choices(workouts, store.catalog())
     automatic = not filters["exercise"]
     try:

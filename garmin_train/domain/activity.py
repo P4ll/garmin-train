@@ -13,6 +13,7 @@ from garmin_train.domain.constants.activity import (
     NOTE_SET_LINE,
     NOTE_START,
 )
+from garmin_train.errors import InputError
 from garmin_train.i18n import tr
 
 if TYPE_CHECKING:
@@ -116,17 +117,15 @@ def propose(
         for choice, ranges in enumerate(numbered, 1):
             for first, last in ranges:
                 if last > len(active):
-                    raise ValueError(
-                        tr(
-                            "Set {last} does not exist: Garmin recorded {count} sets.",
-                            last=last,
-                            count=len(active),
-                        )
+                    raise InputError(
+                        "Set {last} does not exist: Garmin recorded {count} sets.",
+                        last=last,
+                        count=len(active),
                     )
                 for number in range(first, last + 1):
                     i = active[number - 1]
                     if assignments[i] is not None:
-                        raise ValueError(tr("Set {number} is listed more than once.", number=number))
+                        raise InputError("Set {number} is listed more than once.", number=number)
                     assignments[i] = choice
         return assignments
     missing = sum(ex.count is None for ex in exercises)
@@ -166,7 +165,7 @@ def parse_integer(value: str, error: str) -> int:
     try:
         return int(value)
     except ValueError as exc:
-        raise ValueError(tr(error)) from exc
+        raise InputError(error) from exc
 
 
 def parse_measurements(fields: Sequence[str]) -> Measurements:
@@ -174,7 +173,7 @@ def parse_measurements(fields: Sequence[str]) -> Measurements:
     if fields and fields[0] != ".":
         reps = None if fields[0] == "-" else parse_integer(fields[0], "Reps must be an integer.")
         if reps is not None and reps < 0:
-            raise ValueError(tr("Reps must be non-negative."))
+            raise InputError("Reps must be non-negative.")
         updated["repetitionCount"] = reps
     if len(fields) == 2 and fields[1] != ".":
         if fields[1] == "-":
@@ -183,9 +182,9 @@ def parse_measurements(fields: Sequence[str]) -> Measurements:
             try:
                 grams = Decimal(fields[1].replace(",", ".")) * 1000
             except InvalidOperation as exc:
-                raise ValueError(tr("Weight must be a number in kg.")) from exc
+                raise InputError("Weight must be a number in kg.") from exc
             if not grams.is_finite() or not 0 <= grams <= 10_000_000 or grams != grams.to_integral_value():
-                raise ValueError(tr("Weight must be between 0 and 10000 kg, to the nearest gram."))
+                raise InputError("Weight must be between 0 and 10000 kg, to the nearest gram.")
             updated["weight"] = int(grams)
     return updated
 
@@ -202,7 +201,7 @@ def _split_note(description: str) -> tuple[str, list[str]]:
         or NOTE_START in tail
         or tail.count(NOTE_END) != 1
     ):
-        raise ValueError(tr("The garmin-train note block was edited manually. Fix it in Garmin before saving."))
+        raise InputError("The garmin-train note block was edited manually. Fix it in Garmin before saving.")
     return first.removesuffix("\n\n"), tail[1:].removesuffix(f"\n{NOTE_END}").split("\n")
 
 
@@ -267,9 +266,7 @@ def apply_program(
     for number, (i, choice) in enumerate(assignments.items(), 1):
         row = rows[i]
         if choice is None:
-            raise ValueError(
-                tr("Set {number}: choose an exercise or 0 to keep the Garmin label.", number=number)
-            )
+            raise InputError("Set {number}: choose an exercise or 0 to keep the Garmin label.", number=number)
         if not choice:
             names.append(recorded_name(row))
             continue

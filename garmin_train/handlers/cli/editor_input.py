@@ -1,11 +1,29 @@
+import os
 import sys
+from pathlib import Path
+from shlex import quote
 
 from garmin_train.actions.ports import Garmin
-from garmin_train.i18n import tr
+from garmin_train.i18n import terminal_text, tr
 
 
-def report_save(message: str, *, error: bool = False) -> None:
+def _shell_path(path: Path) -> str:
+    absolute = str(path.absolute())
+    if absolute == terminal_text(absolute):
+        return quote(absolute)
+    # Encode terminal controls without putting them in the copyable command.
+    if absolute.endswith("\n"):
+        # Only the home directory can end in a newline, which substitution would strip.
+        absolute += "/."
+    octets = "".join(f"\\0{byte:03o}" for byte in os.fsencode(absolute))
+    return f"\"$(printf '%b' '{octets}')\""
+
+
+def report_save(message: str, *, error: bool = False, recovery: Path | None = None) -> None:
     print(message, file=sys.stderr if error else sys.stdout, flush=True)
+    if recovery:
+        command = f"GARMIN_TRAIN_HOME={_shell_path(recovery.parent.parent)} uv run app.py restore {_shell_path(recovery)}"
+        print(tr("Restore with: {command}", command=command), file=sys.stderr, flush=True)
 
 
 def latest_activity_id(repository: Garmin) -> int | None:

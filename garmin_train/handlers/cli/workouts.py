@@ -18,6 +18,7 @@ from garmin_train.actions.history import exercise_progress
 from garmin_train.actions.ports import Garmin
 from garmin_train.actions.sync import sync
 from garmin_train.actions.workspace import Workspace
+from garmin_train.errors import AuthenticationError, InputError
 from garmin_train.handlers.cli import edit, review
 from garmin_train.i18n import terminal_text, tr
 
@@ -28,10 +29,10 @@ def _connect(workspace: Workspace) -> Garmin:
         repository = garmin.resume()
         if repository is not None:
             return repository
-    except garmin.expired:
+    except (AuthenticationError, garmin.expired):
         click.echo(tr("The Garmin session expired. Sign in again."), err=True)
     if not sys.stdin.isatty():
-        raise ValueError(tr("Run this command in a terminal to sign in to Garmin."))
+        raise AuthenticationError("Run this command in a terminal to sign in to Garmin.")
     repository, has_token = garmin.sign_in(
         input(tr("Garmin email: ")).strip(),
         getpass(tr("Garmin password: ")),
@@ -66,7 +67,10 @@ def edit_activity(workspace: Workspace, activity: int | Literal["choose"] | None
 
 
 def review_activity(workspace: Workspace, activity: int | None, program: str | None, preview: bool) -> None:
-    source = workspace.library.source(program) if program is not None else None
+    try:
+        source = workspace.library.source(program) if program is not None else None
+    except FileNotFoundError as exc:
+        raise InputError("Program file {name!r} was not found.", name=Path(program or "").name) from exc
     review.review(_connect(workspace), workspace.journal, activity, source, preview)
 
 
@@ -75,13 +79,13 @@ def restore_activity(workspace: Workspace, backup: Path) -> None:
 
 
 def export_workouts(workspace: Workspace, start: date, end: date, csv_path: Path) -> None:
-    count = export(workspace.logs(), start, end, csv_path, workspace.write_csv)
+    count = export(workspace.journal, start, end, csv_path, workspace.write_csv)
     click.echo(tr("CSV: {path} (workouts: {count})", path=terminal_text(csv_path), count=count))
 
 
 def sync_workouts(workspace: Workspace, start: date, end: date) -> int:
     if end < start:
-        raise ValueError(tr("The end date is before the start date."))
+        raise InputError("The end date is before the start date.")
     report = sync(workspace.journal, _connect(workspace), start, end)
     click.echo(
         tr(
@@ -102,9 +106,9 @@ def sync_workouts(workspace: Workspace, start: date, end: date) -> int:
 def show_progress(workspace: Workspace, exercise: str, days: int) -> None:
     today = date.today()
     start = date.fromordinal(max(1, today.toordinal() - days + 1))
-    results = exercise_progress(workspace, exercise, start, today)
+    results = exercise_progress(workspace.journal, exercise, start, today)
     if not results:
-        raise ValueError(tr("No sets for this exercise in the selected period."))
+        raise InputError("No sets for this exercise in the selected period.")
     click.echo(tr("Date | Best set | Recorded volume (kg × reps)"))
     for item in results:
         best = f"{item.best[0]:g} kg × {item.best[1]}" if item.best else "—"

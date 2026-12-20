@@ -8,9 +8,9 @@ from web_helpers import field, submit
 
 from garmin_train.actions import plan
 from garmin_train.domain.plan import Slot, week_start
-from garmin_train.repository import files
 from garmin_train.repository.constants import storage
 from garmin_train.repository.garmin import GarminRepository
+from garmin_train.repository.journal import Journal
 
 
 def _week_text(page):
@@ -25,7 +25,8 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, cal
     assert "Предложение на неделю" in preview.text
     assert "Спина" in preview.text
 
-    saved = submit(client, "/week", week=monday, **{str(tuesday): "back", str(thursday): "chest-arm"})
+    saved = submit(client, "/week", week=monday, week_version=field(preview, "week_version"),
+                   **{str(tuesday): "back", str(thursday): "chest-arm"})
 
     assert saved.status_code == 200
     assert "Расписание сохранено." in saved.text
@@ -37,12 +38,12 @@ def test_browser_can_move_a_suggested_workout_without_an_activity_id(client, cal
 
 
 @pytest.mark.parametrize("confirmed", [False, True])
-def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp_path, calendar, confirmed):
+def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp_path, calendar, confirmed, library):
     monday = week_start(date.today()) - timedelta(days=7)
     friday = monday + timedelta(days=4)
-    files.save_workout(tmp_path, 4, {"date": str(friday), "activity_id": 4, "program": "Ноги и пресс", "sets": []})
+    Journal(tmp_path).save(4, {"date": str(friday), "activity_id": 4, "program": "Ноги и пресс", "sets": []})
     if confirmed:
-        plan.save_week(calendar, monday, {friday: "chest-arm"})
+        plan.save_week(calendar, library, monday, {friday: "chest-arm"})
 
     page = client.get("/", params={"week": friday})
 
@@ -54,13 +55,13 @@ def test_previous_friday_shows_recorded_workout_separately_from_plan(client, tmp
     assert "Предложение на неделю" not in text
 
 
-def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(client, tmp_path, calendar):
+def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(client, tmp_path, calendar, library):
     monday = week_start(date.today()) - timedelta(days=7)
     thursday = monday + timedelta(days=3)
     friday = monday + timedelta(days=4)
-    plan.save_week(calendar, monday, {monday: "back", friday: "chest-arm"})
+    plan.save_week(calendar, library, monday, {monday: "back", friday: "chest-arm"})
     title = "Тяги <после работы>"
-    files.save_workout(tmp_path, 421337, {"date": str(thursday), "activity_id": 421337, "program": title,
+    Journal(tmp_path).save(421337, {"date": str(thursday), "activity_id": 421337, "program": title,
                                          "sets": [[1, "T-bar row", 10, 40, None]]})
     page = client.get("/", params={"week": monday})
     option = r'<option\b[^>]*\bvalue="421337"'
@@ -68,7 +69,7 @@ def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(clie
     assert f"{thursday:%d.%m} · Тяги &lt;после работы&gt;" in _week_text(page)
     assert "Отметить выполненной" in page.text
 
-    linked = submit(client, "/link", day=monday, activity=421337)
+    linked = submit(client, "/link", day=monday, activity=421337, link_version=field(page, "link_version"))
 
     assert "Тренировка отмечена выполненной." in linked.text
     assert calendar.week(monday) == (Slot(monday, "back", 421337), Slot(friday, "chest-arm"))
@@ -76,15 +77,15 @@ def test_browser_links_a_workout_by_date_and_name_without_moving_other_days(clie
     assert not re.search(option, linked.text)
 
 
-def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path, calendar):
+def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path, calendar, library):
     program = tmp_path / "push.txt"
     program.write_text("# Грудь\nЖим — 3 [garmin=BENCH_PRESS/BARBELL_BENCH_PRESS]\n", encoding="utf-8")
     (tmp_path / "plan.toml").write_text('programs = ["push.txt"]\n', encoding="utf-8")
     today = date.today()
     monday = week_start(today) + timedelta(days=7)
-    plan.save_week(calendar, monday, {monday: str(program)})
+    plan.save_week(calendar, library, monday, {monday: str(program)})
     for age in (1, 2):
-        files.save_workout(tmp_path, age, {"date": str(today - timedelta(days=age)), "activity_id": age, "program": "Грудь",
+        Journal(tmp_path).save(age, {"date": str(today - timedelta(days=age)), "activity_id": age, "program": "Грудь",
                                            "sets": [[n, "Жим", 12, 60, None] for n in (1, 2, 3)]})
 
     saved = submit(client, "/steps", day=monday, program=str(program), **{"1": "2,5"})
@@ -94,13 +95,13 @@ def test_browser_applies_a_saved_weight_step_to_comparable_sets(client, tmp_path
     assert field(saved, "1") == "2,5"
 
 
-def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, calendar, monkeypatch):
+def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, calendar, monkeypatch, library):
     today = date.today()
     monday = week_start(today)
-    plan.save_week(calendar, monday, {today: "back"})
+    plan.save_week(calendar, library, monday, {today: "back"})
     absent = submit(client, "/sync", week=monday)
     assert "Войди в Garmin" in absent.text
-    assert not list(files.workout_logs(tmp_path))
+    assert not Journal(tmp_path).logs()
 
     page = [activity(71, f"{today}T12:00:00") | {"activityName": "Спина"}]
     api = GarminReads({
@@ -113,7 +114,7 @@ def test_sync_imports_workouts_and_renders_reauthentication(client, tmp_path, ca
     assert "Тренировок сверено с Garmin: 1." in synced.text
     assert api.searches[0]["startDate"] <= str(today) < api.searches[0]["endDate"]
     assert "Есть совпадение" in synced.text
-    assert files.read_workout(tmp_path, 71)["sets"][0][2:4] == [10, 40]
+    assert Journal(tmp_path).read(71)["sets"][0][2:4] == [10, 40]
     assert calendar.week(monday)[0].activity_id is None
 
 
@@ -189,7 +190,7 @@ def recorded_session(tmp_path, monkeypatch):
             self.state["description"] = description
 
     repository = GarminForEditor()
-    files.save_workout(tmp_path, 71, {"date": str(day), "activity_id": 71, "program": "Ноги и пресс",
+    Journal(tmp_path).save(71, {"date": str(day), "activity_id": 71, "program": "Ноги и пресс",
                                      "sets": [[1, "Старое", 8, 20, 15], [2, "", 10, 25, 20]]})
     monkeypatch.setattr(GarminRepository, "resume", lambda _root: repository)
     return day, path, repository
@@ -218,7 +219,7 @@ def test_browser_edits_an_imported_workout_and_keeps_rest_and_notes(client, tmp_
     assert rest == original["sets"]["exerciseSets"][1]
     assert (second["repetitionCount"], second["weight"], second["duration"]) == (10, -1, 20)
     assert repository.state["description"] == "Моя заметка"
-    saved = files.read_workout(tmp_path, 71)
+    saved = Journal(tmp_path).read(71)
     assert saved["program"] == "Ноги и пресс" and saved["sets"][0][2:4] == [11, 22.5]
 
 
@@ -233,15 +234,15 @@ def test_restore_requires_exact_backup_and_refuses_modified_remote(client, tmp_p
     assert submit(client, "/restore", backup=backup.name, confirm="7").status_code == 400
     first = repository.state["sets"]["exerciseSets"][0]
     assert first["repetitionCount"] == 15
-    assert files.read_workout(tmp_path, 71)["sets"][0][2] == 15
+    assert Journal(tmp_path).read(71)["sets"][0][2] == 15
     first["repetitionCount"] = 20
-    assert submit(client, "/restore", backup=backup.name, confirm="71").status_code == 400
+    assert submit(client, "/restore", backup=backup.name, confirm="71").status_code == 409
     assert repository.state["sets"]["exerciseSets"][0]["repetitionCount"] == 20
-    assert files.read_workout(tmp_path, 71)["sets"][0][2] == 15
+    assert Journal(tmp_path).read(71)["sets"][0][2] == 15
     first["repetitionCount"] = 15
     assert submit(client, "/restore", backup=backup.name, confirm="71").status_code == 200
     assert repository.state == original
-    assert files.read_workout(tmp_path, 71)["sets"][0][2] == 8
+    assert Journal(tmp_path).read(71)["sets"][0][2] == 8
 
 
 @pytest.mark.parametrize("source", ["garmin", "journal"])
@@ -251,22 +252,22 @@ def test_browser_refuses_to_overwrite_a_stale_workout(client, tmp_path, recorded
     if source == "garmin":
         repository.state["sets"]["exerciseSets"][0]["repetitionCount"] = 9
     else:
-        log = files.read_workout(tmp_path, 71)
-        files.save_workout(tmp_path, 71, log | {"revision": "revised"})
+        log = Journal(tmp_path).read(71)
+        Journal(tmp_path).save(71, log | {"revision": "revised"})
 
-    current = files.read_workout(tmp_path, 71)
+    current = Journal(tmp_path).read(71)
     result = client.post(path, data=fields | {"reps-1": "11"})
 
     assert result.status_code == 409
     assert "Тренировка изменилась" in result.text
-    assert files.read_workout(tmp_path, 71) == current
+    assert Journal(tmp_path).read(71) == current
     assert not repository.writes
     assert not list((tmp_path / "backups").glob("*.json"))
 
 
 def test_browser_keeps_invalid_draft_without_saving(client, tmp_path, recorded_session):
     _, path, repository = recorded_session
-    original = files.read_workout(tmp_path, 71)
+    original = Journal(tmp_path).read(71)
     draft = {"exercise-1": "SQUAT/GOBLET_SQUAT", "weight-1": "22,5", "reps-1": "-2"}
 
     invalid = client.post(path, data=editor_form(client.get(path)) | draft)
@@ -275,7 +276,7 @@ def test_browser_keeps_invalid_draft_without_saving(client, tmp_path, recorded_s
     assert "Подход 1" in invalid.text
     assert {key: field(invalid, key) for key in draft} == draft
     assert not repository.writes
-    assert files.read_workout(tmp_path, 71) == original
+    assert Journal(tmp_path).read(71) == original
 
 
 def test_browser_reports_partial_garmin_write_without_updating_journal(client, tmp_path, recorded_session):
@@ -288,10 +289,12 @@ def test_browser_reports_partial_garmin_write_without_updating_journal(client, t
     assert partial.status_code == 502
     assert "подходы:" in partial.text
     assert "запись подтверждена" in partial.text and "без изменений" in partial.text
-    assert "Команда отката:" in partial.text
+    backup, = (tmp_path / "backups").glob("71-*.json")
+    assert "В настройках выбери резервную копию" in partial.text and backup.name in partial.text
+    assert "uv run app.py restore" not in partial.text
     assert repository.state["sets"]["exerciseSets"][0]["weight"] == 22500
     assert repository.state["description"] == original_note
-    assert files.read_workout(tmp_path, 71)["sets"][0][2:4] == [8, 20]
+    assert Journal(tmp_path).read(71)["sets"][0][2:4] == [8, 20]
 
 
 @pytest.fixture
@@ -333,7 +336,7 @@ sets = 1
     result = client.post(url, data=editor_form(page) | {"reps-1": "11"})
 
     assert result.status_code == 303
-    saved = files.read_workout(tmp_path, 71)
+    saved = Journal(tmp_path).read(71)
     assert saved["program"] == "Обновлённые ноги"
     assert [row[1] for row in saved["sets"]] == ["Присед с гирей", "Моё упражнение"]
     assert saved["sets"][0][2:4] == [11, 22.5]

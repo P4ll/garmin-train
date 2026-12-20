@@ -111,7 +111,7 @@ def test_convert_never_publishes_a_partial_program(run_cli, tmp_path, monkeypatc
     with monkeypatch.context() as context:
         context.setattr(os, "fsync", fail_to_sync)
         code, _, err = run_cli("convert", source, target)
-    assert code == 1 and "Disk full" in err
+    assert code == 1 and str(target) in err and "free space" in err
     assert list(tmp_path.iterdir()) == [source]
     code, _, err = run_cli("convert", source, target)
     assert code == 0, err
